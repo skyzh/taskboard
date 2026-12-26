@@ -193,13 +193,6 @@
 @container (max-width: 31rem) {
   .request-brief li a { grid-template-columns: minmax(0, 1fr); }
   .request-brief .needs-you-action { justify-content: flex-start; flex-wrap: wrap; column-gap: .3rem; }
-  .request-brief .needs-you-task {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
 }
 
 .team-briefing > section > h2 { margin: 1.25rem 0 0; font-size: 1.125rem; }

@@ -21,6 +21,7 @@ import { Markdown, MarkdownInline } from './Markdown.jsx'
 import ReminderDate from './ReminderDate.jsx'
 import RequestFilters, { RequestTags, requestOrder } from './RequestFilters.jsx'
 import RequestKind, { usesRequestSummary } from './RequestKind.jsx'
+import RequestSummary from './RequestSummary.jsx'
 import { RequestParticipant } from './RequestMetadata.jsx'
 import { deferralLabel } from './inboxDeferrals.js'
 import { useTimeZone } from './timeZone.js'
@@ -230,11 +231,13 @@ export function InboxItem({ hidden, row, capacity, project, verbose, onChanged, 
   const time = <span className="unified-inbox-age"><ReportTime at={focusedWatched ? item.at || row.at : row.at} /></span>
   const goalOutcomeHref = compact && kind === 'watched' ? item.goal_outcome_href : null
   const ticketTitle = item.task_title || item.title || item.label
-  const concise = compact && !history && usesRequestSummary(requestKind, row)
-  const headline = concise && item.reason?.trim().split(/\r?\n\s*\r?\n/, 1)[0]
+  const concise = compact && !history && (kind === 'request' || kind === 'decision')
+  const update = kind === 'watched' ? activityHeadline(item) || item.label : kind === 'decision' ? item.note : item.reason
   const title = <div className="unified-inbox-title">
-    <TaskLink reference={item.task_key ?? item.key} id={item.task_id ?? item.id}
-      title={headline || ticketTitle} publicHref={focused ? undefined : goalOutcomeHref || href} />
+    {concise ? <BoardLink href={href}>
+      <RequestSummary ticket={item.task_key ?? item.key} title={ticketTitle} detail={update} />
+    </BoardLink> : <TaskLink reference={item.task_key ?? item.key} id={item.task_id ?? item.id}
+      title={ticketTitle} publicHref={focused ? undefined : goalOutcomeHref || href} />}
   </div>
   const focusActions = activeActions ? {
     primary, defer,
@@ -242,16 +245,16 @@ export function InboxItem({ hidden, row, capacity, project, verbose, onChanged, 
       label: 'Read and next', disabled: reading || savingDate, onClick: event => markRead(event, true),
     },
   } : showActions && history && type !== 'question' ? { primary, keepReadSlot: true } : {}
-  const update = kind === 'watched' ? activityHeadline(item) || item.label : kind === 'decision' ? item.note : item.reason
   const deferred = state === 'deferred' && row.remind_on && <span className="unified-inbox-deferral">
     Deferred until <time dateTime={row.remind_on}>{deferralLabel(row.remind_on, formatTimestamp)}</time>
   </span>
+  const iconOnly = concise && usesRequestSummary(requestKind, row)
   const metadata = <div className="unified-inbox-meta">
-    <RequestKind iconOnly={Boolean(concise)} kind={requestKind} hasChoices={item.choices?.length > 0} />
+    <RequestKind iconOnly={iconOnly} kind={requestKind} hasChoices={item.choices?.length > 0} />
     {team && <span className="unified-inbox-status">Team</span>}
     {item.edited && <span className="unified-inbox-status">Edited</span>}
-    {requestKind !== 'fyi' && <AskMetadata row={row} capacity={capacity} />}
-    {!concise && <RequestTags tags={row.tags} />}
+    <AskMetadata row={row} capacity={capacity} />
+    {!iconOnly && <RequestTags tags={row.tags} />}
     <span className="unified-inbox-sender-time"><InboxSender row={row} />{time}</span>
     {!focusedWatched && <>{deferred}{receipt}</>}
   </div>
@@ -261,7 +264,7 @@ export function InboxItem({ hidden, row, capacity, project, verbose, onChanged, 
       {type !== 'question' && <AcknowledgmentProgress label={finishingRead ? 'Refreshing Inbox…'
         : mutation.saving ? 'Marking message read…' : undefined} />}
       {compact ? <CompactWorkLine title={title} metadata={metadata} actions={rowActions}
-        detail={!answered && !headline && update && <p className="compact-work-excerpt">
+        detail={!answered && !concise && update && <p className="compact-work-excerpt">
           <MarkdownInline text={update} links={false} />
         </p>} /> : <>
         {title}

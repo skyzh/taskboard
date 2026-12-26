@@ -27,6 +27,7 @@ import ReportsLayout from './ReportsLayout.jsx'
 import { RequestParticipant } from './RequestMetadata.jsx'
 import RequestFilters, { RequestTags, usePersonalRequests } from './RequestFilters.jsx'
 import RequestKind, { usesRequestSummary } from './RequestKind.jsx'
+import RequestSummary from './RequestSummary.jsx'
 import ReportPresence from './ReportPresence.jsx'
 import { GoalDeadline } from './DriGoal.jsx'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
@@ -525,18 +526,13 @@ function RequestList({ id, heading, title, count, headingEnd, status, children }
 }
 
 function RequestRow({ row, capacity, href, title, preview, ticket, kind, choices, tags, requester, profile, at }) {
-  const headline = (kind === 'ask' || kind === 'fyi') && preview && preview !== title && preview.split(/\r?\n\s*\r?\n/, 1)[0]
-  const ticketTitle = <MarkdownInline text={title} links={false} />
   const concise = usesRequestSummary(kind, row)
   return <li className={concise ? 'concise-request' : undefined}>
     <BoardLink href={href}>
-      <span className="needs-you-subject">
-        <span className="needs-you-task">{headline ? <MarkdownInline text={headline} links={false} /> : ticketTitle}</span>
-        {preview && preview !== title && <span className={concise && headline ? 'visually-hidden' : 'needs-you-preview'}>{headline ? ticketTitle : preview}</span>}
-      </span>
+      <RequestSummary title={title} detail={preview} />
       <span className="needs-you-action">
         <RequestKind iconOnly={Boolean(concise)} kind={kind} hasChoices={choices} />
-        {kind !== 'fyi' && <AskMetadata row={row} capacity={capacity} />}
+        <AskMetadata row={row} capacity={capacity} />
         <span className="needs-you-context">
           {!concise && <RequestTags tags={tags} />}
           <RequestParticipant identity={requester} profile={profile} />
@@ -551,7 +547,7 @@ function RequestRow({ row, capacity, href, title, preview, ticket, kind, choices
 function PersonalRequests({ capacity, showAskPreview, rows, controls, selection, heading, project }) {
   const [visible, overflow] = splitCapacity(rows)
   const renderRow = item => <RequestRow row={item} capacity={capacity} key={item.id} href={needsYouHref(item, project, selection)}
-    preview={showAskPreview && (item.intent === 'ask' || item.intent === 'fyi') && item.detail?.trim()}
+    preview={showAskPreview && item.detail}
     title={item.title || item.detail} ticket={item.ticket} kind={item.intent || item.kind}
     choices={item.has_choices} tags={item.tags}
     requester={item.requester} profile={item.requester_profile} at={item.asked_at} />

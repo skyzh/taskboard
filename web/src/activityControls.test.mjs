@@ -2524,8 +2524,8 @@ test('Inbox keeps the signed Ask totals, deadline, choices and Defer during a re
       assert.match(html, /Answer.*Defer/)
       if (mode === 'verbose') assert.match(html, /Today · Tomorrow · Other/)
       else {
-        assert.match(html, /unified-inbox-title.*When[?]/)
-        assert.doesNotMatch(html, /compact-work-excerpt|Review copy/)
+        assert.match(html, /unified-inbox-title.*Review copy.*request-lines-detail.*When[?]/)
+        assert.doesNotMatch(html, /compact-work-excerpt/)
       }
     }
   } finally {
@@ -2572,9 +2572,9 @@ test('Inbox shows scoped actions from the unified list and expands the same item
   assert.equal((compact.match(/<span>Answer<\/span><\/a>/g) || []).length, 2)
   assert.equal((compact.match(/aria-label="Mark read"/g) || []).length, 2)
   assert.equal((compact.match(/class="acknowledgment-action" type="button" aria-label="Mark read"/g) || []).length, 2)
-  assert.match(compact, /unified-inbox-title.*Choose a format.*unified-inbox-meta.*data-priority="high".*compact-work-excerpt.*Which format should we use\?/)
+  assert.match(compact, /unified-inbox-title.*Choose a format.*request-lines-detail.*Which format should we use\?.*unified-inbox-meta.*data-priority="high"/)
   const summary = compact.match(/data-inbox-key="request:3".*?<\/li>/)[0]
-  assert.match(summary, /unified-inbox-title.*The revised export passed\..*unified-inbox-meta.*Mark read.*Defer/)
+  assert.match(summary, /unified-inbox-title.*Goal review.*request-lines-detail.*The revised export passed\..*unified-inbox-meta.*Mark read.*Defer/)
   assert.doesNotMatch(summary, /compact-work-excerpt|ask-metadata|Answer/)
   assert.match(compact, /data-priority="low"/)
   assert.doesNotMatch(compact, /No open Inbox items|Next inbox item|data-priority="normal"/)
@@ -6350,10 +6350,10 @@ test('Activity and wake modes request groups before pagination and keep the indi
   }
 })
 
-test('Needs you previews signed Questions and FYIs once, excluding Decisions and blank text', () => {
+test('Needs you puts the ticket before each Ask, FYI and decision, respecting preview settings', () => {
   const items = [
     { kind: 'request', intent: 'ask', detail: 'Which <day>?\n\nAdditional details', title: 'Review **copy**' },
-    { kind: 'request', intent: 'fyi', detail: 'FYI body' },
+    { kind: 'request', intent: 'fyi', detail: 'FYI  \nbody', priority: 'high', urgency_level: 5, urgency_scale: 6 },
     { kind: 'decision', detail: 'Decision body' },
     { kind: 'request', intent: 'ask', detail: '  ' },
     { kind: 'request', intent: 'ask', detail: 'Same title' },
@@ -6366,10 +6366,12 @@ test('Needs you previews signed Questions and FYIs once, excluding Decisions and
   }
   assert.doesNotMatch(render(false), /Which|FYI body|Decision body/)
   const enabled = render(true)
-  assert.match(enabled, /needs-you-task">Which &lt;day&gt;\?.*needs-you-preview">Review <strong>copy<[/]strong>/)
-  assert.equal(enabled.match(/needs-you-preview/g).length, 1)
-  const fyi = enabled.match(/<li class="concise-request".*?<\/li>/)[0]
-  assert.match(fyi, /needs-you-task">FYI body.*visually-hidden">Same title.*data-request-kind="fyi"/)
-  assert.doesNotMatch(fyi, /ask-metadata|needs-you-preview/)
-  assert.doesNotMatch(enabled, /Decision body|Additional details/)
+  assert.match(enabled, /request-lines-title">Review <strong>copy<[/]strong>.*request-lines-detail">Which &lt;day&gt;[?]/)
+  assert.equal(enabled.match(/request-lines-detail/g).length, 3)
+  const fyi = enabled.match(/<li class="concise-request".*?<[/]li>/)[0]
+  assert.match(fyi, /request-lines-title">Same title.*request-lines-detail">FYI body.*data-request-kind="fyi"/)
+  assert.match(fyi, /Urgent · urgency 5 of 6/)
+  assert.doesNotMatch(fyi, /ask-size|ask-date/)
+  assert.match(enabled, /request-lines-detail">Decision body/)
+  assert.doesNotMatch(enabled, /Additional details/)
 })
