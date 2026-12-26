@@ -36,7 +36,7 @@ import {
   states, TaskLink, Timestamp, WorkerAssignment, WorkerResult, WorkerRunState, WorkerRunSummaryTime, WorkerRunTiming, checklistProgressText, eventHref, isCheckpointActivity, isDecisionActivity, profileName, pullActivityKind,
   taskHref, taskLabel, taskState, useSignInHref,
 } from './shared.jsx'
-import { activityHeadline, isScheduledReturn, ticketActivityCopy, waitLabel, waitTriggerLabel } from './workCopy.js'
+import { activityHeadline, isScheduledReturn, peerReturn, ticketActivityCopy, waitLabel, waitTriggerLabel } from './workCopy.js'
 import { Markdown, MarkdownInline } from './Markdown.jsx'
 import { TaskWaitAge } from './WaitAge.jsx'
 import { useTimeZone } from './timeZone.js'
@@ -735,6 +735,7 @@ export function TaskDetail({ id, revision, session, onChanged,
   const detail = useResource(`/tasks/${id}`, revision)
   const record = detail.data
   const task = record?.task
+  const returned = peerReturn(task, record?.peer_relationships)
   const inlineRelatedTasks = record?.inline_related_tasks ?? record?.related_tasks
   useContentTitle(task?.title ? `${taskLabel(id, task.key)} · ${task.title}` : null)
   const knowledge = task?.record_kind === 'knowledge'
@@ -913,7 +914,10 @@ export function TaskDetail({ id, revision, session, onChanged,
               {dependency}
             </>}
             {task.peer_request && <PeerRequestContext task={task} />}
-            <Markdown text={task.note} relatedTasks={inlineRelatedTasks} />
+            {returned ? <>
+              <div>Peer result acknowledged{returned.reference && <> in <TaskLink reference={returned.reference} /></>}.</div>
+              {task.dri && <div><Assignee task={task} compact /> will decide the next step.</div>}
+            </> : <Markdown text={task.note} relatedTasks={inlineRelatedTasks} />}
             {record.goal?.parked_note && <>
               <h3>Owner’s note</h3>
               <Markdown text={record.goal.parked_note} relatedTasks={inlineRelatedTasks} />
