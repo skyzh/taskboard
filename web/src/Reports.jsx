@@ -1,4 +1,4 @@
-import { AskCapacity, AskMetadata } from './AskCapacity.jsx'
+import { AskCapacity, AskMetadata, AskOverflow, splitCapacity } from './AskCapacity.jsx'
 import { defaultPreviewLimit } from './reportPreview.js'
 import { driFilter, groupValue, matchesDri } from './driGroups.js'
 import { useReportingLines } from './ReportingLines.jsx'
@@ -473,7 +473,7 @@ function needsYouHref(item, project, selection) {
   if (!id || kind !== item.kind) return taskHref(item.ticket)
   return inboxItemHref({
     kind, id, item: { task_key: item.ticket }, type: item.intent === 'fyi' ? 'fyi' : 'question',
-    at: item.asked_at, effective_priority: item.effective_priority,
+    at: item.asked_at, effective_priority: item.effective_priority, needed_by: item.needed_by,
   }, project, selection.tag ? selection : undefined)
 }
 
@@ -527,20 +527,21 @@ function RequestList({ id, heading, title, count, headingEnd, status, children }
 function RequestRow({ row, capacity, href, title, preview, ticket, kind, choices, tags, requester, profile, at }) {
   const question = kind === 'ask' && preview && preview !== title && preview.split(/\r?\n\s*\r?\n/, 1)[0]
   const ticketTitle = <MarkdownInline text={title} links={false} />
-  return <li>
+  const concise = kind === 'ask' && (row.effort || row.urgency_level)
+  return <li className={concise ? 'needs-you-ask' : undefined}>
     <BoardLink href={href}>
       <span className="needs-you-subject">
         <span className="needs-you-task">{question ? <MarkdownInline text={question} links={false} /> : ticketTitle}</span>
-        {preview && preview !== title && <span className="needs-you-preview">{question ? ticketTitle : preview}</span>}
+        {preview && preview !== title && <span className={concise && question ? 'visually-hidden' : 'needs-you-preview'}>{question ? ticketTitle : preview}</span>}
       </span>
       <span className="needs-you-action">
-        <RequestKind kind={kind} hasChoices={choices} />
+        <RequestKind iconOnly={Boolean(concise)} kind={kind} hasChoices={choices} />
         <AskMetadata row={row} capacity={capacity} />
         <span className="needs-you-context">
-          <RequestTags tags={tags} />
+          {!concise && <RequestTags tags={tags} />}
           <RequestParticipant identity={requester} profile={profile} />
-          <span className="ticket-id">{ticket}</span>
-          {at && <span className="needs-you-age"><ReportTime at={at} linked /></span>}
+          <span className={concise ? 'visually-hidden' : 'ticket-id'}>{ticket}</span>
+          {!concise && at && <span className="needs-you-age"><ReportTime at={at} linked /></span>}
         </span>
       </span>
     </BoardLink>
@@ -548,15 +549,20 @@ function RequestRow({ row, capacity, href, title, preview, ticket, kind, choices
 }
 
 function PersonalRequests({ capacity, showAskPreview, rows, controls, selection, heading, project }) {
+  const [visible, overflow] = splitCapacity(rows)
+  const renderRow = item => <RequestRow row={item} capacity={capacity} key={item.id} href={needsYouHref(item, project, selection)}
+    preview={showAskPreview && (item.intent === 'ask' || item.intent === 'fyi') && item.detail?.trim()}
+    title={item.title || item.detail} ticket={item.ticket} kind={item.intent || item.kind}
+    choices={item.has_choices} tags={item.tags}
+    requester={item.requester} profile={item.requester_profile} at={item.asked_at} />
   return <section aria-labelledby="report-question-title">
     <AskCapacity capacity={capacity} />
     <RequestList id="report-question-title" heading={heading} title="Needs you" count={rows.length} headingEnd={controls}>
-      {rows.map(item => <RequestRow row={item} capacity={capacity} key={item.id} href={needsYouHref(item, project, selection)}
-        preview={showAskPreview && (item.intent === 'ask' || item.intent === 'fyi') && item.detail?.trim()}
-        title={item.title || item.detail} ticket={item.ticket} kind={item.intent || item.kind}
-        choices={item.has_choices} tags={item.tags}
-        requester={item.requester} profile={item.requester_profile} at={item.asked_at} />)}
+      {visible.map(renderRow)}
     </RequestList>
+    <AskOverflow key={JSON.stringify([project, selection])} count={overflow.length}>
+      <ul role="list">{overflow.map(renderRow)}</ul>
+    </AskOverflow>
     {!rows.length && selection.tag && <p role="status">No matching requests.</p>}
   </section>
 }
@@ -605,7 +611,8 @@ export function NeedsYou({ project, revision }) {
 function NeedsYouSection({ page, project, revision }) {
   const lines = useReportingLines(project, revision).data?.items
   const { rows, controls, selection, limit, loadMore } = usePersonalRequests(page.data?.items, project, lines)
-  const items = rows.slice(0, limit)
+  const [regular, overflow] = splitCapacity(rows)
+  const items = regular.slice(0, limit)
   const error = page.error && page.error.status !== 404
   const visible = Boolean(page.data?.items.length || error)
   const loading = page.pending && !page.data
@@ -626,6 +633,22 @@ function NeedsYouSection({ page, project, revision }) {
       nextLink.focus()
     }
   }, [items, project])
+  const renderRow = item => (
+    <li key={item.id}>
+      <BoardLink href={needsYouHref(item, project, selection)}>
+        <span className="needs-you-task">
+          <span className="ticket-id">{item.ticket}</span> <MarkdownInline text={item.title} links={false} />
+        </span>
+        <span className="needs-you-action">
+          <RequestKind kind={item.intent || item.kind} hasChoices={item.has_choices} />
+          <AskMetadata row={item} capacity={page.data.capacity} />
+          <RequestTags tags={item.tags} />
+          <RequestParticipant identity={item.requester} profile={item.requester_profile} />
+          {item.asked_at && <span className="needs-you-age"><ReportTime at={item.asked_at} linked /></span>}
+        </span>
+      </BoardLink>
+    </li>
+  )
   if (!visible) {
     return loading ? <span hidden data-section-loading="" /> : null
   }
@@ -642,30 +665,18 @@ function NeedsYouSection({ page, project, revision }) {
       {!rows.length && selection.tag && <p role="status">No matching requests.</p>}
       {items?.length > 0 && (
         <ul ref={list} role="list">
-          {items.map(item => (
-            <li key={item.id}>
-              <BoardLink href={needsYouHref(item, project, selection)}>
-                <span className="needs-you-task">
-                  <span className="ticket-id">{item.ticket}</span> <MarkdownInline text={item.title} links={false} />
-                </span>
-                <span className="needs-you-action">
-                  <RequestKind kind={item.intent || item.kind} hasChoices={item.has_choices} />
-                  <AskMetadata row={item} capacity={page.data.capacity} />
-                  <RequestTags tags={item.tags} />
-                  <RequestParticipant identity={item.requester} profile={item.requester_profile} />
-                  {item.asked_at && <span className="needs-you-age"><ReportTime at={item.asked_at} linked /></span>}
-                </span>
-              </BoardLink>
-            </li>
-          ))}
+          {items.map(renderRow)}
         </ul>
       )}
-      <LoadMore page={{ data: { next_cursor: rows.length > limit ? limit : null }, loadMore, moreLimit: 10 }}
-        exactRemaining={rows.length - limit} label="items that need you" onActivate={event => {
+      <LoadMore page={{ data: { next_cursor: regular.length > limit ? limit : null }, loadMore, moreLimit: 10 }}
+        exactRemaining={regular.length - limit} label="items that need you" onActivate={event => {
         if (event.detail === 0) {
           keyboardContinuation.current = { button: event.currentTarget, index: items.length, project }
         }
       }} />
+      <AskOverflow key={JSON.stringify(selection)} count={overflow.length}>
+        <ul role="list">{overflow.map(renderRow)}</ul>
+      </AskOverflow>
     </section>
   )
 }

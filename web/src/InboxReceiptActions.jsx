@@ -1,3 +1,4 @@
+import { askPriorities } from './askUrgency.js'
 import { InboxPreview, InboxPreviewEnabled } from './InboxPreview.jsx'
 import { driFilter } from './driGroups.js'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
@@ -29,9 +30,11 @@ export function readAskInboxPass(params) {
   }
   if (!at || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(at)) return
   const priority = params.get('inbox-priority')
+  const due = params.get('inbox-needed-by')
   return {
     ...selection, at, questions: params.get('inbox-type') === 'question',
-    priority: ['high', 'normal', 'low'].includes(priority) ? priority : undefined,
+    ...(/^\d{4}-\d{2}-\d{2}$/.test(due) && { due }),
+    priority: askPriorities.includes(priority) ? priority : undefined,
   }
 }
 
@@ -64,6 +67,7 @@ export function inboxItemHref(row, project, pass) {
   if (pass.tag) context.set('inbox-tag', pass.tag)
   if (pass.sort) context.set('inbox-sort', pass.sort)
   if (pass.questions) context.set('inbox-type', 'question')
+  if (row.needed_by) context.set('inbox-needed-by', row.needed_by)
   if (row.effective_priority) context.set('inbox-priority', row.effective_priority)
   return `${href}&${context}`
 }
@@ -71,7 +75,10 @@ export function inboxItemHref(row, project, pass) {
 export function actionableInboxPath(project, { eventId, after, pass, type, limit = 1 } = {}) {
   // Keep the position even if the anchor was answered, deferred, or removed.
   const position = pass?.at && after && [pass.at, after.kind, Number(after.id)]
-  if (position && pass.priority && (!pass.sort || pass.sort === 'priority')) position.push(pass.priority)
+  if (position && pass.priority && (!pass.sort || pass.sort === 'priority')) {
+    position.push(pass.priority)
+    if (pass.due) position.push(pass.due)
+  }
   const before = position && JSON.stringify(position)
   return queryPath('/notifications/inbox', {
     ...projectFilters(project), view: 'unified', limit, event_id: eventId, count: 'true',

@@ -8,6 +8,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 26 · Ask presentation.** Needs you now leads with the question when previews are on. Compact Inbox puts the question above ticket context. Effort letters and priority-colored point bars replace repeated labels. After upgrading, compare a populated queue in both Inbox modes and Reports, including overdue dates, custom weights and preview-off rows. No settings change is needed.
 
+- **December 26 · Ask rows.** Filled lines show urgency, with six levels by default. The letter still shows effort. Needs you and Compact Inbox give urgent questions up to three lines. Over-capacity Asks start collapsed behind their count. Expand them to answer or defer. Check a small critical Ask and a large low-priority Ask after upgrading.
+
 - **December 26 · Reports Summary.** The server now checks legacy Review completions only when an active daily schedule needs them to calculate its next date. After upgrading, compare next Review dates in Summary and Goals for daily, paused and interval schedules. No client or settings changes are needed.
 
 - **December 26 · Summary Activity.** The server now looks up Activity and deletions together for visible pending reports. After upgrading, compare report links and later pages in one project and All. Refresh after deleting an Activity entry and check that the report text and links disappear. No client update is required.
@@ -190,6 +192,8 @@ Update this log at each development handoff with the verified result, any open i
 - **December 15, 00:00–06:00 UTC · Worker assignments.** Disposable SQLite and PostgreSQL replays preserved both complete worker layouts and review links across upgrade, rollback, retry and fallback. The portal now accepts the verified 15-field predecessor during explicit upgrade preflight. Ordinary validation stays strict. Hosted checks and independent review are pending. See [worker migration guidance](operators/DATABASE-MIGRATIONS.md#preserve-worker-assignments).
 
 ### Downstream actions
+
+- **December 26 · Ask urgency settings.** Enable the server's Ask policy endpoint before using Settings → Ask urgency. Select a project, check its enabled levels and labels, then compare Needs you and Inbox. Older servers still support reading Asks but cannot save the new settings.
 
 - **PR #1594 · Stats readings.** Update the server and web app together. Allow the [Stats readings endpoint](INTERFACE-PARITY.md#stats-readings) wherever Stats is available. Expand a working period and a delivery stage, then verify the readings remain visible during refresh. Existing clients can keep requesting the full response without changing settings.
 

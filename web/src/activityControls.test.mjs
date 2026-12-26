@@ -939,24 +939,67 @@ test('Needs you shows shared capacity and deadline metadata without deriving tot
   }
 })
 
-test('Ask markers separate effort, configured point weights, urgency and local dates', () => {
-  const render = (priority, points, max, labels) => {
+test('Ask lines show urgency independently of effort, configured weights and local dates', () => {
+  const render = fields => {
     const items = [{ id: 'request:4', kind: 'request', intent: 'ask', ticket: 'T-3', title: 'Review layout',
-      requester: 'Sam', priority, effort: 'M', points, needed_by: '2026-12-29', time_zone: 'Asia/Tokyo' }]
-    const page = { data: { items, capacity: { weights: { S: 1, M: points, L: max }, labels } } }
+      requester: 'Sam', effort: 'M', points: 4, needed_by: '2026-12-29', time_zone: 'Asia/Tokyo', ...fields }]
+    const page = { data: { items, capacity: { weights: { S: 1, M: 4, L: 50 } } } }
     return renderToStaticMarkup(React.createElement(ReportRequests, { page, project: 'T' }))
   }
-  const normal = render('normal', 4, 6)
+  const priorities = ['low', 'modest', 'normal', 'elevated', 'high', 'critical']
+  for (const [index, priority] of priorities.entries()) {
+    const small = index >= 4
+    const html = render({ priority, effort: small ? 'S' : 'L', points: small ? 1 : 50 })
+    assert.equal(html.match(/data-filled="true"/g).length, index + 1)
+    assert.ok(html.includes('<span></span>'.repeat(5 - index) + '</span>'))
+    assert.ok(html.includes('urgency ' + (index + 1) + ' of 6'))
+  }
+  const normal = render({ priority: 'normal' })
   assert.match(normal, /class="ask-size" data-effort="M" aria-hidden="true">M</)
-  assert.match(normal, /class="visually-hidden">Normal<.*Effort M · 4 points/)
-  assert.equal(normal.match(/data-filled="true"/g).length, 4)
-  assert.match(normal, /<span><[/]span><span><[/]span>/)
-  assert.match(normal, /dateTime="2026-12-29" title="Asia[/]Tokyo">Dec 29, 2026<.*class="visually-hidden"> Asia[/]Tokyo</)
-  assert.match(render('normal', 2, 3, { normal: 'Planned' }), /class="ask-urgency">Planned</)
-  assert.match(render('high', 2, 3), /data-priority="high".*class="ask-urgency">Urgent</)
-  const large = render('low', 50, 100)
-  assert.match(large, /class="ask-points" aria-hidden="true">50 pt</)
-  assert.doesNotMatch(large, /data-filled/)
+  assert.match(normal, /class="visually-hidden">Normal · urgency 3 of 6 Effort M · 4 points/)
+  assert.doesNotMatch(normal, /ask-urgency/)
+  assert.match(normal, /dateTime="2026-12-29" title="Asia[/]Tokyo"><span aria-hidden="true">Dec 29<.*class="visually-hidden">Dec 29, 2026 Asia[/]Tokyo</)
+  const old = render({ priority: 'modest', urgency_label: 'Planned', urgency_level: 1, urgency_scale: 4, effort: null })
+  assert.match(old, /class="ask-urgency" aria-hidden="true">Planned<.*urgency 1 of 4/)
+  assert.equal(old.match(/data-filled/g).length, 1)
+  assert.equal(old.match(/<span><[/]span>/g).length, 3)
+  assert.doesNotMatch(old, /ask-size/)
+})
+
+test('Next preserves the deadline within a priority and Reports sorts tied urgency by deadline', () => {
+  const items = ['2031-01-03', '2031-01-02', null].map((needed_by, index) => ({
+    kind: 'request', intent: 'ask', id: 'request:' + (index + 1), ticket: 'T-8', title: needed_by || 'Undated',
+    tags: ['copy'], effective_priority: 'critical', asked_at: '2026-12-16T01:00:00Z', needed_by,
+  }))
+  try {
+    fixture.state = [null, { sort: 'priority', tag: 'copy', limit: 10 }, true]
+    const html = renderToStaticMarkup(React.createElement(ReportRequests, { page: { data: { items } }, project: 'T' }))
+    assert.match(html, /inbox-needed-by=2031-01-02.*inbox-needed-by=2031-01-03.*Undated/)
+  } finally {
+    fixture.state = []
+  }
+  const row = { ...items[1], type: 'question', at: items[1].asked_at, id: 2, item: { task_key: 'T-8' } }
+  for (const sort of ['', 'priority', 'oldest']) {
+    const href = inboxItemHref(row, 'T', { questions: true, sort })
+    const pass = readAskInboxPass(new URLSearchParams(href.split('?')[1]))
+    const next = new URLSearchParams(actionableInboxPath('T', { after: row, pass }).split('?')[1])
+    const expected = [row.at, row.kind, row.id]
+    if (sort !== 'oldest') expected.push('critical', '2031-01-02')
+    assert.deepEqual(JSON.parse(next.get('before')), expected)
+  }
+})
+
+test('Inbox ticket links preserve all six effective priorities for Next', () => {
+  for (const priority of ['low', 'modest', 'normal', 'elevated', 'high', 'critical', 'unknown']) {
+    const row = { type: 'question', kind: 'request', id: 72, at: '2026-12-16T01:00:00Z',
+      effective_priority: priority, item: { task_key: 'T-8' } }
+    const href = inboxItemHref(row, 'T', { questions: true, sort: 'priority' })
+    const pass = readAskInboxPass(new URLSearchParams(href.split('?')[1]))
+    const next = new URLSearchParams(actionableInboxPath('T', { after: row, pass }).split('?')[1])
+    const expected = [row.at, row.kind, row.id]
+    if (priority !== 'unknown') expected.push(priority)
+    assert.deepEqual(JSON.parse(next.get('before')), expected)
+  }
 })
 
 test('Reports keeps due decisions, FYIs and asks in server order with a scoped Inbox link', () => {
@@ -2432,6 +2475,39 @@ test('shared asks use signed project scopes without mounting the personal Inbox 
   assert.match(asks({}, null), /Sign in with Raft to view all asks/)
 })
 
+test('Needs you groups only matching flagged rows and keeps zero-capacity requests linked', () => {
+  const items = ['critical', 'normal', 'elevated', 'low', 'modest', 'high'].map((priority, id) => ({
+    id: 'request:' + (id + 1), kind: 'request', intent: 'ask', ticket: 'T-3', title: priority + ' sample',
+    priority, effective_priority: priority, over_capacity: true, tags: id ? ['copy'] : [], requester: 'Sam',
+  }))
+  try {
+    fixture.state = [null, { sort: 'priority', tag: 'copy', limit: 10 }, true]
+    const page = { data: { items, capacity: { used: 12, limit: 0 } } }
+    const html = renderToStaticMarkup(React.createElement(ReportRequests, { page, project: 'T' }))
+    assert.match(html, /<details class="ask-overflow"><summary>5 Asks over capacity<.*high sample.*elevated sample.*normal sample.*modest sample.*low sample/)
+    assert.doesNotMatch(html, /critical sample/)
+    assert.equal(html.match(/attention-request=/g).length, 5)
+  } finally {
+    fixture.state = []
+  }
+})
+
+test('Inbox collapses flagged Asks behind their count while keeping links and actions', () => {
+  const items = [1, 2, 3].map(id => ({ key: 'request:' + id, id, type: 'question', kind: 'request', state: 'open',
+    item: { task_id: 8, task_key: 'T-8', task_title: 'Review copy', reason: 'Question ' + id, sender: 'Avery' },
+    at: '2026-11-26T12:00:00Z', effort: 'S', over_capacity: id !== 2 }))
+  const session = { data: { actor: { id: 'sam', kind: 'human' } } }
+  fixture.pages = { '/notifications/inbox': filters => filters.state === 'active'
+    ? { pending: true, data: { items } } : { data: { items: [] } } }
+  try {
+    const html = renderToStaticMarkup(React.createElement(Notifications, { session, verified: true, project: 'T' }))
+    assert.match(html, /Question 2.*aria-expanded="false">Show 2 Asks over capacity.*data-inbox-key="request:1" hidden="".*attention-request=1.*Answer.*Defer.*Question 3/)
+    assert.equal(html.match(/data-inbox-key="request:\d" hidden/g).length, 2)
+  } finally {
+    fixture.pages = {}
+  }
+})
+
 test('Inbox keeps the signed Ask totals, deadline, choices and Defer during a retained refresh', () => {
   const item = { id: 14, task_id: 8, task_key: 'T-8', task_title: 'Review copy', reason: 'When?',
     sender: 'Avery', choices: ['Today', 'Tomorrow'], links: [] }
@@ -2447,7 +2523,10 @@ test('Inbox keeps the signed Ask totals, deadline, choices and Defer during a re
       assert.match(html, /7 of 6 points used · 1 over.*Low.*Effort M · 2 points.*Dec 27, 2026/)
       assert.match(html, /Answer.*Defer/)
       if (mode === 'verbose') assert.match(html, /Today · Tomorrow · Other/)
-      else assert.match(html, /unified-inbox-title.*When[?].*compact-work-excerpt.*Review copy/)
+      else {
+        assert.match(html, /unified-inbox-title.*When[?]/)
+        assert.doesNotMatch(html, /compact-work-excerpt|Review copy/)
+      }
     }
   } finally {
     fixture.pages = {}

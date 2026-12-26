@@ -1,3 +1,4 @@
+import { urgencyRank } from './askUrgency.js'
 import { matchesDri } from './driGroups.js'
 import React, { useState } from 'react'
 import AgentFilter from './AgentFilter.jsx'
@@ -36,8 +37,6 @@ export default function RequestFilters({ lines, sources, tags = [], tag = '', ag
   </div>
 }
 
-const priority = { high: 2, normal: 1, low: 0 }
-
 export function usePersonalRequests(items = [], project, lines) {
   const [{ agent, sort, tag, limit }, setFilters] = useState({ agent: '', sort: '', tag: '', limit: 10 })
   const selection = { agent, sort, tag }
@@ -46,9 +45,16 @@ export function usePersonalRequests(items = [], project, lines) {
   const rows = items.filter(item => (!tag || item.tags?.includes(tag))
     && matchesDri(agent, lines, item.requester, item.project || item.ticket?.split('-')[0] || project))
   if (sort) rows.sort((a, b) => {
-    const difference = (priority[b.effective_priority] ?? 1) - (priority[a.effective_priority] ?? 1)
+    const difference = urgencyRank(b.effective_priority) - urgencyRank(a.effective_priority)
     if (sort === 'priority' && difference) return difference
     const newest = Date.parse(b.asked_at) - Date.parse(a.asked_at)
+    // Dated Asks precede undated ones. Earlier deadlines and then older Asks come first.
+    if (sort === 'priority' && (a.needed_by || b.needed_by)) {
+      if (!a.needed_by) return 1
+      if (!b.needed_by) return -1
+      const date = a.needed_by.localeCompare(b.needed_by)
+      if (date || newest) return date || -newest
+    }
     // Match the Inbox source and numeric ID tie-breaker, reversing both for oldest.
     const tie = b.id.localeCompare(a.id, 'en', { numeric: true })
     return sort === 'oldest' ? -(newest || tie) : newest || tie

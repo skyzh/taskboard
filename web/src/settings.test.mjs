@@ -13,6 +13,7 @@ import { usePersonalOption } from './usePersonalOption.js'
 let vite
 let Profile
 let Settings
+let AskUrgencyPanel
 let CodexUsageDetails
 let CodexUsageSources
 
@@ -25,6 +26,7 @@ before(async () => {
   })
   Profile = (await vite.ssrLoadModule('/src/Profile.jsx')).default
   Settings = (await vite.ssrLoadModule('/src/Settings.jsx')).default
+  AskUrgencyPanel = (await vite.ssrLoadModule('/src/AskUrgencySettings.jsx')).AskUrgencyPanel
   const usage = await vite.ssrLoadModule('/src/CodexUsage.jsx')
   CodexUsageDetails = usage.CodexUsageDetails
   CodexUsageSources = usage.CodexUsageSources
@@ -202,4 +204,38 @@ test('portal and signed-out viewers can change appearance and still sign in', ()
     assert.match(settings, /href="\.\/auth\/login\?return_to=%2Fsettings"/)
     assert.doesNotMatch(settings, /<form|Save profile/)
   }
+})
+
+test('Ask urgency is scoped to signed users and a visible project', () => {
+  const render = (session, project, scope = '') => renderToStaticMarkup(React.createElement(Settings, {
+    session, theme, project, projects: [{ prefix: 'T', title: 'Taskboard' }], fragment: '#settings?section=ask-urgency' + scope,
+  }))
+  assert.match(render(agent, 'T'), /Project for Ask urgency.*Loading Ask urgency/)
+  for (const html of [render(agent, 'D'), render(agent, 'T', '&scope=all')]) {
+    assert.match(html, /Project for Ask urgency.*Choose a project/)
+    assert.doesNotMatch(html, /Loading Ask urgency/)
+  }
+  assert.doesNotMatch(render(portal, 'T'), /Ask urgency/)
+  assert.doesNotMatch(render({}, 'T'), /Ask urgency/)
+})
+
+test('Ask urgency keeps all labels, locks required levels and respects project edit access', () => {
+  const levels = ['low', 'modest', 'normal', 'elevated', 'high', 'critical'].map(priority => ({
+    priority, enabled: priority !== 'modest', label: priority === 'high' ? 'Today' : priority,
+  }))
+  const render = (can_edit, project = 'T', urgency_levels = levels) =>
+    renderToStaticMarkup(React.createElement(AskUrgencyPanel, {
+      project: 'T', projects: [{ prefix: 'T', title: 'Taskboard' }], resource: { data: { project, can_edit, urgency_levels } },
+    }))
+  const editable = render(true)
+  assert.match(editable, /5 levels, from least to most urgent/)
+  assert.equal(editable.match(/type="checkbox"/g).length, 6)
+  assert.equal(editable.match(/type="checkbox" disabled=""/g).length, 3)
+  assert.match(editable, /Modest display label.*value="modest"/)
+  assert.match(editable, /High display label.*value="Today"/)
+  assert.match(editable, /Save urgency levels/)
+  assert.match(render(false), /<li>Today<[/]li>/)
+  assert.doesNotMatch(render(false), /modest|<form|Save urgency levels/)
+  assert.doesNotMatch(render(true, 'D'), /Today|<form/)
+  assert.doesNotMatch(render(true, 'T', levels.slice(1)), /<form/)
 })
