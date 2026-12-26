@@ -17,6 +17,7 @@ import { goalsHref, goalTicketHref, projectFilters, projectTitle } from './proje
 import { searchHref, ticketSearchOrigin } from './searchRoutes.js'
 import { useScheduleSave } from './Schedules.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
+import { RolloutStages } from './RolloutStatus.jsx'
 import { recordRelationshipRows, RecordGraph, DetailRelationships, recordGraphHref } from './RecordGraph.jsx'
 import RecordFeedback from './RecordFeedback.jsx'
 import ReportSearch from './ReportSearch.jsx'
@@ -350,6 +351,7 @@ function GoalDetail({ goal, projectName, path, revision, refreshing, onChanged, 
   const linkedWork = (goal.linked_work || []).map(item => ({
     directed: true, incoming: true,
     label: 'Linked work', reverseLabel: 'Contributes to',
+    details: item.rollout_stages?.length ? <RolloutStages stages={item.rollout_stages} /> : null,
     node: {
       key: item.ticket, title: item.title, state: item.state, url: taskHref(item.ticket),
       reported_progress: item.reported_progress,

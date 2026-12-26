@@ -12929,6 +12929,48 @@ class TasksServiceTest(BackendTestCase):
         history = self.call(restart, route + "/activity").json["items"]
         self.assertEqual([(r["actor"], r["at"]) for r in history if r["action"] == "unpark"], [("Taskboard", instant)])
 
+    def test_linked_goal_rollout_stages_follow_the_saved_release_plan(self):
+        app = self.app(portal_reader=True)
+        owner, owner_id = self.login(app, "Avery")
+        peer, _ = self.login(app, "Blake")
+        guest = app.test_client()
+        ticket = "/api/v1/tasks/T-1"
+        self.action(owner, "create-task", {"title": "Release checked build", "step": "Check release."})
+        goal = self.action(owner, "save-goal", {
+            "kind": "dated", "summary": "Verify coverage", "deadline": "2032-04-02", "tickets": '["T-1"]',
+        })["ticket"]
+        path = f"/api/v1/tasks/{goal}/goal"
+        fields = {
+            "status": "active", "owner": owner_id, "current_audience": "Pilot",
+            "intended_audience": "Everyone", "expansion_criteria": "Review health receipts.",
+            "rollback_criteria": "Restore on failure.", "next_check_at": "2032-04-01T18:00:00Z",
+        }
+        self.call(owner, ticket + "/rollout", method="PUT", json=fields)
+        self.assertNotIn("rollout_stages", self.call(peer, path).json["linked_work"][0])
+        stages = [
+            {"resource_type": "region", "display_name": "West", "status": "active"},
+            {"resource_type": "device group", "display_name": "All phones", "status": "planned"},
+        ]
+        future = {"resource_type": "device group", "display_name": "All phones"}
+        saved = self.action(owner, "set-rollout-status", {
+            "id": "T-1", **fields, "stages": json.dumps([stages[0], future]),
+        })
+        self.assertEqual(saved["stages"], stages)
+        self.call(owner, ticket + "/rollout", method="PUT", json={**fields, "expected_event": saved["event_id"]})
+        self.assertEqual(self.call(peer, ticket).json["rollout"]["current"]["stages"], stages)
+        self.assertEqual(self.call(peer, path).json["linked_work"][0]["rollout_stages"], stages)
+        self.assertNotIn("All phones", self.call(guest, path).get_data(as_text=True))
+        self.assertNotIn("All phones", self.call(guest, ticket).get_data(as_text=True))
+        self.assertNotIn("All phones", self.call(guest, ticket + "/activity").get_data(as_text=True))
+        self.assertNotIn("All phones", self.call(guest, "/api/v1/activity?detail=all").get_data(as_text=True))
+        self.call(guest, ticket + "/rollout", method="PUT", json={**fields, "stages": []}, status=401)
+        for invalid in ["broken", {}, [None], [{}], [{**stages[0], "status": "deploy"}]]:
+            self.call(owner, ticket + "/rollout", method="PUT", json={**fields, "stages": invalid}, status=400)
+        self.call(owner, ticket + "/rollout", method="PUT", json={**fields, "stages": stages[::-1]})
+        self.assertEqual(self.call(peer, path).json["linked_work"][0]["rollout_stages"], stages[::-1])
+        self.call(owner, ticket + "/rollout", method="PUT", json={**fields, "stages": []})
+        self.assertNotIn("rollout_stages", self.call(peer, path).json["linked_work"][0])
+
     def test_staged_rollout_due_checks_are_exact_and_close_on_disposition(self):
         app = self.app(portal_reader=True)
         avery, avery_id = self.login(app, "Avery")
