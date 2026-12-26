@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 26 · Active Summary.** The server selects pending worker reports for visible owners together. No client change is needed. After upgrading, compare counts, order and subsequent pages for a single project and All.
+
 - **December 26 · Pending reports.** After the server upgrade, refresh Reports with requests hidden. Check that the pending count, preview and subsequent pages all exclude reports on request tickets. Linked reviews remain on their requests.
 
 - **December 26 · Sender diagnostics.** Optional shared scheduler counters now report CPU time for reaped children where supported, plus startup and presence launches, spawn failures and calls in flight. Compare snapshots from the same process with no calls in flight at either endpoint. The counts cannot attribute CPU to individual launch sites. Offline tests verified overlapping calls and restarts. Counters remain off by default.
