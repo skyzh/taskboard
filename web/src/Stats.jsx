@@ -590,7 +590,7 @@ export default function Stats({ revision, period = 'day', project, statsResource
   const [group, setGroup] = useState('agent')
   const [lastAttention, setLastAttention] = useState(null)
   const navigate = useBoardNavigation()
-  const localResource = useStatsResource(statsResource ? null : queryPath('/stats', { period, project }), revision)
+  const localResource = useStatsResource(statsResource ? null : queryPath('/stats', { period, project, readings: 'summary' }), revision)
   const resource = statsResource || localResource
   const data = resource.data
   const attention = data?.human_attention
@@ -632,9 +632,9 @@ export default function Stats({ revision, period = 'day', project, statsResource
           {data.peer_requests && <PeerRequests requests={data.peer_requests} />}
           {data.integrations && <IntegrationActivity integrations={data.integrations} />}
           {(data.shared_delivery_latency || data.delivery_latency) && (
-            <DeliveryLatency shared={data.shared_delivery_latency} scoped={data.delivery_latency} />
+            <DeliveryLatency stats={data} key={project} shared={data.shared_delivery_latency} scoped={data.delivery_latency} />
           )}
-          {runtimeMatches && <RuntimeTimeline timeline={runtime} bucketSeconds={runtimeBucketSeconds[data.period ?? period]} />}
+          {runtimeMatches && <RuntimeTimeline stats={data} key={project} timeline={runtime} bucketSeconds={runtimeBucketSeconds[data.period ?? period]} />}
           {data.reporter_health && <ReporterHealth health={data.reporter_health} showProject={!project} />}
           <ActiveChart buckets={data.buckets} width={data.bucket_seconds} />
           <section className="panel" aria-labelledby="stats-recorded-work">

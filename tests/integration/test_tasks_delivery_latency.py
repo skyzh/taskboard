@@ -188,6 +188,28 @@ def replay_delivery_latency(test, board, app, connect):
         app_ready,
     ]}
     test.assertEqual(public["shared_delivery_latency"], shared)
+
+    def readings(client, series, project="T", status=200, period="hour"):
+        return board.call(client, endpoint + "/readings", query_string={
+            **bounds, "project": project, "period": period, "series": series,
+        }, status=status).json
+
+    for client, series, expected in ((public_viewer, "shared", shared), (owner, "scoped", data)):
+        expanded = readings(client, series)
+        for group in expanded["groups"]:
+            buckets = group.pop("series", {})
+            for name, interval in group["intervals"].items():
+                points = buckets.get(name, [])
+                test.assertEqual(sum(point["samples"] for point in points), interval["samples"])
+                for point in points:
+                    test.assertIn(point.pop("index"), range(12))
+                    if len(points) == 1:
+                        test.assertEqual(point, interval)
+        test.assertEqual(expanded, expected)
+    readings(public_viewer, "scoped", status=404)
+    readings(owner, "shared", project="LAB", status=404)
+    readings(viewer, "scoped", project="LAB", status=404)
+    readings(owner, "scoped", period="week", status=400)
     for client in (owner, viewer, manager):
         test.assertEqual(read(client, "T")["shared_delivery_latency"], shared)
         test.assertEqual(read(client)["shared_delivery_latency"], shared)

@@ -1,4 +1,6 @@
 import React, { useState } from 'react'
+import { ReadingsStatus, useReadings } from './StatsReadings.jsx'
+import { useTimeZone } from './timeZone.js'
 import SegmentedControl from './SegmentedControl.jsx'
 
 const scopes = [
@@ -35,10 +37,12 @@ function supportsStage(carrier, kind, key, shared) {
   return !(shared && carrier === 'external' && key === 'acceptance_to_pickup')
 }
 
-export default function DeliveryLatency({ shared, scoped }) {
+export default function DeliveryLatency({ shared, scoped, stats }) {
   const [selection, setSelection] = useState('shared')
   const both = shared && scoped
   const showShared = both ? selection === 'shared' : Boolean(shared)
+  const { formatTimestamp } = useTimeZone()
+  const details = useReadings(stats, showShared ? 'shared' : 'scoped')
   const { groups } = showShared ? shared : scoped
   const headingId = showShared ? 'stats-shared-delivery-latency' : 'stats-delivery-latency'
   return (
@@ -55,6 +59,7 @@ export default function DeliveryLatency({ shared, scoped }) {
           <p className="stats-note">
             Eligibility uses a recorded Ready transition or scheduled due time. Linked pickups have a signed cue reference.
             Manual pickup requires separate evidence.
+            {stats?.readings_on_demand && ' Expand a stage to see samples grouped by acceptance time.'}
           </p>
           <table className="stats-table stats-delivery-latency" aria-labelledby={headingId}>
             <thead><tr>
@@ -73,7 +78,7 @@ export default function DeliveryLatency({ shared, scoped }) {
                 ['linked', 'linked'], ['manual', 'manual'], ['fallback', 'fallback'], ['unknown', 'unknown pickup'],
               ])
               return (
-                <tbody key={JSON.stringify([carrier, kind])}>
+                <tbody key={JSON.stringify([showShared, carrier, kind])}>
                   <tr className="stats-delivery-latency-group">
                     <th scope="rowgroup" colSpan={4}>
                       <strong>{carriers[carrier] ?? carrier} · {cueKinds[kind] ?? kind.replaceAll('_', ' ')}</strong>
@@ -86,15 +91,36 @@ export default function DeliveryLatency({ shared, scoped }) {
                   {stages.map(([key, label]) => {
                     const timing = intervals[key]
                     if (!timing.samples && !supportsStage(carrier, kind, key, showShared)) return null
+                    const id = JSON.stringify([showShared, carrier, kind, key])
+                    const points = details.data?.groups.find(row => row.carrier === carrier && row.kind === kind)?.series?.[key]
+                    const open = details.expanded.includes(id)
                     return (
-                      <tr key={key}>
-                        <th scope="row">{label}</th>
-                        {timing.samples > 0 ? <>
-                          <td>{counts.format(timing.samples)}</td>
-                          <td>{elapsed(timing.p50_ms)}</td>
-                          <td>{elapsed(timing.p95_ms)}</td>
-                        </> : <td colSpan={3}>No paired timestamps</td>}
-                      </tr>
+                      <React.Fragment key={key}>
+                        <tr>
+                          <th scope="row">{stats?.readings_on_demand && timing.samples > 0 ? (
+                            <button type="button" aria-expanded={open} onClick={() => details.toggle(id, !open)}>
+                              {label}
+                            </button>
+                          ) : label}</th>
+                          {timing.samples > 0 ? <>
+                            <td>{counts.format(timing.samples)}</td>
+                            <td>{elapsed(timing.p50_ms)}</td>
+                            <td>{elapsed(timing.p95_ms)}</td>
+                          </> : <td colSpan={3}>No paired timestamps</td>}
+                        </tr>
+                        {open && <tr><td colSpan={4} className="stats-readings">
+                          {points ? <ul>
+                            {points.map(({ index, samples, p50_ms, p95_ms }) => {
+                              const bucket = stats.buckets[index]
+                              return <li key={index}>
+                                {formatTimestamp(bucket.from, true)} to {formatTimestamp(bucket.to, true)}
+                                {' · '}{counts.format(samples)} {samples === 1 ? 'sample' : 'samples'}
+                                {' · '}p50 {elapsed(p50_ms)} · p95 {elapsed(p95_ms)}
+                              </li>
+                            })}
+                          </ul> : <ReadingsStatus resource={details} />}
+                        </td></tr>}
+                      </React.Fragment>
                     )
                   })}
                 </tbody>

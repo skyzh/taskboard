@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { ReadingsStatus, useReadings } from './StatsReadings.jsx'
 import { useTimeZone } from './timeZone.js'
 
 const nativeStates = {
@@ -28,7 +29,7 @@ const legacyPresence = { working: 'active', idle: 'idle', unavailable: 'offline'
 const statePriority = { unknown: 1, inactive: 2, offline: 3, error: 4, idle: 5, 'directory-idle': 5, online: 6, busy: 7, active: 8 }
 
 function directoryPresence(interval) {
-  if (!interval.readings?.length) return
+  if (!(interval.reading_count ?? interval.readings?.length)) return
   const activity = interval.directory_activity
   if (activity === 'idle') return 'directory-idle'
   if (activity === 'busy' || activity === 'unknown' || activity === 'inactive') return activity
@@ -44,7 +45,7 @@ function presence(interval) {
 }
 
 function intervalLabel(interval, legend) {
-  if (!interval.readings?.length) return 'No reading'
+  if (!(interval.reading_count ?? interval.readings?.length)) return 'No reading'
   const state = presence(interval)
   if (state === 'idle' && !interval.raft_activity) return nativeStates.idle
   return legend[state] ?? 'Unknown'
@@ -55,7 +56,7 @@ function chartBlocks(intervals, start, end, blockMilliseconds) {
   const blocks = new Map()
   for (const interval of intervals) {
     const state = presence(interval)
-    if (!state || !interval.readings?.length) continue
+    if (!state || !(interval.reading_count ?? interval.readings?.length)) continue
     const left = Math.max(start, Date.parse(interval.start_at))
     const right = Math.min(end, Date.parse(interval.end_at))
     if (right <= left) continue
@@ -92,7 +93,9 @@ function ReadingTimes({ readings }) {
   )
 }
 
-export default function RuntimeTimeline({ timeline, bucketSeconds }) {
+export default function RuntimeTimeline({ timeline, bucketSeconds, stats }) {
+  const details = useReadings(stats, 'runtime')
+  const rows = new Map(details.data?.agents.map(agent => [agent.id, agent.intervals]))
   const { formatDate, formatDay, formatTimestamp } = useTimeZone()
   const { from, to, agents, scope } = timeline
   const allProjects = scope === 'all'
@@ -134,31 +137,35 @@ export default function RuntimeTimeline({ timeline, bucketSeconds }) {
           </time>)}
         </div>
         {agents.length ? <ul className="runtime-agents" role="list">
-          {agents.map(agent => (
-            <li key={agent.id}>
-              <h3>{agent.name}</h3>
-              <div className="runtime-track" aria-hidden="true">
-                {chartBlocks(agent.intervals, start, end, blockMilliseconds).map(({ left, right, state }) => (
-                  <span key={left} className={`runtime-state ${state}`} style={{
-                    left: `${(left - start) / duration * 100}%`, width: `${(right - left) / duration * 100}%`,
-                  }} />
-                ))}
-              </div>
-              <details>
-                <summary>Intervals for {agent.name}</summary>
-                <ul>
-                  {agent.intervals.map(interval => (
-                    <li key={interval.start_at}>
-                      {intervalLabel(interval, legend)} ·{' '}
-                      <time dateTime={interval.start_at}>{label(interval.start_at)}</time> to <time dateTime={interval.end_at}>{label(interval.end_at)}</time>
-                      {interval.raft_status && <span> · {interval.raft_status}</span>}
-                      <ReadingTimes readings={interval.readings || []} />
-                    </li>
+          {agents.map(agent => {
+            const intervals = stats?.readings_on_demand ? rows.get(agent.id) : agent.intervals
+            const show = !stats?.readings_on_demand || details.expanded.includes(agent.id)
+            return (
+              <li key={agent.id}>
+                <h3>{agent.name}</h3>
+                <div className="runtime-track" aria-hidden="true">
+                  {chartBlocks(agent.intervals, start, end, blockMilliseconds).map(({ left, right, state }) => (
+                    <span key={left} className={`runtime-state ${state}`} style={{
+                      left: `${(left - start) / duration * 100}%`, width: `${(right - left) / duration * 100}%`,
+                    }} />
                   ))}
-                </ul>
-              </details>
-            </li>
-          ))}
+                </div>
+                <details onToggle={event => details.toggle(agent.id, event.currentTarget.open)}>
+                  <summary>Intervals for {agent.name}</summary>
+                  {show && (intervals ? <ul>
+                    {intervals.map(interval => (
+                      <li key={interval.start_at}>
+                        {intervalLabel(interval, legend)} ·{' '}
+                        <time dateTime={interval.start_at}>{label(interval.start_at)}</time> to <time dateTime={interval.end_at}>{label(interval.end_at)}</time>
+                        {interval.raft_status && <span> · {interval.raft_status}</span>}
+                        <ReadingTimes readings={interval.readings || []} />
+                      </li>
+                    ))}
+                  </ul> : <ReadingsStatus resource={details} />)}
+                </details>
+              </li>
+            )
+          })}
         </ul> : <p className="stats-note">{allProjects ? 'No agents in enrolled projects.' : 'No agents in this project.'}</p>}
       </>}
     </section>

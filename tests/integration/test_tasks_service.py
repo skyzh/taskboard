@@ -734,6 +734,20 @@ class TasksServiceTest(BackendTestCase):
                     })
                     self.assertEqual(pair["project"], project_stats["runtime_timeline"])
                     self.assertEqual(pair["all"], all_stats["runtime_timeline"])
+                    for scope, original in (({}, all_stats), ({"project": "T"}, project_stats)):
+                        query = {**scope, "period": period}
+                        compact = self.call(peer, "/api/v1/stats", query_string={
+                            **query, "readings": "summary",
+                        }).get_json()
+                        detailed = self.call(peer, "/api/v1/stats/readings", query_string={
+                            **query, "series": "runtime", "from": compact["from"], "to": compact["to"],
+                        }).get_json()
+                        self.assertEqual(detailed, original["runtime_timeline"])
+                        for agent in detailed["agents"]:
+                            for interval in agent["intervals"]:
+                                interval["reading_count"] = len(interval.pop("readings"))
+                        self.assertEqual(detailed, compact["runtime_timeline"])
+                        self.assertEqual(compact["runtime_metrics"], original["runtime_metrics"])
             self.action(peer, coverage, query_string={**bounds, "to": first}, status=400)
         self.assertEqual(self.call(owner, "/api/v1/stats").get_json()["runtime_timeline"]["scope"], "all")
 
