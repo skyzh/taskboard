@@ -406,7 +406,7 @@ def carrier_diagnostic(result, reply, failure, code):
     return diagnostic
 
 
-def rendered_action_response(message):
+def rendered_action_response(message, action):
     header, _, payload = message.partition("\n")
     match = RENDERED_ACTION_RESPONSE.fullmatch(header.rstrip("\r"))
     if not match:
@@ -414,6 +414,12 @@ def rendered_action_response(message):
     explanation, _, fields = payload.partition("\nother fields: ")
     lines = explanation.splitlines()
     prefix = "  │ "
+    # Raft can summarize a single rejection as a bullet without the JSON feedback.
+    if (action, match[1], match[2]) in {
+        ("advance-task", "409", "PARK_LIMIT_EXCEEDED"),
+        ("fetch-github", "424", "REQUEST_REJECTED"),
+    } and len(lines) == 1 and lines[0].startswith("  • "):
+        prefix = "  • "
     if not lines or any(not line.startswith(prefix) for line in lines):
         return None, {}
     body = reply_json(fields)
@@ -483,7 +489,7 @@ def invocation_failure(result, reply, failure, code, service, action, *, write):
     match = ACTION_RESPONSE.fullmatch(header.strip())
     status = int(match[1]) if carrier_response and domain != "integration_action_transport" and match else None
     if status is None and carrier_response and domain in (None, "integration_action") and isinstance(message, str):
-        status, rendered_body = rendered_action_response(message)
+        status, rendered_body = rendered_action_response(message, action)
         if status is not None:
             embedded_body = rendered_body
     if status in APP_REJECTION or (write and status == 503):

@@ -8272,6 +8272,43 @@ class TasksServiceTest(BackendTestCase):
             self.assertEqual(search(marker), [], marker)
         self.action(sam, "search-activity", query_string={"q": "Fixture teal", "project": "T"}, status=403)
 
+    def test_signed_duplicate_suggestions_before_creation(self):
+        app = self.app(portal_reader=True, project_admin_subject=self.provider.people["Sam"]["sub"])
+        seeker, _ = self.login(app, "Avery")
+        owner, principal = self.login(app, "Blake")
+        admin, _ = self.login(app, "Sam")
+        self.call(admin, "/api/v1/projects", method="POST", json={
+            "prefix": "LAB", "title": "Private examples", "visibility": "ring1",
+        })
+        self.call(admin, "/api/v1/projects/LAB/ring1", method="PUT", json={"principal": principal, "allowed": True})
+        title = "Repair notification delivery"
+        draft = {"title": title, "step": "Check the sender."}
+
+        def create(name, project="T"):
+            return self.action(owner, "create-task", {**draft, "project": project, "title": name})["key"]
+
+        original = create(title)
+        others = [create(f"Notification delivery sample {n}") for n in range(6)]
+        closed = create(title)
+        self.action(owner, "close-task", {"id": closed, "reason": "Already covered."})
+        done = create(title)
+        self.action(owner, "advance-task", {"id": done, "transition": "start", "note": "Checking delivery."})
+        self.action(owner, "advance-task", {"id": done, "transition": "done", "note": "Verified delivery."})
+        private = create(title, "LAB")
+        query = {"title": title}
+        action = "suggest-duplicates"
+        self.action(app.test_client(), action, query_string=query, status=401)
+        self.action(seeker, action, query_string={**query, "project": "LAB"}, status=404)
+        lab = self.action(owner, action, query_string={**query, "project": "LAB"})
+        self.assertEqual([item["key"] for item in lab["items"]], [private])
+        preview = self.action(seeker, action, query_string=query)
+        self.assertEqual([item["key"] for item in preview["items"]], [original, *reversed(others[-4:])])
+        self.assertEqual(self.action(seeker, action, query_string={"title": "Update calendar"})["items"], [])
+        status, output, errors = self.shared_cli(seeker, action, title, "--project", "T")
+        self.assertEqual((status, errors), (0, ""))
+        self.assertEqual(json.loads(output)["items"], preview["items"])
+        self.assertEqual(self.action(seeker, "create-task", draft)["key"], "T-11")
+
     def test_task_suggestions_rank_exact_keys_prefixes_and_title_typos(self):
         app = self.app(portal_reader=True)
         owner_client, owner = self.login(app, "Avery")
@@ -22647,11 +22684,21 @@ class TasksServiceTest(BackendTestCase):
         activity = {"id": "T-1"}
         before = self.action(agent, "task-activity", query_string=activity)["items"]
         rejected = self.action(agent, "fetch-github", report, status=424)
-        message = "GitHub fetching is disabled and this merge has no saved confirmation."
-        self.assertEqual(rejected["error"], message)
-        code, output, errors = self.shared_cli(agent, "record-merge", "T-1", pull, report["merge_commit"])
-        self.assertEqual((code, output), (1, ""))
-        self.assertIn(f"Shared write rejected. {message}", errors)
+        disabled = self.action(agent, "fetch-github", activity, status=503)
+        self.assertIn("GitHub fetching is disabled", disabled["error"])
+        self.assertIn("Ask the board operator", disabled["error"])
+        message = rejected["error"]
+        self.assertIn("GitHub fetching is disabled", message)
+        self.assertIn("no saved confirmation", message)
+        self.assertIn("Ask the board operator", message)
+        summarized = json.dumps({"ok": False, "error": {
+            "message": f"service action answered HTTP 424 {rejected['feedback'][0]['code']}:\n  • {message}",
+        }})
+        for carrier in (None, {"fetch-github": summarized}):
+            code, output, errors = self.shared_cli(agent, "record-merge", "T-1", pull, report["merge_commit"],
+                                                   carrier_errors=carrier)
+            self.assertEqual((code, output), (1, ""))
+            self.assertIn(f"Shared write rejected. {message}", errors)
         self.assertEqual(self.action(agent, "task-activity", query_string=activity)["items"], before)
 
     def test_github_extensions_project_policy_status_staleness_and_verified_pi_deployments(self):

@@ -285,7 +285,10 @@ its wake subscriptions, and have the project owner remove access as appropriate.
    issue. Strip fragments and query strings from the URL used to match the
    source, and keep exact review links as separate evidence. Compare the
    sources and current steps if more than one ticket matches, including
-   results on later pages. Create a new
+   results on later pages. To check a draft title, run
+   `tasks --url BOARD suggest-duplicates "Draft title" --project PROJECT` or call
+   GET `suggest-duplicates` with `title` and `project`. Review up to five similar
+   open tickets in that project. The preview saves nothing. Create a new
    ticket only when the work needs tracking and no matching ticket exists.
    Attach a newly opened GitHub issue or PR via `link-github`, passing the
    ticket ID and canonical URL. Read back that ticket to verify its source

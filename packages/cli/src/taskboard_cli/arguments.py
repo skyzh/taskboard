@@ -173,7 +173,12 @@ def arguments(argv=None):
                       help="Use the configured PostgreSQL board for service and operator commands.")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    add = commands.add_parser("add", help="Create a ready task with one named owner.", epilog=FIELD_GUIDANCE_HELP)
+    duplicates = commands.add_parser("suggest-duplicates", help="Preview up to five similar open tickets before adding one.")
+    duplicates.add_argument("title", type=nonblank)
+    duplicates.add_argument("--project", type=nonblank, help="Project prefix. Defaults to the board’s default project.")
+
+    add = commands.add_parser("add", help="Create a ready task with one named owner.",
+                              epilog=FIELD_GUIDANCE_HELP + " Use suggest-duplicates to check for similar work first.")
     add.add_argument("title", type=nonblank)
     add.add_argument("--project", type=nonblank, help="Project prefix. Defaults to the board’s default project.")
     add.add_argument("--dri", type=nonblank, help="Verify the signed-in owner.")

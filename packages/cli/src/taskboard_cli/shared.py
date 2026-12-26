@@ -45,7 +45,7 @@ ADVANCES = {
     "start", "update", "wait", "resume", "done", "park", "remind", "unpark",
     "assign-human", "redirect-decision", "withdraw-decision",
 }
-READS = {"ask-capacity", "ask-policy",
+READS = {"suggest-duplicates", "ask-capacity", "ask-policy",
          "context", "list", "next", "goals", "show", "workers", "reviews", "watched", "recurring-show", "recurring-list", "tagged",
          "search", "search-results", "search-result", "pull-brain", "knowledge-areas", "knowledge-sweep", "knowledge-stage-review",
          "readiness", "raft-channel-show", "wake-subscriptions", "field-guidance",
@@ -1892,6 +1892,11 @@ def run_shared_action(board, args, context, *, local_dri=None):
         if args.before is not None:
             params["before"] = args.before
         return json.dumps(board.invoke("my-ready-wake-history", params), ensure_ascii=False)
+    if command == "suggest-duplicates":
+        params = {"title": args.title}
+        if args.project:
+            params["project"] = projects.prefix(args.project)
+        return json.dumps(board.invoke(command, params), ensure_ascii=False)
     if command == "search-results":
         params = {"q": args.query, "project": args.project, "scope": args.scope, "type": args.type,
                   "limit": args.limit, "before": args.before, "ticket": args.ticket,

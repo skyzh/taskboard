@@ -74,6 +74,7 @@ _ACTIONS = {
     "recurring-state": "Check the saved recurring definition with recurring-show.",
     "save-goal": "Read the saved project goals with my-goals.",
     "search-activity": "Open the matching Activity entry and verify what applies to your work.",
+    "suggest-duplicates": "Open a matching ticket or use create-task if none fits.",
     "search-tasks": "Open a matching ticket before starting duplicate work.",
     "set-profile": "Check your signed-in profile with context.",
     "tagged-tasks": "Open a matching ticket to check its current step and evidence.",

@@ -131,6 +131,19 @@ def subagent_launch_join(db):
     return f"JOIN events AS launch ON {subagent_launch_match(db)}"
 
 
+def duplicate_title_rank(needle, words, title):
+    if title == needle:
+        return 0
+    if needle in title and len(needle) >= 3:
+        return 1
+    candidate = set(SEARCH_WORDS.findall(title))
+    shared = len(candidate & words)
+    # Require at least half of each title to match, then prefer tighter overlaps.
+    if shared >= 2 and 2 * shared >= max(len(words), len(candidate)):
+        return 2 - shared / len(candidate | words)
+    return None
+
+
 def title_suggestion_rank(needle, words, title):
     if needle in title:
         return 2
@@ -2181,17 +2194,21 @@ class BoardQueries:
                     })
         return sources
 
-    def task_suggestions(self, search, *, project, kind=None):
+    def task_suggestions(self, search, *, project, kind=None, duplicates=False):
         needle = search.casefold()
-        key = SUGGESTION_KEY.fullmatch(search.upper())
+        key = None if duplicates else SUGGESTION_KEY.fullmatch(search.upper())
         if key and project not in (None, key[1]):
             return []
         project = key[1] if key else project
         prefix = key[1] + "-" + (key[2].lstrip("0") or key[2]) if key else None
         words = SEARCH_WORDS.findall(needle)
-        scope, bindings = self.project_visibility("current.project_prefix")
+        if duplicates:
+            words = set(words)
+        scope, bindings = self.project_visibility("current.project_prefix", active_only=duplicates)
         maintained = maintained_record_scope(self.db, task="current", state="current.display_state")
         where = f" WHERE {scope}" + (" AND project_prefix = ?" if project else "")
+        if duplicates:
+            where += " AND current.state <> 'done'"
         params = (DECISION_RECORD_TAG, *bindings, *((project,) if project else ()))
         current = ledger.current_tasks_sql(self.db, include_knowledge=kind is not None)
         query = (f"SELECT id, title, project_prefix, project_number, event_id, CASE WHEN {maintained} "
@@ -2210,6 +2227,8 @@ class BoardQueries:
                 reference = projects.row_reference(row)
                 if prefix is not None:
                     rank = 0 if reference == prefix else 1 if reference.startswith(prefix) else None
+                elif duplicates:
+                    rank = duplicate_title_rank(needle, words, row["title"].casefold())
                 else:
                     title = row["title"].casefold()
                     rank = 1 if kind is not None and title == needle else title_suggestion_rank(needle, words, title)
@@ -2219,7 +2238,7 @@ class BoardQueries:
                         result["type"] = row["suggestion_type"]
                     yield rank, -row["event_id"], result
 
-        return [row for _, _, row in nsmallest(6, matches(), key=lambda match: match[:2])]
+        return [row for _, _, row in nsmallest(5 if duplicates else 6, matches(), key=lambda match: match[:2])]
 
     def search_rows(self, terms, args, order, limit, priority_order, matches, *,
                     include_knowledge=False, base_sql=None, updated_order=False, answer_projection=None,

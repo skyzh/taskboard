@@ -604,7 +604,7 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
 
     def test_project_park_limit_reports_a_correctable_cutoff(self):
         self.board.call(self.owner, "/api/v1/projects/LAB/advanced-settings", method="PUT", json={
-            "revision": 0, "settings": {**DEFAULTS, "max_park_hours": 3},
+            "revision": 0, "settings": {**DEFAULTS, "max_park_hours": 3, "park_advisory_hours": 1},
         })
         with patch("tasks_core.timestamp", return_value="2030-04-01T18:00:00Z"):
             receipt = self.board.action(self.owner, "create-task", {
@@ -620,6 +620,20 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
             self.assertEqual((browser_error["code"], browser_error["max_park_hours"], browser_error["latest_park_at"]),
                              ("PARK_LIMIT_EXCEEDED", 3, latest))
             self.assertNotIn("override", browser_error["feedback"][0])
+            self.assertIn("Confirmation cannot extend", browser_error["error"])
+            confirmed = ("--confirm-long-park", "--confirm-long-park-reason", "Review the later sample.")
+            summarized = json.dumps({"ok": False, "error": {
+                "message": f"service action answered HTTP 409 {browser_error['code']}:\n  • {browser_error['error']}",
+            }})
+            for carrier in (None, {"advance-task": summarized}):
+                status, _, errors = self.board.shared_cli(
+                    self.owner, "park", ticket, "Review the sample.", "--until", "2030-04-01T21:00:01Z",
+                    *confirmed, carrier_errors=carrier,
+                )
+                self.assertEqual(status, 1)
+                self.assertIn(browser_error["error"], errors)
+                self.assertNotIn("--confirm-long-park", errors)
+                self.assertNotIn("outcome unknown", errors)
 
             status, _, errors = self.board.shared_cli(
                 self.owner, "park", ticket, "Review the sample.", "--until", "2030-04-01T17:00:01-04:00",
@@ -631,7 +645,7 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
             self.assertEqual(self.board.call(self.owner, path).json["task"], before)
 
             status, _, errors = self.board.shared_cli(
-                self.owner, "park", ticket, "Review the sample.", "--until", latest,
+                self.owner, "park", ticket, "Review the sample.", "--until", latest, *confirmed,
             )
             self.assertEqual((status, errors), (0, ""))
             parked = self.board.call(self.owner, path).json["task"]
@@ -672,6 +686,8 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
             self.assertEqual(advance("T-2", "park", defer_minutes=180)["defer_until"], latest)
             warning = advance("T-1", "park", defer_minutes=181, status=409)
             self.assertEqual(warning["code"], "PARK_ADVISORY_CONFIRMATION_REQUIRED")
+            self.assertIn("--confirm-long-park-reason", warning["error"])
+            self.assertIn(latest, warning["error"])
             confirmed = advance("T-1", "park", defer_minutes=181, confirm_long_park=True,
                                 confirm_long_park_reason="The sample completes one minute later.")
             self.assertEqual(confirmed["defer_until"], "2030-04-01T21:01:00Z")
@@ -712,7 +728,7 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
             )
             self.assertEqual(code, 1)
             self.assertIn(latest, error)
-            self.assertIn("--confirm-long-park", error)
+            self.assertIn("--confirm-long-park-reason", error)
             self.assertNotIn("outcome unknown", error)
             code, output, error = self.board.shared_cli(self.owner, "remind", "T-4", "--until", due, "--confirm-long-park", "--confirm-long-park-reason", "Exercise the later fixture revisit.")
             self.assertEqual((code, error), (0, ""))
