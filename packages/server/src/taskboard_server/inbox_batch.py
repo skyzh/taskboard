@@ -507,6 +507,17 @@ class InboxBatchDelivery:
                 return "accepted", key
         delivery = json.loads(journal["document"]).get("delivery") if journal is not None else self.sender.app_delivery
         direct = delivery == "inbox"
+        # Cold and settled boards need no presence read. A pending poll still
+        # observes Idle, and dispatch performs its own fresh authorization.
+        ready_order_at, legacy_ready_order = self._ready_order(journal, now)
+        initial = None
+        if journal is None and not direct and self.sender.idle_gate.board_presence:
+            initial = self._selected(saved, lane=lane, ready_order_at=ready_order_at)
+            if not initial[0] and not initial[3] and lane is None:
+                self.sender.idle_gate.reset()
+                self.scan = {"at": datetime.fromtimestamp(now, timezone.utc).isoformat(),
+                             "empty": True, "attempts": []}
+                return "idle", None
         eligible = direct or self.sender.idle_gate.eligible(first_sample=lane == "recovery")
         # Give newly quiet work its own send even while a prior recovery
         # awaits reconciliation. Preserve the exact previously submitted row.
@@ -530,8 +541,9 @@ class InboxBatchDelivery:
             # A frozen trial envelope cannot become an ordinary Online wake.
             eligible = False
         online = online and ticket_only
-        ready_order_at, legacy_ready_order = self._ready_order(journal, now)
-        selected, items, tip, pending_goal, requires_generic, stalled = self._selected(
+        if eligible or ticket_only:
+            initial = None
+        selected, items, tip, pending_goal, requires_generic, stalled = initial or self._selected(
             saved, journal["ledger_tip"] if journal else 0, include_context=eligible and journal is None,
             ticket_only=ticket_only, direct=direct, lane=lane, ready_age=ready_age,
             ready_order_at=ready_order_at, legacy_ready_order=legacy_ready_order,
