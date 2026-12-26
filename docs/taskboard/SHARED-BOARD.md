@@ -1888,8 +1888,8 @@ destination investigator and human escalation are separate choices.
 
 Turn on **Return stalled investigations to Ready** (`resume_investigations`,
 off by default) to let the configured investigator resume after an automatic
-escalation. The next tick checks for enabled delivery and signed work since
-escalation within the Ready time limit. This includes older unanswered cases.
+escalation. The next tick checks for enabled delivery and signed work in the
+investigation project since escalation within the Ready time limit. This includes older unanswered cases.
 The original owner receives a nonblocking Question linked from the withdrawal.
 Only Start puts the investigation In progress. Manual decisions, changed
 assignments and Stats cases stay outside this option.

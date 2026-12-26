@@ -193,7 +193,7 @@ def withdraw_recovered(db, source, task, case, at, cfg, now, roster):
             return False
         # A healthy sender alone says nothing about the investigator's availability.
         since = max(datetime.fromisoformat(task["at"]), now - timedelta(minutes=cfg["ready_minutes"]))
-        if not activity.recent_signed_work(db, agent, since, now):
+        if not activity.recent_signed_work(db, agent, project, since, now):
             return False
         status = delivery.status(db, {"agent_id": agent}, can_edit=False, now=now)
         if status["delivery"]["state"] != "enabled" or (status.get("recovery") or {}).get("paused"):

@@ -202,8 +202,12 @@ class DiagnosticRecoveryTest(fixtures.DiagnosticsFixture):
         with closing(self.f.connect()) as db, write(db):
             diagnostics.delivery.report(db, self.other, 0, revision="fixture", state=state,
                                         observed_at=self.time(minute))
-            if signed:
-                diagnostics.activity.signed_recovery(db, self.other, "DEV", 100, self.time(minute))
+        if signed:
+            with patch("tasks_app_wake_activity.observation_at", return_value=self.time(minute)):
+                key = self.f.action(self.reader, "create-task", {
+                    "project": "DEV", "title": "Signed work", "step": "Check delivery.",
+                })["receipt"].split()[0]
+                self.f.action(self.reader, "advance-task", {"id": key, "transition": "start", "note": "Checking."})
 
     def questions(self):
         return self.f.call(self.owner, "/api/v1/notifications/requests?project=DEV").json["items"]
@@ -225,6 +229,11 @@ class DiagnosticRecoveryTest(fixtures.DiagnosticsFixture):
         task = self.f.call(self.owner, "/api/v1/tasks/DEV-1").json["task"]
         self.assertEqual((task["state"], task["dri"]), ("ready", self.other))
         self.assertEqual(task["context"]["following_request_id"], question["id"])
+        public = self.owner.application.test_client()
+        public_detail = self.f.call(public, "/api/v1/tasks/DEV-1").json
+        self.assertEqual(public_detail["task"]["state"], "ready")
+        self.assertNotIn(question["reason"], json.dumps(public_detail))
+        self.f.call(public, "/api/v1/notifications/requests?project=DEV", status=401)
         self.f.action(self.reader, "advance-task", {"id": "DEV-1", "transition": "start", "note": "Checking."})
         self.scan(25)
         self.assertEqual(self.questions()[0]["id"], question["id"])
@@ -317,3 +326,20 @@ class DiagnosticRecoveryTest(fixtures.DiagnosticsFixture):
         self.assertEqual(self.actions(), ["add", "assign-human", "withdraw-decision"])
         self.assertEqual(len(self.questions()), 1)
         self.assertEqual(self.actions(source), ["add", "start"])
+
+    def test_private_work_does_not_reveal_recovery_on_public_investigation(self):
+        _, original = self.escalate()
+        self.save(resume_investigations=True)
+        with closing(self.f.connect()) as db, write(db):
+            projects.register(db, "PRIVATE", "Private", self.key)
+            ring1.mark_private(db, "PRIVATE", [self.key, self.other])
+        self.report_activity(21, signed=False)
+        with patch("tasks_app_wake_activity.observation_at", return_value=self.time(21)):
+            private = self.f.action(self.reader, "create-task", {
+                "project": "PRIVATE", "title": "Private work", "step": "Check the sample.",
+            })["receipt"].split()[0]
+            self.f.action(self.reader, "advance-task", {"id": private, "transition": "start", "note": "Checking."})
+        self.scan(22)
+        self.assertEqual(self.actions(), ["add", "assign-human"])
+        self.assertEqual(self.decisions()[0]["event_id"], original)
+        self.assertEqual(self.questions(), [])
