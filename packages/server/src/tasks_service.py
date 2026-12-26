@@ -7371,8 +7371,13 @@ def create_app(
         before = integer(args["before"], "before") if "before" in args else None
         limit = integer(args.get("limit", 10), "limit", maximum=20)
         reports = query()
-        if project is not None or args.get("view") == "profile":
+        if args.get("view") == "profile":
             return reports.pending_reports(owner, before=before, limit=limit, project=project)
+        if project is not None:
+            return reports.pending_reports(
+                owner, before=before, limit=limit, project=project, unlinked=True,
+                hide_requests=args.get("hide_requests") == "true",
+            )
         _, view, hide_requests, personal_owner = report_filters(args, actor, project)
         prefixes = reports.report_project_prefixes(
             owner, view, hide_requests, personal_owner,
