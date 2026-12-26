@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 26 · Inbox delivery.** Each batch selection reuses the latest event ID checked in its read transaction. A concurrent commit becomes visible on the next selection. The sender still rejects a ledger that falls behind its journal.
+
 - **December 26 · Active Summary.** The server selects pending worker reports for visible owners together. No client change is needed. After upgrading, compare counts, order and subsequent pages for a single project and All.
 
 - **December 26 · Pending reports.** After the server upgrade, refresh Reports with requests hidden. Check that the pending count, preview and subsequent pages all exclude reports on request tickets. Linked reviews remain on their requests.
