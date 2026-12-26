@@ -355,6 +355,71 @@ class TasksTest(unittest.TestCase):
                 self.assertEqual(main([*draft, "--force", "--force-reason", "Plans changed."]), 0)
                 invoke.assert_called_with(action, {**original, "force": True, "force_reason": "Plans changed."}, write=True)
 
+    def test_capacity_preview_and_sends_are_advisory(self):
+        context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/", "decision_recipient_lookup": True}
+        editable = [{"id": 8, "kind": "request", "ticket": "T-3", "revision": 0, "effort": "M"}]
+        preview = {"capacity": {"used": 5, "limit": 6, "projected": 7}, "editable": editable}
+        receipt = {"receipt": "Sent", "id": 9, "capacity": {"used": 7, "limit": 6}, "editable": editable}
+        for transport, flags in (("SharedBoard", ["--shared"]), ("DirectBoard", ["--url", context["board"]])):
+            with (
+                self.subTest(transport=transport), patch.dict("os.environ", {}, clear=True),
+                patch(f"taskboard_cli.shared.{transport}.invoke", side_effect=[context, preview]) as invoke,
+                redirect_stdout(StringIO()) as output,
+            ):
+                self.assertEqual(main([*flags, "ask-capacity", "T-7", "--on", "raft:human:1", "--effort", "M"]), 0)
+                invoke.assert_called_with("ask-capacity", {"id": "T-7", "recipient": "raft:human:1", "effort": "M"})
+                result = json.loads(output.getvalue())
+                self.assertEqual(result["editable"], editable)
+                self.assertIn("7/6 after sending", result["advisory"])
+                self.assertIn("adjust-ask", result["advisory"])
+            for command in ("raise-attention", "assign-human"):
+                with (
+                    self.subTest(transport=transport, command=command), patch.dict("os.environ", {}, clear=True),
+                    patch(f"taskboard_cli.shared.{transport}.invoke", side_effect=[context, receipt]) as invoke,
+                    redirect_stdout(StringIO()) as output,
+                ):
+                    self.assertEqual(main([*flags, command, "T-7", "Which format?", "--option", "CSV", "--on", "Sam",
+                                           "--priority", "low", "--request-key", "send-1", "--effort", "M",
+                                           "--needed-by", "2030-04-02", "--time-zone", "America/Los_Angeles"]), 0)
+                    fields = invoke.call_args.args[1]
+                    self.assertEqual((fields["request_key"], fields["priority"], fields["effort"], fields["needed_by"],
+                                      fields["time_zone"]), ("send-1", "low", "M", "2030-04-02", "America/Los_Angeles"))
+                    self.assertEqual(invoke.call_count, 2)
+                    self.assertIn("Committed", output.getvalue())
+                    self.assertIn("7/6 points", output.getvalue())
+                    self.assertIn("T-3", output.getvalue())
+
+    def test_incomplete_ask_metadata_is_rejected_before_dispatch(self):
+        for command in ("raise-attention", "assign-human"):
+            with (self.subTest(command=command), patch("taskboard_cli.shared.SharedBoard.invoke") as invoke,
+                  self.assertRaises(SystemExit), redirect_stderr(StringIO()) as error):
+                main(["--shared", command, "T-7", "Which format?", "--on", "Sam", "--option", "CSV", "--effort", "M"])
+            self.assertIn("--needed-by", error.getvalue())
+            invoke.assert_not_called()
+
+    def test_signed_ask_policy_and_revision_checked_adjustment(self):
+        context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
+        weights = '{"S":1,"M":2,"L":3}'
+        labels = '{"high":"Urgent","normal":"Normal","low":"Low"}'
+        for command, flags, params, write in (
+            ("ask-policy", [], None, False),
+            ("save-ask-policy", ["--limit", "6", "--weights", weights, "--labels", labels],
+             {"limit": 6, "weights": weights, "labels": labels}, True),
+            ("adjust-ask", ["T-7", "9", "--kind", "decision", "--expected-revision", "0", "--priority", "normal"],
+             {"id": "T-7", "request_id": 9, "kind": "decision", "expected_revision": 0, "priority": "normal"}, True),
+            ("adjust-ask", ["LAB-3", "8", "--expected-revision", "4", "--effort", "S"],
+             {"id": "LAB-3", "request_id": 8, "kind": "request", "expected_revision": 4, "effort": "S"}, True),
+        ):
+            with (
+                self.subTest(command=command, flags=flags), patch.dict("os.environ", {}, clear=True),
+                patch("taskboard_cli.shared.SharedBoard.invoke", side_effect=[context, {"receipt": "OK"}]) as invoke,
+                redirect_stdout(StringIO()) as output,
+            ):
+                self.assertEqual(main(["--shared", command, *flags]), 0)
+                self.assertEqual(json.loads(output.getvalue()), {"receipt": "OK"})
+                self.assertEqual(invoke.call_args.args, (command, params) if params else (command,))
+                self.assertEqual(invoke.call_args.kwargs, {"write": True} if write else {})
+
     def test_goal_review_completion_forwards_assessment_or_explicit_override(self):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
         receipt = {"receipt": "Goal Review recorded.", "event_id": 12, "next_step": "Check Inbox."}

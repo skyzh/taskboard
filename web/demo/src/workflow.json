@@ -2030,8 +2030,12 @@
       "asked_at": "2026-11-24T06:50:00Z",
       "detail": "Which task list should we measure next?",
       "effective_priority": "normal",
+      "effort": "S",
       "id": "decision:23",
       "kind": "decision",
+      "needed_by": null,
+      "overdue": false,
+      "points": 1,
       "requester": "raft:agent:00000000-0000-0000-0000-000000000028",
       "requester_profile": {
         "avatar_url": null,
@@ -2045,6 +2049,7 @@
         "username": "beacon"
       },
       "ticket": "FLOW-6",
+      "time_zone": "UTC",
       "title": "Choose the next speed check"
     }
   ],

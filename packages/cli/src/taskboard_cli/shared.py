@@ -45,7 +45,8 @@ ADVANCES = {
     "start", "update", "wait", "resume", "done", "park", "remind", "unpark",
     "assign-human", "redirect-decision", "withdraw-decision",
 }
-READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watched", "recurring-show", "recurring-list", "tagged",
+READS = {"ask-capacity", "ask-policy",
+         "context", "list", "next", "goals", "show", "workers", "reviews", "watched", "recurring-show", "recurring-list", "tagged",
          "search", "search-results", "search-result", "pull-brain", "knowledge-areas", "knowledge-sweep", "knowledge-stage-review",
          "readiness", "raft-channel-show", "wake-subscriptions", "field-guidance",
          "worker-check", "cue-pauses", "projects", "agent-usage", "api-usage", "project-access", "project-watcher-config",
@@ -56,7 +57,7 @@ READS = {"context", "list", "next", "goals", "show", "workers", "reviews", "watc
          ledger.READ} | attachments.READS
 WAIT_VERIFICATION_WRITES = {"propose-wait", "record-wait-verdict", "confirm-external-wait"}
 WRITES = ADVANCES | {
-    "set-reporting-line",
+    "set-reporting-line", "adjust-ask", "save-ask-policy",
     "confirm-blocker", "create-project", "set-project-icon", "move-task", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
     "resolve-ask", "resolve-question", "ask-recheck-ack", "ask-recheck-defer", "cancel-attention", "edit-fyi",
     "set-ticket-field", "save-dri-postboard", "set-feedback", "submit-feedback",
@@ -417,6 +418,33 @@ def register_subagent(board, args, actor, assignment):
                                      f"then verify it and run `worker-collect {run}`."}
 
 
+def ask_capacity_message(result, *, preview=False):
+    capacity = result["capacity"]
+    used, limit = capacity["used"], capacity["limit"]
+    total = capacity["projected"] if preview else used
+    message = f"Ask capacity · {used}/{limit} points"
+    if preview:
+        message += f" · {total}/{limit} after sending"
+    else:
+        message += " at send"
+    if total <= limit:
+        return message
+    message += f". Over by {total - limit}. Sending is allowed. Changing urgency only reorders Asks."
+    editable = result.get("editable", [])
+    if editable:
+        item = editable[0]
+        kind = item.get("kind", "request")
+        message += f" Your {kind} {item['id']} on {item['ticket']} ({item['effort']})"
+        withdraw = "withdraw-decision" if kind == "decision" else "cancel-attention"
+        if item["effort"] == "S":
+            message += f" can be withdrawn with {withdraw}."
+        else:
+            message += f" can be narrowed with adjust-ask or withdrawn with {withdraw}."
+    elif not preview:
+        message += " Run ask-capacity for your editable Asks."
+    return message
+
+
 def shared_write(board, args, *, context):
     command = args.command
     ask_evidence = evidence(args)
@@ -430,6 +458,7 @@ def shared_write(board, args, *, context):
             reference, args.reason, recipient=args.on, request_key=args.request_key, audience=args.audience,
             unblocks=unblocks, intent=args.intent, options=args.option, selection_mode=args.selection_mode,
             priority=args.priority, tags=args.request_tags,
+            effort=args.effort, needed_by=args.needed_by, time_zone=args.time_zone,
             **advisory_confirmation(args, "force_text"), **transition_override(args), **data,
         )
     if command == "save-goal":
@@ -721,8 +750,8 @@ def shared_write(board, args, *, context):
                 data["options"] = json.dumps(args.option)
             if command == "assign-human" and args.selection_mode is not None:
                 data["selection_mode"] = args.selection_mode
-            if command == "assign-human" and args.priority is not None:
-                data["priority"] = args.priority
+            if command == "assign-human":
+                data.update(priority=args.priority, effort=args.effort, needed_by=args.needed_by, time_zone=args.time_zone)
             if command in ("start", "update"):
                 if args.checklist_step:
                     data["steps"] = json.dumps(args.checklist_step)
@@ -1315,6 +1344,20 @@ def run_shared_action(board, args, context, *, local_dri=None):
         if args.minutes is not None:
             data["minutes"] = args.minutes
         return json.dumps(board.invoke("defer-ask-recheck", data, write=True))
+    if command == "ask-capacity":
+        recipient = "recipient" if is_stable_person_id(args.on, "human") else "recipient_name"
+        result = board.invoke(command, {"id": task_ref(args.id), recipient: args.on, "effort": args.effort})
+        return json.dumps({**result, "advisory": ask_capacity_message(result, preview=True)}, ensure_ascii=False)
+    if command == "ask-policy":
+        return json.dumps(board.invoke(command), ensure_ascii=False)
+    if command == "save-ask-policy":
+        params = {"limit": args.limit, "weights": args.weights, "labels": args.labels}
+        return json.dumps(board.invoke(command, params, write=True), ensure_ascii=False)
+    if command == "adjust-ask":
+        params = {"id": task_ref(args.id), "request_id": args.request_id, "kind": args.kind,
+                  "expected_revision": args.expected_revision, "priority": args.priority, "effort": args.effort}
+        return json.dumps(board.invoke(command, {k: v for k, v in params.items() if v is not None}, write=True),
+                          ensure_ascii=False)
     if command == "sent-requests":
         return json.dumps(board.sent_requests(
             task_ref(args.id), include_fyi_history=args.include_fyi_history, before=args.before, limit=args.limit,
@@ -1795,11 +1838,13 @@ def run_shared_action(board, args, context, *, local_dri=None):
                 output += "\nDecision available in Taskboard Needs me."
             if delivery["reason"]:
                 output += f"\n{delivery['reason']}"
+        if command in ("raise-attention", "assign-human") and result.get("capacity"):
+            output += f"\n{ask_capacity_message(result)}"
         if policy := result.get("ask_policy"):
             if warning := policy["ticket"]["warning"]:
                 output += f"\n{warning}"
             quota = policy["recipient"]
-            if quota["remaining"] is not None:
+            if quota["remaining"] is not None and not result.get("capacity"):
                 output += f"\nRecipient Ask quota · {quota['remaining']} of {quota['limit']} remaining."
                 if next_eligible := quota["next_eligible_at"]:
                     output += f" Next slot at {next_eligible}."

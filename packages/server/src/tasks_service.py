@@ -32,6 +32,7 @@ import tasks_audit as audit
 import tasks_agent_usage
 import tasks_api_usage
 import tasks_ask_policy as ask_policy
+import tasks_capacity as capacity
 import tasks_ticket_fields as ticket_fields
 import tasks_rollouts as rollouts
 import tasks_codex_usage
@@ -206,15 +207,6 @@ class ProjectManagerOnly(RequestError):
     def __init__(self, message, action):
         super().__init__(message, 403)
         self.signed_endpoint = f"raft_action_{action}"
-
-
-class AskRecipientLimit(RequestError):
-    def __init__(self, policy):
-        message = "This recipient has reached the project's Ask limit."
-        if next_eligible := policy["recipient"]["next_eligible_at"]:
-            message += f" The next slot opens at {next_eligible}."
-        super().__init__(message, 409)
-        self.policy = policy
 
 
 class AskAlreadyPending(RequestError):
@@ -1011,8 +1003,6 @@ def create_app(
         if (isinstance(error, ProjectManagerOnly) and request.endpoint == error.signed_endpoint
                 and not g.get("personal_agent_api")):
             payload["error"] = {"code": "MANAGER_ONLY", "message": str(error)}
-        elif isinstance(error, AskRecipientLimit):
-            payload.update(code="ask_recipient_limit", ask_policy=error.policy)
         elif isinstance(error, WaitCycleConflict):
             payload.update(code="WAIT_DEPENDENCY_CYCLE", path=error.path, escalation=error.escalation)
             if error.escalation and (request.endpoint or "").startswith("raft_action_"):
@@ -2576,16 +2566,12 @@ def create_app(
         return (request.endpoint == f"raft_action_{action}" and actor["kind"] == "agent"
                 and not any(g.get(kind) for kind in ("local_dri", "personal_agent_api", "external_agent")))
 
-    def ask_write_policy(connection, task, sender, recipient, now, *, enforce=False):
+    def ask_write_policy(connection, task, sender, recipient, now):
         project = projects.row_project(task)
         settings = workflow_settings.effective(connection, project)
         quota = ask_policy.recipient(connection, project, recipient, now, settings)
-        if enforce and quota["remaining"] != 0:
-            return
         _, ticket = query(connection).ask_summary(sender, task["id"], settings, now)
         policy = {"ticket": ticket, "recipient": quota}
-        if enforce:
-            raise AskRecipientLimit(policy)
         return policy
 
     def confirm_ask_text(connection, project, data, field):
@@ -2602,6 +2588,7 @@ def create_app(
         return reason
 
     def prepare_decision_ask(command, actor, args, links, data):
+        schedule = capacity.metadata(data)
         key = getattr(args, "decision_request_key", None)
         if key is None:
             identity = None
@@ -2612,6 +2599,8 @@ def create_app(
                 payload.append(priority)
             if getattr(args, "request_tags", None):
                 payload.append(args.request_tags)
+            if schedule:
+                payload.append(schedule)
             identity = {"key": key, "digest": sha256(json.dumps(payload, ensure_ascii=False).encode()).hexdigest()}
 
         def retry(connection):
@@ -2636,6 +2625,8 @@ def create_app(
             }
             if actor["kind"] == "agent" and task["event_id"] == saved["id"]:
                 response["decision_delivery"] = decision_delivery(actor, task, args.on)
+            response.update(ask_receipt(connection, args.by, args.on, "decision", saved["id"],
+                                        retry=True, scheduled=bool(schedule)))
             raise DecisionAskReplay(response)
 
         def before_save(connection, task, context, now):
@@ -2643,18 +2634,26 @@ def create_app(
                 if TRANSITION_OVERRIDE_FIELDS & data.keys():
                     raise RequestError("Only a Decision send takes an Ask override.")
                 return
+            if schedule:
+                context["ask_schedule"] = schedule
+            elif command == "redirect-decision":
+                previous_row = capacity.snapshot(connection, task["waiting_on"])["rows"].get(f"decision:{task['event_id']}")
+                if previous_row:
+                    context["ask_schedule"] = {k: previous_row[k] for k in capacity.FIELDS}
+                    context[ledger.ASK_PRIORITY_FIELD] = previous_row["priority"]
             context[ask_policy.PROJECT_FIELD] = projects.row_project(task)
             if identity is not None:
                 context["ask_submission"] = identity
             previous = context.get("request_event_id") if command == "redirect-decision" else None
-            if not ask_policy.was_routed_to(connection, task["id"], previous, args.on):
-                ask_write_policy(connection, task, args.by, args.on, now, enforce=True)
             if reason := check_pending_ask(connection, task, args.on, data, replacing_decision=previous):
                 context[ask_policy.OVERRIDE_REASON] = reason
 
         def after_save(connection, task, context, now):
             if not context.get("human_wait"):
                 args.saved_ask_policy = ask_write_policy(connection, task, args.by, args.on, now)
+                event_id = ledger.get_task(connection, args.id)["event_id"]
+                args.ask_receipt = ask_receipt(connection, args.by, args.on, "decision", event_id,
+                                               scheduled=bool(schedule))
 
         args.before_decision_ask = before_save
         args.after_decision_ask = after_save
@@ -2976,6 +2975,7 @@ def create_app(
             result["assignment_advisory"] = advisory
         if policy := getattr(args, "saved_ask_policy", None):
             result["ask_policy"] = policy
+            result.update(args.ask_receipt)
         if ticket := getattr(args, "recurring_ticket", None):
             result["ticket"] = ticket
         if event := getattr(args, "resolved_event_id", None):
@@ -8190,8 +8190,13 @@ def create_app(
         if cursor := text(request.args, "before", optional=True, maximum=160):
             try:
                 decision, attention, review = json.loads(cursor)
-                if any(value not in (None, NEEDS_YOU_START) and type(value) is not int
-                       for value in (decision, attention)):
+                if isinstance(decision, list) and attention is None:
+                    decision = ordered_feed_cursor(
+                        {"before": json.dumps(decision)}, ("decision", "request"), "Needs you",
+                        priorities=ledger.PRIORITIES,
+                    )
+                elif any(value not in (None, NEEDS_YOU_START) and type(value) is not int
+                         for value in (decision, attention)):
                     raise ValueError
             except (TypeError, ValueError):
                 raise RequestError("Provide a cursor returned by Needs you.") from None
@@ -8437,10 +8442,13 @@ def create_app(
             raise RequestError("Sign in to manage sent requests.", 403)
         with tasks_storage.read(db()) as connection:
             require_visible_task(connection, task)
-            return query(connection).sent_attention(
+            result = query(connection).sent_attention(
                 actor["ledger_key"], task, include_answered=data.get("include_answered") == "true",
                 include_fyi_history=data.get("include_fyi_history") == "true", **page_args(data),
             )
+
+            capacity.enrich_sent(connection, result["items"])
+            return result
 
     def fyi_revision(value):
         if value == "0" or (type(value) is int and value == 0):
@@ -8980,25 +8988,28 @@ def create_app(
                     saved = (event["note"], json.loads(event["links"]), context.get("choices"), context.get("activity_details"))
                     if (saved != (note, [list(link) for link in links], options, details)
                             or context.get("tags", []) != tags
-                            or context.get(ledger.ASK_PRIORITY_FIELD) != priority
+                            or context.get("submitted_priority", context.get(ledger.ASK_PRIORITY_FIELD)) != priority
                             or not question_selection_matches(context, selection_mode)):
                         raise RequestError("This linked Request was already replaced with a different Question.", 409)
-                    return {**receipt, "question_event_id": event["id"], "retired_at": linked["handled_at"],
+                    return {**receipt, **ask_receipt(connection, owner, recipient, "decision", event["id"], retry=True),
+                            "question_event_id": event["id"], "retired_at": linked["handled_at"],
                             "ask_policy": ask_write_policy(connection, task, owner, recipient, ledger.timestamp())}
                 raise RequestError("This linked Request was already handled.", 409)
             if task["state"] != "waiting" or task["event_id"] != wait_event or linked["ready_event_id"] is not None:
                 raise RequestError("This is no longer the current linked wait. Refresh the ticket.", 409)
             confirm_ask_text(connection, project, data, "note")
             require_question_choices(options)
-            if not ask_policy.is_charged_request(connection, request_id):
-                ask_write_policy(connection, task, owner, recipient, ledger.timestamp(), enforce=True)
             args = Namespace(command="assign-human", id=number, by=owner, on=recipient, option=options, note=note,
                              details=details, attention_escalation=escalation, escalation_ask_project=project, request_tags=tags,
                              selection_mode=selection_mode or default_question_selection_mode(actor), ask_priority=priority)
+            extras = {}
+            if original := capacity.snapshot(connection, recipient)["rows"].get(f"request:{request_id}"):
+                extras["ask_schedule"] = {k: original[k] for k in capacity.FIELDS}
+                extras["submitted_priority"] = priority
+                args.ask_priority = priority or original["priority"]
             if reason := check_pending_ask(connection, task, recipient, data, replacing_request=request_id):
-                args.before_decision_ask = lambda db, task, context, at: context.update({
-                    ask_policy.OVERRIDE_REASON: reason,
-                })
+                extras[ask_policy.OVERRIDE_REASON] = reason
+            args.before_decision_ask = lambda db, task, context, at: context.update(extras)
             try:
                 ledger.change_task(connection, args, links)
             except ValueError as error:
@@ -9006,6 +9017,7 @@ def create_app(
             current = ledger.get_task(connection, number)
             connection.execute("UPDATE attention_requests SET handled_at = ? WHERE id = ?", (current["at"], request_id))
             ledger.bump_revision(connection, project)
+            receipt.update(ask_receipt(connection, owner, recipient, "decision", current["event_id"]))
             policy = ask_write_policy(connection, task, owner, recipient, current["at"])
         publish_assigned_question(actor, current)
         return {**receipt, "question_event_id": current["event_id"], "retired_at": current["at"], "ask_policy": policy}
@@ -9108,9 +9120,88 @@ def create_app(
         return {"id": identifier, "task_id": number, "raised_at": raised_at, "receipt": receipt,
                 "audience": "team", "project": project}
 
-    def raise_attention(actor, number, data):
-        local = g.get("local_dri")
+    def ask_settings(actor, data):
+        if data is None:
+            return capacity.policy(db())
+        if not manages_board_prompts(actor):
+            raise RequestError("Only the board administrator can set Ask capacity.", 403)
+        with tasks_storage.write(db()) as connection:
+            saved = capacity.save_policy(connection, data)
+            ledger.bump_revision(connection)
+            return {**saved, "receipt": "Ask capacity settings saved."}
+
+    @app.route("/api/v1/ask-policy", methods=["GET", "PUT"])
+    def ask_policy_settings():
+        write = request.method == "PUT"
+        actor = current_actor(required=True, write=write)
+        return ask_settings(actor, json_body({"limit", "weights", "labels"}) if write else None)
+
+    def own_preview(connection, state, sender, size=None):
+        return capacity.preview(connection, state, sender, actor_key(), g.get("external_agent"), size)
+
+    def ask_receipt(connection, sender, recipient, kind, identifier, *, retry=False, scheduled=False):
+        # The immutable count survives answers, withdrawals and subsequent changes to the policy.
+        key = f"ask_receipt:{kind}:{identifier}"
+        state = capacity.snapshot(connection, recipient)
+        totals = state["capacity"]
+        receipt = {**totals, "projected": totals["used"]}
+        if retry:
+            receipt = capacity.read(connection, key, receipt)
+        else:
+            capacity.store(connection, key, receipt)
+        # Suggestions are current, private sender actions, never part of the saved receipt.
+        if scheduled or receipt["used"] > receipt["limit"]:
+            return {**own_preview(connection, state, sender), "capacity": receipt}
+        return {"capacity": receipt}
+
+    def preview_ask(actor, number, data):
         sender = actor["ledger_key"]
+        require_visible_task(db(), number)
+        recipient = attention_recipient(actor, number, data)
+        with tasks_storage.read(db()) as connection:
+            task = ledger.get_task(connection, number)
+            if sender != task["dri"] or ledger.is_knowledge(task):
+                raise RequestError("Preview an Ask on a work ticket you own.", 403)
+            require_ring_member(connection, projects.row_project(task), recipient)
+            if member_mode == "oidc" and actor["kind"] == "human" and not oidc_members.admitted_account(connection, issuer, recipient):
+                raise RequestError("Choose a human who has signed in to this board.", 404)
+            return own_preview(connection, capacity.snapshot(connection, recipient), sender, data["effort"])
+
+    def adjust_ask(actor, number, data):
+        sender = actor["ledger_key"]
+        identifier = integer(data["request_id"], "request ID")
+        kind = data["kind"]
+        with tasks_storage.write(db()) as connection:
+            project = require_visible_task(connection, number)
+            task = ledger.get_task(connection, number)
+            require_ticket_editable(task)
+            require_editable_archive_state(connection, number)
+            if task["dri"] != sender:
+                raise RequestError("Only the ticket owner may adjust an Ask.", 403)
+            if kind == "request":
+                request_row = connection.execute(
+                    "SELECT recipient FROM attention_requests WHERE task_id = ? AND sender = ? AND id = ?",
+                    (number, sender, identifier),
+                ).fetchone()
+                if not request_row or not request_row["recipient"]:
+                    raise NotFound()
+                recipient = request_row["recipient"]
+            elif kind == "decision" and task["event_id"] == identifier:
+                recipient = task["waiting_on"]
+            else:
+                raise NotFound()
+            state = capacity.snapshot(connection, recipient)
+            row = state["rows"].get(f"{kind}:{identifier}")
+            if not row or row["sender"] != sender:
+                raise RequestError("Refresh the open Ask before editing.", 409)
+            edit = capacity.adjust(connection, row, fyi_revision(data["expected_revision"]),
+                                   question_priority(data), data.get("effort"))
+            ledger.bump_revision(connection, project)
+            return {"receipt": "Ask updated.", **edit,
+                    **own_preview(connection, capacity.snapshot(connection, recipient), sender)}
+
+    def attention_recipient(actor, number, data):
+        local = g.get("local_dri")
         oidc_attention = member_mode == "oidc" and actor["kind"] == "human"
         if "recipient_name" in data:
             if "recipient" in data:
@@ -9123,6 +9214,13 @@ def create_app(
             recipient = text(data, "recipient", optional=local is not None and "recipient" not in data, maximum=160)
         if not oidc_attention:
             recipient = question_recipient(actor, number, recipient)
+        return recipient
+
+    def raise_attention(actor, number, data):
+        sender = actor["ledger_key"]
+        oidc_attention = member_mode == "oidc" and actor["kind"] == "human"
+        recipient = attention_recipient(actor, number, data)
+        schedule = capacity.metadata(data)
         reason = text(data, "reason", maximum=None)
         evidence = one_link(data)
         links = json.dumps(evidence)
@@ -9186,12 +9284,15 @@ def create_app(
                     if ((previous["recipient"], previous["reason"], previous["links"], previous["unblocks_task_id"]) != (
                         recipient, reason, links, unblocks,
                     ) or intent_changed or tasks_fyi.saved_tags(previous) != tags or saved_options != options
+                            or saved_question.get("ask_schedule", {}) != schedule
                             or saved_question.get(ledger.ASK_PRIORITY_FIELD) != priority
                             or not question_selection_matches(saved_question, selection_mode)):
                         raise RequestError("This request key was already used for a different attention request.", 409)
                     result = {"id": previous["id"], "task_id": number, "raised_at": previous["raised_at"], "receipt": receipt}
                     if saved_intent != "fyi":
                         result["ask_policy"] = ask_write_policy(connection, task, sender, recipient, ledger.timestamp())
+                        result.update(ask_receipt(connection, sender, recipient, "request", previous["id"],
+                                                  retry=True, scheduled=bool(schedule)))
                     return result
             require_ticket_editable(task)
             confirm_ask_text(connection, project, data, "reason")
@@ -9211,9 +9312,10 @@ def create_app(
             raised_at = ledger.timestamp()
             question = {"choices": options}
             if intent == "ask":
-                ask_write_policy(connection, task, sender, recipient, raised_at, enforce=True)
                 if override_reason := check_pending_ask(connection, task, recipient, data):
                     question[ask_policy.OVERRIDE_REASON] = override_reason
+                if schedule:
+                    question["ask_schedule"] = schedule
                 question[ask_policy.PROJECT_FIELD] = project
                 if priority is not None:
                     question[ledger.ASK_PRIORITY_FIELD] = priority
@@ -9232,6 +9334,8 @@ def create_app(
             result = {"id": identifier, "task_id": number, "raised_at": raised_at, "receipt": receipt}
             if intent == "ask":
                 result["ask_policy"] = ask_write_policy(connection, task, sender, recipient, raised_at)
+                result.update(ask_receipt(connection, sender, recipient, "request", identifier,
+                                          scheduled=bool(schedule)))
         if push_delivery and not ring1.private(db(), project):
             push_delivery.submit("attention", number, identifier)
         return result
@@ -10509,6 +10613,8 @@ def create_app(
             raise RequestError("Set selection mode when creating a Question.")
         if "tags" in data and command != "assign-human":
             raise RequestError("Set request tags only when sending a Decision.")
+        if set(capacity.FIELDS) & data.keys() and command != "assign-human":
+            raise RequestError("Use scheduling fields only on a new Decision.")
         if "priority" in data and command != "assign-human":
             raise RequestError("Set priority only when sending a Decision.")
         priority = question_priority(data)
@@ -11026,6 +11132,8 @@ def create_app(
                 actor = current_actor(write=write, required=True)
         if write:
             data = validate_advisory_reasons(data, actor)
+        if name in ("ask-policy", "save-ask-policy"):
+            return ask_settings(actor, data if write else None)
         if name == "reports-summary":
             return report_projection(data, actor, answer_projection, summary=True)
         if name == "shared-asks":
@@ -11993,6 +12101,10 @@ def create_app(
             return set_rollout_status(actor, number, data)
         if name == "edit-checklist":
             return edit_ticket_checklist(actor, number, data)
+        if name == "ask-capacity":
+            return preview_ask(actor, number, data)
+        if name == "adjust-ask":
+            return adjust_ask(actor, number, data)
         if name == "raise-attention":
             audience = data.pop("audience", "person")
             if audience == "team":

@@ -30,6 +30,12 @@ def add_maintenance_options(parser, *, setup=False):
         parser.add_argument("--clear-members", action="store_true", help="Stop checking owners against a roster.")
 
 
+def add_ask_metadata(parser):
+    parser.add_argument("--effort", choices=("S", "M", "L"), help="Recipient effort for this Ask.")
+    parser.add_argument("--needed-by", type=review_date, metavar="YYYY-MM-DD", help="Date the answer is needed.")
+    parser.add_argument("--time-zone", type=nonblank, help="IANA zone for --needed-by, for example America/Los_Angeles.")
+
+
 def add_request_tags(parser):
     parser.add_argument("--tag", dest="request_tags", type=nonblank, action="append", metavar="TAG",
                         help="Tag this request, for example size:s. Repeat for multiple tags.")
@@ -189,6 +195,7 @@ def arguments(argv=None):
 
     attention = commands.add_parser("raise-attention", help="Send a Team Ask or Question, or a Person Question or FYI.")
     add_request_tags(attention)
+    add_ask_metadata(attention)
     resolve_ask = commands.add_parser("resolve-ask", help="Answer a Team ask or nonblocking Question from its ticket.")
     resolve_ask.add_argument("id", type=task_id, metavar="TICKET")
     resolve_ask.add_argument("request_id", type=int)
@@ -225,6 +232,23 @@ def arguments(argv=None):
                            help="Required for Team. Reuse this key and the same fields when retrying a send.")
     add_transition_override(attention, help_text="Confirm a Question after the pending Ask advisory.")
     add_link_flag(attention, SHARED_EVIDENCE_HELP)
+
+    capacity = commands.add_parser("ask-capacity", help="Preview advisory points and your editable Asks as JSON.")
+    capacity.add_argument("id", type=task_id, metavar="TICKET")
+    capacity.add_argument("--on", type=nonblank, required=True, help="Human recipient's exact handle, name or ID.")
+    capacity.add_argument("--effort", choices=("S", "M", "L"), required=True)
+    adjust = commands.add_parser("adjust-ask", help="Change urgency or narrow the effort of your open Ask.")
+    adjust.add_argument("id", type=task_id, metavar="TICKET")
+    adjust.add_argument("request_id", type=int, help="ID from ask-capacity.")
+    adjust.add_argument("--kind", choices=("request", "decision"), default="request")
+    adjust.add_argument("--expected-revision", type=int, required=True, help="Current revision from ask-capacity.")
+    adjust.add_argument("--priority", type=str.lower, choices=PRIORITIES, help="Reorder without freeing points.")
+    adjust.add_argument("--effort", choices=("S", "M", "L"), help="Smaller recipient effort.")
+    commands.add_parser("ask-policy", help="Read the team's advisory Ask limit, effort weights and urgency labels.")
+    policy = commands.add_parser("save-ask-policy", help="Update the team's advisory Ask policy.")
+    policy.add_argument("--limit", required=True, type=int, help="Recipient point budget.")
+    policy.add_argument("--weights", required=True, type=nonblank, help="JSON object mapping S, M and L to points.")
+    policy.add_argument("--labels", required=True, type=nonblank, help="JSON object mapping high, normal and low to labels.")
 
     requested_asks = commands.add_parser("requested-asks", help="Read your pending attention and decision requests as JSON.")
     ask_scope = requested_asks.add_mutually_exclusive_group()
@@ -389,6 +413,7 @@ def arguments(argv=None):
             command.add_argument("--request-key", type=nonblank, help="Shared: reuse this key for an exact retry.")
             if action == "assign-human":
                 add_request_tags(command)
+                add_ask_metadata(command)
                 command.add_argument("--priority", type=str.lower, choices=PRIORITIES,
                                      help="Shared Decision priority. If omitted, use the ticket's current priority.")
         if action == "withdraw-decision":
@@ -1337,6 +1362,13 @@ def arguments(argv=None):
             parser.error("Use --verification-attempt and --verification-revision together.")
         if args.verification_attempt < 1:
             parser.error("--verification-attempt must be a positive event ID.")
+    if args.command in ("raise-attention", "assign-human") and any((args.effort, args.needed_by, args.time_zone)):
+        if args.command == "raise-attention" and (args.audience == "team" or args.intent == "fyi"):
+            parser.error("Use effort and needed-by dates only for a named Question or Decision.")
+        if not all((args.effort, args.needed_by, args.time_zone, args.priority, args.request_key)):
+            parser.error("Provide --effort, --needed-by, --time-zone, --priority and --request-key together.")
+    if args.command == "adjust-ask" and not (args.priority or args.effort):
+        parser.error("Use --priority, --effort or both with adjust-ask.")
     if args.command == "raise-attention" and args.audience == "team" and args.request_key is None:
         parser.error("Provide --request-key so the Team ask can be retried.")
     if args.command == PEER_ASK:

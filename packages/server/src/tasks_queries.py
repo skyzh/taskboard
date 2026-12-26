@@ -5952,11 +5952,30 @@ class BoardQueries:
             return result
 
         decisions = requests = reviews = {"items": [], "next_cursor": None}
+        snapshot = None
+        ranked = None
         if actor["kind"] == "human" and not reviews_only:
-            decisions = take(self.tasks, decision_before, state="human_review", waiting_on=owner,
-                             decision_reminder_day=today, request_tag=tag)
-            requests = take(self.attention, request_before, recipient=owner, state="open", today=today,
-                            with_ticket_priority=True, request_tag=tag)
+            from taskboard_server import unified_inbox
+            import tasks_capacity
+
+            snapshot = tasks_capacity.snapshot(self.db, owner)
+            # Continue legacy per-source cursors on their original streams. A
+            # dated Ask requires a single ordering across Decisions and requests.
+            if isinstance(decision_before, tuple) or (
+                not before and any(map(unified_inbox.has_schedule, snapshot["rows"].values()))
+            ):
+                ranked = unified_inbox.listing(
+                    self, owner, state="open", category=None, project=project, now=ledger.timestamp(),
+                    before=decision_before if before else None, limit=limit or 4, answer_projection=None,
+                    tag=tag, summary_snapshot=snapshot,
+                )
+                if remaining is not None:
+                    remaining -= len(ranked["items"])
+            else:
+                decisions = take(self.tasks, decision_before, state="human_review", waiting_on=owner,
+                                 decision_reminder_day=today, request_tag=tag)
+                requests = take(self.attention, request_before, recipient=owner, state="open", today=today,
+                                with_ticket_priority=True, request_tag=tag)
         if tag is None:
             reviews = take(self.request_log, review_before, actionable_reviewer=owner, recover_title=True)
 
@@ -5986,6 +6005,12 @@ class BoardQueries:
             }
             for item in requests["items"]
         )
+        if ranked:
+            items = [unified_inbox.summary_item(row) for row in ranked["items"]]
+        elif snapshot:
+            for item in items:
+                if ask := snapshot["rows"].get(item["id"]):
+                    item.update(unified_inbox.ask_fields(ask))
         items.extend(
             {
                 "id": f"review:{item['id']}", "kind": "review",
@@ -5997,7 +6022,10 @@ class BoardQueries:
             for item in reviews["items"]
         )
         cursors = [result["next_cursor"] for result in (decisions, requests, reviews)]
-        return {"items": items, "next_cursor": json.dumps(cursors) if any(cursors) else None}
+        if ranked and ranked["next_cursor"]:
+            cursors[0] = json.loads(ranked["next_cursor"])
+        return {"items": items, "next_cursor": json.dumps(cursors) if any(cursors) else None,
+                **({"capacity": snapshot["capacity"]} if snapshot else {})}
 
     def readiness(self, owner, *, project, before, limit):
         current_tasks, bindings = self.current_visible_tasks(active_only=True)

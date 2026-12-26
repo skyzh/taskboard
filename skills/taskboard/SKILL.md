@@ -151,9 +151,11 @@ Both types require at least one saved choice. Taskboard adds **Other** for a wri
 
 Set the mode explicitly for either a Question or a Decision. In the shared CLI, use `--selection-mode single` or `--selection-mode multiple` and pass one `--option` per choice. In the signed API, set `selection_mode` to `"single"` or `"multiple"`.
 
-Before composing a Question or Decision, check your saved Ask count on the ticket with `./tasks --shared sent-requests T-123`. Read `ask_count` and the optional `ask_warning`. The count covers your saved Questions and Decisions across all pages, including answered or canceled requests. By default the warning starts at three saved Asks. Project managers can configure a rolling warning window and a separate recipient quota in Advanced Settings. Read the returned `ask_policy` after a send or exact retry. If the recipient quota is full, use the returned next eligible time. FYIs do not consume it. Use the same `--request-key` and fields when retrying an exact nonblocking Question.
+Before composing a Question or Decision, check your saved Ask count on the ticket with `./tasks --shared sent-requests T-123`. Read `ask_count` and the optional `ask_warning`. The count covers your saved Questions and Decisions across all pages, including answered or canceled requests. By default the warning starts at three saved Asks. Project managers can configure historical warnings in Advanced Settings.
 
-If Taskboard returns `ASK_ALREADY_PENDING`, the same person already has an unanswered Ask on that ticket, including one they deferred. Wait for the answer or explicitly confirm another send with a reason. Reuse the same draft and request key. In the CLI, add `--force --force-reason` with your reason. The recipient quota still applies.
+Preview [recipient capacity](../../docs/taskboard/INTERFACE-PARITY.md#preview-and-adjust-ask-capacity) with `./tasks --shared ask-capacity T-123 --on alex --effort M`. You can send even when the projected total exceeds the limit. Only adjust or withdraw your own open Asks. Lowering urgency changes order, narrowing effort frees points, and deferral keeps the charge. Answers and withdrawals release points. FYIs cost zero. After an uncertain send, reuse the same `--request-key` and fields to recover the original receipt.
+
+If Taskboard returns `ASK_ALREADY_PENDING`, the same person already has an unanswered Ask on that ticket, including one they deferred. Wait for the answer or explicitly confirm another send with a reason. Reuse the same draft and request key. In the CLI, add `--force --force-reason` with your reason.
 
 For any agent advisory, inspect the exact [override and reason fields](../../docs/taskboard/INTERFACE-PARITY.md#action-feedback) in the signed response. Add the named flag and a specific nonblank reason only when you intend to proceed. Preserve the original request and identifiers, and give each simultaneous advisory its own reason. For example, retry a long ticket brief with `force_text` and `force_text_reason`. Use `force` with `force_reason` for direct edits or Activity on a peer-owned record after considering a handoff. Knowledge staging continues through its existing proposal path.
 
@@ -163,7 +165,9 @@ Start the ticket you own so it is **In progress** before sending a blocking Deci
 
 ```sh
 ./tasks --shared assign-human T-123 'Which export format should we use?' \
-  --on alex --option CSV --option JSON --selection-mode single
+  --on alex --option CSV --option JSON --selection-mode single \
+  --priority normal --effort M --needed-by 2030-04-02 --time-zone America/Los_Angeles \
+  --request-key t123-format-1
 ./tasks --shared show T-123 --json
 ```
 
@@ -173,7 +177,9 @@ Use `raise-attention` for a nonblocking Question. This example uses a separate o
 
 ```sh
 ./tasks --shared raise-attention T-124 'Which checks should we run?' \
-  --on alex --option 'Phone layout' --option 'Keyboard navigation' --selection-mode multiple
+  --on alex --option 'Phone layout' --option 'Keyboard navigation' --selection-mode multiple \
+  --priority normal --effort S --needed-by 2030-04-03 --time-zone America/Los_Angeles \
+  --request-key t124-checks-1
 ./tasks --shared sent-requests T-124
 ```
 
