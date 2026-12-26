@@ -192,7 +192,7 @@ def import_snapshot(path, dsn):
             raise ValueError("Marketplace ledgers are outside this PostgreSQL import.")
         revisions = AUDIT_REVISIONS if wake_audit else REFERENCE_REVISIONS if lookup else ()
         return prepare_postgres(dsn, None, None, snapshot_import=True, explicit_upgrade=lookup,
-                                attachments=attachments,
+                                attachments=attachments, fixed_server_import=bool(settings.get("raft_server_id")),
                                 finish=partial(copy_snapshot, source, tables, settings, revisions))
 
 
@@ -221,10 +221,6 @@ def copy_snapshot(source, tables, settings, revisions, connection):
     if issuer := settings.get("oidc_issuer"):
         bind_issuer(destination, issuer)
         destination.execute("DELETE FROM board_settings WHERE key = 'oidc_issuer'")
-    if settings.get("raft_server_id"):
-        # Fixed-server Personal Agents need empty stores, never copied credentials.
-        destination.execute(personal_agents.SCHEMA)
-        destination.execute(personal_agents.CLI_SCHEMA)
     if "external_agent_enrollments" in tables:
         destination.execute(external_agents.SCHEMA)
     if "github_wait_watcher_scopes" in tables:

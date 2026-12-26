@@ -335,7 +335,7 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
 
 
 def prepare_postgres(dsn, url, server_id, *, oidc_issuer=None, initial_project=None,
-                     require_initial=False, finish=None, verify=None, snapshot_import=False, explicit_upgrade=False,
+                     require_initial=False, finish=None, verify=None, snapshot_import=False, fixed_server_import=False, explicit_upgrade=False,
                      attachments=False, push_enabled=False):
     def finish_postgres(connection):
         db = tasks_storage.Postgres(connection=connection)
@@ -346,7 +346,8 @@ def prepare_postgres(dsn, url, server_id, *, oidc_issuer=None, initial_project=N
     return prepare_and_upgrade(postgres_engine(dsn), partial(
         prepare_postgres_ledger, url=url, server_id=server_id, oidc_issuer=oidc_issuer,
         initial_project=initial_project, require_initial=require_initial,
-    ), finish=finish_postgres, verify=verify, snapshot_import=snapshot_import, explicit_upgrade=explicit_upgrade,
+    ), finish=finish_postgres, verify=verify, snapshot_import=snapshot_import, fixed_server_import=fixed_server_import,
+       explicit_upgrade=explicit_upgrade,
        attachments=attachments, push_enabled=push_enabled)
 
 
