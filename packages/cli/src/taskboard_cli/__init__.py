@@ -11,7 +11,9 @@ def main(argv=None):
     args = arguments(argv)
     try:
         if args.mode == "shared":
-            print(shared_command(args))
+            output = shared_command(args)
+            if output is not None:
+                print(output)
             return 0
         try:
             from tasks_core import run_operator

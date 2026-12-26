@@ -138,6 +138,10 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 15, 06:00–12:00 UTC · Needs you.** Leaving Blockers clears the old panel. Returning to Reports shows only current requests, and ticket details keep the ticket’s own question.
 
+### Reviewing decisions and answers
+
+- **December 26 · Decision reviews.** After updating the CLI, use `tasks --shared decision-sweep --project T --audit` for one read-only page. Pass the returned cursor with `--before` for another. For an authorized run use `--progress-file PATH` instead of `--audit`. Keep the path private and use one reader per file. Each call saves progress after printing one page. If saving fails, retry and reconcile by event ID. Save the output, check the reviewed count and repeat until `complete` is true. A new file starts a new review.
+
 ### Recurring work on Ongoing
 
 - **December 26 · Goal schedule adoption.** After updating the server, check Inbox for an outstanding Review when adopting a schedule. Complete the original occurrence by its exact key. Check its receipt and the next scheduled time. You do not need to re-enter the deadline or restart a Review.
