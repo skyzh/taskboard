@@ -862,6 +862,18 @@ period with no recorded cues has an empty `groups` array. `delivery_latency` and
 `stats-delivery-latency` action continue to use the recipient and
 project-manager scope, including restricted projects when authorized.
 
+### Stats readings
+
+The web board requests `readings=summary` to replace runtime timestamps with
+`reading_count` on each interval. Expanding a row requests
+`GET /api/v1/stats/readings` for the same `period`, `from`, `to` and optional
+`project`. One response covers all rows of the selected series.
+`series=runtime` returns the full visible timeline. Delivery series
+`shared` and `scoped` retain the public and signed rules above. Each stage
+lists nonempty buckets by zero-based index in the summary window, using
+acceptance time for each paired sample. Counts add up across buckets.
+Percentiles are calculated independently for each bucket and the whole period.
+
 ## Manual ticket and Goal relationships
 
 Ticket, Goal, and Knowledge detail include `relationships` and `can_add_relationships`. On a portal-enabled board, signed-out readers see reciprocal rows whose endpoints are both public. Their edit flags are false. Each row has a stable integer `id`, the stored `kind`, `direction` relative to the open record, a `target` with `id`, `key`, `title`, `url` and `record_kind`, and a `can_edit` flag. The kinds are `related_to`, `supported_by`, `originated_from`, `part_of` and `depends_on`. The last three have inverse labels Follow-ups, Contains and Required by. Only Part of rejects hierarchy cycles. No manual link changes workflow state. An incoming `supported_by` row means **Supports**. Write permission follows the record that authored the relationship.

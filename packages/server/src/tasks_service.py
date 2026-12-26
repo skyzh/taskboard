@@ -5647,6 +5647,39 @@ def create_app(
         with tasks_storage.read(db()) as connection:
             return read_runtime_timeline(connection, project, start, end, now)
 
+    @app.get("/api/v1/stats/readings")
+    def stats_readings():
+        current_actor()
+        if not shared_stats_reader():
+            raise NotFound()
+        series = request.args.get("series")
+        period = request.args.get("period")
+        start, end = runtime_timeline_range(request.args)
+        if period not in tasks_stats.PERIODS:
+            raise RequestError("Choose an hour, day, or week.")
+        count, width = tasks_stats.PERIODS[period]
+        if (end - start).total_seconds() != count * width:
+            raise RequestError("Choose the displayed Stats window.")
+        with tasks_storage.read(db()) as connection:
+            project = project_filter(request.args)
+            if series == "runtime":
+                now = runtime_observations.utc(ledger.timestamp())
+                if project is not None:
+                    return read_runtime_timeline(connection, project, start, end, now)
+                return runtime_observations.all_projects(
+                    connection, runtime_enrollments, project_roster or {},
+                    principal=actor_key(), start=start, end=end, now=now,
+                )
+            if series == "shared":
+                if project and ring1.private(connection, project):
+                    raise NotFound()
+            elif series != "scoped" or actor_key() is None:
+                raise NotFound()
+            return tasks_delivery_latency.snapshot(
+                connection, runtime_observations.timestamp(start), runtime_observations.timestamp(end),
+                project=project, principal=actor_key(), shared=series == "shared", bucket_seconds=width,
+            )
+
     @app.get("/api/v1/stats/counts", defaults={"counts_only": True})
     @app.get("/api/v1/stats")
     def stats(counts_only=False):
@@ -5688,6 +5721,11 @@ def create_app(
                 result["shared_delivery_latency"] = tasks_delivery_latency.snapshot(
                     connection, result["from"], result["to"], project=project, principal=actor_key(), shared=True,
                 )
+            if request.args.get("readings") == "summary":
+                result["readings_on_demand"] = True
+                for agent in result.get("runtime_timeline", {}).get("agents", []):
+                    for interval in agent["intervals"]:
+                        interval["reading_count"] = len(interval.pop("readings"))
             # The optional board-wide snapshot stays out of periodic Stats reads.
             if personal_api_enabled and shared_details and actor_key() is not None and not g.get("external_agent"):
                 result["can_read_agent_usage"] = True

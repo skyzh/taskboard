@@ -212,10 +212,11 @@ _INTERVALS = ("eligible_to_acceptance", "acceptance_to_pickup", "acceptance_to_d
 _ACCEPTANCE = ("accepted", "rejected", "pending", "unknown")
 
 
-def snapshot(db, start, end, *, project, principal, shared=False):
+def snapshot(db, start, end, *, project, principal, shared=False, bucket_seconds=None):
     """Use one logical cue per carrier, and only pair timestamps from one receipt."""
     bounds = (start[:-1], end[:-1])
     cutoff = _time(end)
+    origin = _time(start)
     cues = {}
     for source in (_app_members, _legacy_ready, _external_ready, _legacy_goals):
         shared_external = shared and source is _external_ready
@@ -242,21 +243,36 @@ def snapshot(db, start, end, *, project, principal, shared=False):
                                    and not any(row["delivered_at"] or row["pickup_at"] for row in observations))
 
         eligible = pickup = delivery = None
+        accepted_at = {}
         pickup_mode = "unknown"
         for row in accepted:
             at = _time(row["observed_at"])
             if eligible is None:
+                accepted_at["eligible_to_acceptance"] = at
                 eligible = _milliseconds(_time(row["eligible_at"]), row["observed_at"], cutoff)
             if pickup is None:
+                accepted_at["acceptance_to_pickup"] = at
                 pickup = _milliseconds(at, row["pickup_at"], cutoff)
                 if pickup is not None:
                     pickup_mode = "fallback" if row["fallback"] else "linked"
             if delivery is None:
+                accepted_at["acceptance_to_delivery"] = at
                 delivery = _milliseconds(at, row["delivered_at"], cutoff)
         group["pickup"][pickup_mode] += 1
         for name, sample in zip(_INTERVALS, (eligible, pickup, delivery), strict=True):
             if sample is not None:
                 group["intervals"][name].append(sample)
+                if bucket_seconds:
+                    index = int((accepted_at[name] - origin).total_seconds() // bucket_seconds)
+                    series = group.setdefault("series", {}).setdefault(name, {})
+                    series.setdefault(index, []).append(sample)
+
+    if bucket_seconds:
+        for group in groups.values():
+            for name, buckets in group.get("series", {}).items():
+                group["series"][name] = [
+                    {"index": index, **_distribution(values)} for index, values in sorted(buckets.items())
+                ]
 
     return {"groups": [
         {**group, "intervals": {name: _distribution(values) for name, values in group["intervals"].items()}}

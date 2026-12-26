@@ -185,6 +185,20 @@
 .stats-table th:first-child { text-align: left; }
 .stats-table tbody th { font-weight: 500; overflow-wrap: anywhere; }
 .stats-delivery-latency :is(th[scope="col"], td:not([colspan])) { white-space: nowrap; }
+.stats-delivery-latency button[aria-expanded] {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  background: none;
+  padding: .3rem 0;
+  border: 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.stats-delivery-latency button[aria-expanded]::before { content: '▸ '; }
+.stats-delivery-latency button[aria-expanded="true"]::before { content: '▾ '; }
+.stats-table td.stats-readings { text-align: start; }
+.stats-readings ul { padding-inline-start: 1.2rem; margin: .3rem 0; }
 .stats-delivery-latency-group th { padding-block-start: .65rem; }
 .stats-delivery-latency-group .stats-note { margin: .1rem 0 0; }
 .stats-task-breakdown { container-type: inline-size; }
