@@ -2313,6 +2313,60 @@ class GoalOutcomeTest(TestCase):
                     else:
                         self.assertLessEqual(len(statements), counts[key] + 4)
 
+    def test_summary_reads_daily_history_only_for_effective_schedules(self):
+        def milestone(name):
+            return self.action("save-goal", {
+                "kind": "dated", "summary": name, "deadline": "2030-04-05",
+            })["ticket"]
+
+        missing = milestone("No schedule")
+        migrated = milestone("Migrated daily Review")
+        replaced = milestone("Replaced daily Review")
+        for ticket in (migrated, replaced):
+            self.action("set-goal-review-time", {"id": ticket, "time": "09:00"})
+            self.action("complete-goal-occurrence", {
+                "id": ticket, "occurrence_key": f"review:{ticket}:2030-04-01", "note": "Checked today.",
+                "assessment": {"status": "on_track", "reason": "Passed.", "next_action": "Repeat."},
+            })
+        with closing(self.fixture.connect()) as db, tasks_storage.write(db):
+            for ticket in (migrated, replaced):
+                goal = outcomes.read_for_ticket(db, projects.resolve(db, ticket), self.owner_id)
+                outcomes.migrate_schedule(db, goal["goal_id"], {
+                    "state": "active", "cadence": "daily", "time_zone": "America/Los_Angeles", "review_time": "09:00",
+                })
+        path = f"/api/v1/tasks/{migrated}/recurrence"
+        self.fixture.call(self.owner, path, method="POST", json={"change": "pause"})
+        self.action("save-goal-work-setup", {
+            "ticket": replaced, "review": {"local_time": "20:00", "time_zone": "UTC"},
+        })
+        expected = {missing: None, migrated: None, replaced: "2030-04-01T20:00:00Z"}
+        portal = self.app.test_client()
+
+        def check(reads):
+            for reader in (self.peer, portal):
+                statements = []
+                with self.trace_goal_reads(statements):
+                    report = self.fixture.call(reader, "/api/v1/reports", query_string={
+                        "project": "T", "view": "active", "summary": "true",
+                    }).json
+                history = "SELECT task_id AS id, action, state, at, note, links, context FROM events"
+                self.assertEqual(sum(history in sql for sql in statements), reads)
+                rows = {goal["ticket"]: goal for person in report["items"] for goal in person["goals"]}
+                self.assertEqual({key: row["first_review_at"] for key, row in rows.items()}, expected)
+                self.assertEqual(rows[migrated]["health_status"], "on_track")
+                self.assertEqual(rows[replaced]["latest_review"]["note"], "Checked today.")
+
+        check(0)
+        # The unmigrated ticket still needs its separate first-Review lookup.
+        with patch.object(outcomes, "materialize_created_goal"):
+            original = milestone("Original ticket")
+        self.action("set-goal-review-time", {"id": original, "time": "09:00"})
+        expected[original] = "2030-04-01T16:00:00Z"
+        check(1)
+        self.fixture.call(self.owner, path, method="POST", json={"change": "resume"})
+        expected[migrated] = "2030-04-02T16:00:00Z"
+        check(2)
+
     def test_goal_list_batches_settings_and_work_without_changing_responses(self):
         portal = self.app.test_client()
         path = "/api/v1/goals"
