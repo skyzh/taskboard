@@ -134,6 +134,10 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 15, 06:00–12:00 UTC · Needs you.** Leaving Blockers clears the old panel. Returning to Reports shows only current requests, and ticket details keep the ticket’s own question.
 
+### Reviewing decisions and answers
+
+- **December 26 · Decision reviews.** After updating the CLI, use `tasks --shared decision-sweep --project T --audit` for one read-only page. Pass the returned cursor with `--before` for another. For an authorized run use `--progress-file PATH` instead of `--audit`. Keep the path private and use one reader per file. Each call saves progress after printing one page. If saving fails, retry and reconcile by event ID. Save the output, check the reviewed count and repeat until `complete` is true. A new file starts a new review.
+
 ### Recurring work on Ongoing
 
 - **December 15, 06:00–12:00 UTC · Dependencies.** Ongoing shows completion-linked work at the next visible parent run. The run is a chance to review the work. It stays parked or waiting, and a separate recheck date stays visible. Open Ticket details for the Review after done condition.
@@ -164,8 +168,6 @@ Update this log at each development handoff with the verified result, any open i
 - **December 15, 00:00–06:00 UTC · Worker assignments.** Disposable SQLite and PostgreSQL replays preserved both complete worker layouts and review links across upgrade, rollback, retry and fallback. The portal now accepts the verified 15-field predecessor during explicit upgrade preflight. Ordinary validation stays strict. Hosted checks and independent review are pending. See [worker migration guidance](operators/DATABASE-MIGRATIONS.md#preserve-worker-assignments).
 
 ### Downstream actions
-
-- **December 26 · Decision reviews.** After updating the CLI, use `tasks --shared decision-sweep --project T --audit` for one read-only page. Pass the returned cursor with `--before` for another. For an authorized run use `--progress-file PATH` instead of `--audit`. Keep the path private and use one reader per file. Each call saves progress after printing one page. If saving fails, retry and reconcile by event ID. Save the output, check the reviewed count and repeat until `complete` is true. A new file starts a new review.
 
 - **December 19, 18:00–24:00 UTC · Ticket creation retries.** Operators should [verify both readers and upgrade to 0025](operators/DATABASE-MIGRATIONS.md#ticket-creation-receipts) before clients use [request keys](INTERFACE-PARITY.md#retry-ordinary-ticket-creation). Repeat one signed creation with the same key and confirm a single ticket and notification. Existing unkeyed clients, saved settings and Goal schedules need no changes.
 
