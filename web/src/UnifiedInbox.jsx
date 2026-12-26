@@ -213,9 +213,11 @@ export function InboxItem({ row, capacity, project, verbose, onChanged, onRead, 
   const receipt = history && <InboxHistoryStatus status={row.receipt?.status || readReceipt?.status} justRead={Boolean(readReceipt)} />
   const time = <span className="unified-inbox-age"><ReportTime at={focusedWatched ? item.at || row.at : row.at} /></span>
   const goalOutcomeHref = compact && kind === 'watched' ? item.goal_outcome_href : null
+  const ticketTitle = item.task_title || item.title || item.label
+  const question = compact && !answered && requestKind === 'ask' && row.effort && item.reason?.trim().split(/\r?\n\s*\r?\n/, 1)[0]
   const title = <div className="unified-inbox-title">
     <TaskLink reference={item.task_key ?? item.key} id={item.task_id ?? item.id}
-      title={item.task_title || item.title || item.label} publicHref={focused ? undefined : goalOutcomeHref || href} />
+      title={question || ticketTitle} publicHref={focused ? undefined : goalOutcomeHref || href} />
   </div>
   const focusActions = activeActions ? {
     primary, defer,
@@ -243,7 +245,7 @@ export function InboxItem({ row, capacity, project, verbose, onChanged, onRead, 
         : mutation.saving ? 'Marking message read…' : undefined} />}
       {compact ? <CompactWorkLine title={title} metadata={metadata} actions={rowActions}
         detail={!answered && update && <p className="compact-work-excerpt">
-          <MarkdownInline text={update} links={false} />
+          <MarkdownInline text={question ? ticketTitle : update} links={false} />
         </p>} /> : <>
         {title}
         {metadata}

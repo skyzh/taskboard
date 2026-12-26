@@ -525,19 +525,23 @@ function RequestList({ id, heading, title, count, headingEnd, status, children }
 }
 
 function RequestRow({ row, capacity, href, title, preview, ticket, kind, choices, tags, requester, profile, at }) {
+  const question = kind === 'ask' && preview && preview !== title && preview.split(/\r?\n\s*\r?\n/, 1)[0]
+  const ticketTitle = <MarkdownInline text={title} links={false} />
   return <li>
     <BoardLink href={href}>
       <span className="needs-you-subject">
-        <span className="needs-you-task"><MarkdownInline text={title} links={false} /></span>
-        {preview && preview !== title && <span className="needs-you-preview">{preview}</span>}
+        <span className="needs-you-task">{question ? <MarkdownInline text={question} links={false} /> : ticketTitle}</span>
+        {preview && preview !== title && <span className="needs-you-preview">{question ? ticketTitle : preview}</span>}
       </span>
       <span className="needs-you-action">
         <RequestKind kind={kind} hasChoices={choices} />
         <AskMetadata row={row} capacity={capacity} />
-        <RequestTags tags={tags} />
-        <RequestParticipant identity={requester} profile={profile} />
-        <span className="ticket-id">{ticket}</span>
-        {at && <span className="needs-you-age"><ReportTime at={at} linked /></span>}
+        <span className="needs-you-context">
+          <RequestTags tags={tags} />
+          <RequestParticipant identity={requester} profile={profile} />
+          <span className="ticket-id">{ticket}</span>
+          {at && <span className="needs-you-age"><ReportTime at={at} linked /></span>}
+        </span>
       </span>
     </BoardLink>
   </li>
