@@ -96,8 +96,7 @@ def _recipient_status(db, identity, *, allow_online=False, presence):
 
     @timed("raft_presence", cpu=False)
     def read_status(*, fresh=False):
-        status = presence.read(handle, fresh=fresh)
-        return status if allow_online or status == "idle" else "unknown"
+        return presence.read(handle, identity.subject, fresh=fresh, allow_online=allow_online)
 
     return read_status
 

@@ -1224,8 +1224,10 @@ their 60-second safety checks across ten-second polls. Each recipient keeps
 a separate journal and a fresh eligibility check before dispatch.
 
 A pending board poll reads GET /internal/agent-api/server once for concurrent
-observers and selects only the enrolled handles. A failed or ambiguous
-observation clears eligibility. The final authorization always reads again.
+observers and selects only the enrolled handles. Every credited sample must match the
+enrolled subject. When an eligible row lacks an ID, the sender verifies the
+handle through GET /internal/agent-api/profile for that sample and counts
+it in `profile_reads`. Failed or ambiguous observations clear eligibility. The final authorization always reads again.
 An empty board no longer builds Idle credit. With a ten-second poll a new
 ordinary wake needs 30 seconds of observed eligibility after detection,
 typically 30–40 seconds from arrival plus read and scheduling time. Quiet

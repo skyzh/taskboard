@@ -595,7 +595,8 @@ class InboxBatchTest(service.BackendTestCase):
             if fixture.now == self.origin + 80:
                 fixture.create()
 
-        def read(handle, *, fresh=False):
+        def read(handle, subject, *, fresh=False, allow_online=False):
+            self.assertEqual(subject, fixture.identity.subject)
             samples.append((fixture.now - self.origin, fresh))
             return "idle"
 
@@ -1094,7 +1095,7 @@ class InboxBatchTest(service.BackendTestCase):
 
         def raft_read(*args):
             return {"runtimeContext": {"agentId": "sender", "serverId": fixture.identity.server_id},
-                    "agents": [{"name": managed.RECIPIENT, "status": "active", "activity": "online",
+                    "agents": [{"name": managed.RECIPIENT, "id": fixture.identity.subject, "status": "active", "activity": "online",
                                 "activityDetail": "Idle" if observation.endswith(": Idle") else None}]}
 
         with (patch.object(operator, "_verify_raft_server", return_value=presence),

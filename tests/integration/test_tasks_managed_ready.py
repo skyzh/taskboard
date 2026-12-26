@@ -1636,7 +1636,7 @@ class ManagedSenderTest(unittest.TestCase):
             if self.now - origin == 50:
                 runtime = "Idle"
             return {"runtimeContext": {"agentId": "sender", "serverId": self.identity.server_id},
-                    "agents": [{"name": RECIPIENT, "status": "active", "activity": "online",
+                    "agents": [{"name": RECIPIENT, "id": self.identity.subject, "status": "active", "activity": "online",
                                 "activityDetail": suffix.removeprefix(": ")}]}
 
 
@@ -1734,7 +1734,7 @@ class ManagedSenderTest(unittest.TestCase):
                 set_priority(priority["task"], "normal")
                 set_priority(earlier["task"], "high")
             return {"runtimeContext": {"agentId": "sender", "serverId": self.identity.server_id},
-                    "agents": [{"name": RECIPIENT, "status": "active", "activity": "online",
+                    "agents": [{"name": RECIPIENT, "id": self.identity.subject, "status": "active", "activity": "online",
                                 "activityDetail": "Idle"}]}
 
 

@@ -5,6 +5,7 @@ import json
 import os
 from threading import Lock
 from time import monotonic
+from urllib.parse import urlencode
 
 from taskboard_server.ready_wake_operator import _private_file, _read_token
 
@@ -80,10 +81,10 @@ class BoardPresence:
                     state = "idle"
                 elif detail in (None, ""):
                     state = "online"
-            rows[name] = state
+            rows[name] = state, row.get("id")
         return rows
 
-    def read(self, handle, *, fresh=False):
+    def read(self, handle, subject, *, fresh=False, allow_online=False):
         with self.lock:
             if fresh or self.clock() >= self.until:
                 try:
@@ -95,4 +96,21 @@ class BoardPresence:
                 # Share ordinary observations within half the ten-second poll.
                 # Never reuse an observation for final authorization.
                 self.until = self.clock() + 5
-            return self.rows.get(handle.casefold(), "unknown")
+            state, observed = self.rows.get(handle.casefold(), ("unknown", None))
+        if state == "unknown" or (state == "online" and not allow_online):
+            return "unknown"
+        # The SDK's server list guarantees name but not ID. Never borrow
+        # Idle credit from another subject, even for an intermediate sample.
+        if observed is None:
+            if self.counts:
+                self.counts.add("profile_reads")
+            try:
+                profile = _get("profile?" + urlencode({"target": "@" + handle}), self.key)
+                if (profile.get("kind") != "agent" or profile.get("status") != "active"
+                        or profile.get("deletedAt") is not None or not isinstance(profile.get("name"), str)
+                        or profile["name"].casefold() != handle.casefold()):
+                    return "unknown"
+                observed = profile.get("id")
+            except (OSError, ValueError, KeyError, TypeError):
+                return "unknown"
+        return state if observed == subject else "unknown"

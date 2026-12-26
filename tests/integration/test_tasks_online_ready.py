@@ -68,7 +68,7 @@ class BareOnlineReplay(service.BackendTestCase):
         state, activity = self.status.removeprefix("Status: ").split("; ")
         activity, _, detail = activity.partition(": ")
         return {"runtimeContext": {"agentId": "sender", "serverId": self.fixture.identity.server_id},
-                "agents": [{"name": self.user, "status": state, "activity": activity, "activityDetail": detail}]}
+                "agents": [{"name": self.user, "id": self.fixture.identity.subject, "status": state, "activity": activity, "activityDetail": detail}]}
 
     def test_named_idle_with_separate_carrier_detail(self):
         db = self.enterContext(closing(self.fixture.service.connect()))
