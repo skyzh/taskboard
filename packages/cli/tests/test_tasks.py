@@ -407,6 +407,8 @@ class TasksTest(unittest.TestCase):
              {"limit": 6, "weights": weights, "labels": labels}, True),
             ("adjust-ask", ["T-7", "9", "--kind", "decision", "--expected-revision", "0", "--priority", "normal"],
              {"id": "T-7", "request_id": 9, "kind": "decision", "expected_revision": 0, "priority": "normal"}, True),
+            ("adjust-ask", ["T-7", "9", "--expected-revision", "1", "--prompt", "Use sample 8?"],
+             {"id": "T-7", "request_id": 9, "kind": "request", "expected_revision": 1, "prompt": "Use sample 8?"}, True),
             ("adjust-ask", ["LAB-3", "8", "--expected-revision", "4", "--effort", "S"],
              {"id": "LAB-3", "request_id": 8, "kind": "request", "expected_revision": 4, "effort": "S"}, True),
         ):

@@ -269,7 +269,8 @@ class ManagedReadySender:
     def __init__(self, db, state, scope, grant, *, clock=time, idle_gate=None, event_id=None, sampled=False,
                  stop_requested=None, command_delivery=None, goal_occurrences=False, inbox_batches=False,
                  enrollment_revision=None, online_ready=None, app_delivery=None, recovery_profile=None,
-                 legacy_private_stalled=False, scheduler_counts=None, pause_marker=None):
+                 legacy_private_stalled=False, scheduler_counts=None, pause_marker=None, evidence_readers=None):
+        self.evidence_readers = evidence_readers
         self.pause_marker = pause_marker
         self.scheduler_counts = scheduler_counts
         scope.validate_mode(sampled=sampled, direct=command_delivery is None)
@@ -394,7 +395,7 @@ class ManagedReadySender:
         today = now.astimezone(PACIFIC).date().isoformat()
         instant = now.isoformat(timespec="seconds").replace("+00:00", "Z")
         owner = saved["owner"]
-        board = BoardQueries(self.db, saved["board"], principal=owner)
+        board = BoardQueries(self.db, saved["board"], principal=owner, evidence_readers=self.evidence_readers)
         for pickup in board.actionable_work(owner, project=None, today=today, wake_at=instant,
                                             delivery=True, all_owned_ready=True):
             if pickup["kind"] != "ready":
@@ -528,7 +529,7 @@ class ManagedReadySender:
             if ring1.private(self.db, project) or not has_subscription(self.db, project, owner, GOAL_OCCURRENCES):
                 return None
             instant = datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-            board = BoardQueries(self.db, saved["board"], principal=owner)
+            board = BoardQueries(self.db, saved["board"], principal=owner, evidence_readers=self.evidence_readers)
             selection = board.inbox_wake_occurrences(owner, project=None, wake_at=instant)
             if selection.get("work") or selection.get("ask_recheck"):
                 return None

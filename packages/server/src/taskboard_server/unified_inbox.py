@@ -4,6 +4,7 @@ from datetime import date, datetime
 import json
 
 import tasks_activity_deletions as activity_deletions
+import tasks_capacity as capacity
 import tasks_core as ledger
 import tasks_fyi
 import tasks_projects as projects
@@ -115,6 +116,7 @@ def summary_item(row):
         "id": row["key"], "kind": row["kind"], "asked_at": row["at"],
         "ticket": item["key" if decision else "task_key"], "title": item["title" if decision else "task_title"],
         "detail": item["note" if decision else "reason"],
+        **({"edited": True} if item.get("edited") else {}),
         "requester": item[sender], "requester_profile": item[sender + "_profile"],
         **({} if decision else {"intent": item["intent"]}),
         **({"has_choices": True} if not decision and item.get("choices") else {}),
@@ -358,8 +360,7 @@ def listing(board, recipient, *, state, category, project, now, before, limit, a
         track_deadline = False
     snapshot = summary_snapshot
     if snapshot is None and recipient is not None and state != "history" and category in (None, "question"):
-        import tasks_capacity
-        snapshot = tasks_capacity.snapshot(board.db, recipient)
+        snapshot = capacity.snapshot(board.db, recipient)
     prioritized = priority_ordered(state, category, sort)
     candidates, options, tag_options = _candidates(
         board, recipient, state=state, category=category, project=project,
@@ -415,6 +416,9 @@ def listing(board, recipient, *, state, category, project, now, before, limit, a
             }
             if snapshot and (ask := snapshot["rows"].get(f"{source}:{number}")):
                 priority_fields.update(ask_fields(ask))
+                if ask["edited"]:
+                    item["note" if source == "decision" else "reason"] = ask["reason"]
+                    item["edited"] = True
         tags = json.loads(row["request_tags"]) if row["request_tags"] else []
         items.append({
             **({"tags": tags} if tags else {}),
@@ -424,6 +428,13 @@ def listing(board, recipient, *, state, category, project, now, before, limit, a
             **({"asked_at": row["asked_at"]} if sort else {}),
             **priority_fields,
         })
+    if state == "history":
+        capacity.correct_prompts(board.db, "request", (
+            r["item"] for r in items if r["kind"] == "request"
+        ), "id", "reason")
+        capacity.correct_prompts(board.db, "decision", (
+            r["item"] for r in items if r["kind"] == "decision" and r["item"].get("note")
+        ), "decision_request_id", "note")
     cursor = None
     if len(candidates) > limit:
         position = [rows[-1][field] for field in ("asked_at" if sort else "at", "source", "id")]

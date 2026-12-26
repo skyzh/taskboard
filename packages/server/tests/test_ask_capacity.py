@@ -34,6 +34,87 @@ class AskCapacityTest(fixture.BackendTestCase):
             "id": ticket, "recipient": self.sam, "effort": effort,
         })
 
+    def test_corrections_stay_private_and_an_answer_closes_the_edit_window(self):
+        for kind in ("request", "decision"):
+            with self.subTest(kind=kind):
+                ticket = self.ticket(self.owner)
+                if kind == "request":
+                    initial = self.question(ticket, "M")
+                    sent = self.action(self.owner, "raise-attention", initial)
+                    identifier = sent["id"]
+                else:
+                    self.action(self.owner, "advance-task", {"id": ticket, "transition": "start", "note": "Review."})
+                    sent = self.action(self.owner, "advance-task", {
+                        "id": ticket, "transition": "assign-human", "on": self.sam, "request_key": "decision",
+                        "note": "Choose a sample.", "options": '["Publish", "Wait"]', "effort": "M",
+                        "priority": "normal", "needed_by": "2031-01-01", "time_zone": "UTC",
+                    })
+                    identifier = sent["editable"][0]["id"]
+                draft = {"id": ticket, "request_id": identifier, "kind": kind,
+                         "expected_revision": 0, "prompt": "Publish sample 7?"}
+                self.action(self.peer, "adjust-ask", draft, status=403)
+                self.action(self.owner, "adjust-ask", draft)
+                self.action(self.owner, "adjust-ask", {**draft, "prompt": "Wrong copy?"}, status=409)
+                edit = {**draft, "expected_revision": 1, "prompt": "Publish sample 8?"}
+                self.action(self.owner, "adjust-ask", edit)
+                self.action(self.owner, "adjust-ask", {
+                    "id": ticket, "request_id": identifier, "kind": kind, "expected_revision": 2, "priority": "high",
+                })
+                current, = self.preview(ticket)["editable"]
+                self.assertEqual((current["reason"], current["revision"]), (edit["prompt"], 3))
+                inbox = self.board.call(self.receiver, "/api/v1/notifications/inbox", query_string={
+                    "view": "unified", "type": "question", "project": "T",
+                }).json
+                row, = inbox["items"]
+                self.assertEqual((row["id"], row["kind"]), (identifier, kind))
+                self.assertTrue(row["item"]["edited"])
+                self.assertEqual(row["item"]["reason" if kind == "request" else "note"], edit["prompt"])
+                self.assertNotIn(draft["prompt"], json.dumps(inbox))
+                outstanding, = self.action(self.owner, "my-requested-asks")["items"]
+                self.assertEqual(outstanding["question"], edit["prompt"])
+                path = f"/api/v1/tasks/{ticket}"
+                detail = self.board.call(self.receiver, path).json
+                self.assertIn(edit["prompt"], json.dumps(detail))
+                self.assertNotIn(edit["prompt"], json.dumps(self.board.call(self.peer, path).json))
+                activity = self.action(self.peer, "task-activity", query_string={"id": ticket})
+                self.assertNotIn(draft["prompt"], json.dumps(activity))
+                self.assertNotIn(edit["prompt"], json.dumps(activity))
+                if kind == "request":
+                    retry = self.action(self.owner, "raise-attention", initial)
+                    self.assertEqual(retry["id"], identifier)
+                    self.board.call(self.receiver, f"/api/v1/notifications/requests/{identifier}/answer",
+                                    method="POST", json={"selected_choices": ["Wait"]})
+                else:
+                    self.board.call(self.receiver, f"/api/v1/tasks/{ticket}/decision", method="POST",
+                                    json={"request_id": identifier, "selected_choices": ["Wait"]})
+                self.action(self.owner, "adjust-ask", {**draft, "expected_revision": 3}, status=409)
+                history = self.board.call(self.receiver, "/api/v1/notifications/inbox", query_string={
+                    "view": "unified", "type": "question", "project": "T", "state": "history",
+                }).json
+                closed = next(item for item in history["items"] if item["key"] == row["key"])
+                self.assertEqual(closed["receipt"]["status"], "answered")
+                saved = self.board.call(self.receiver, "/api/v1/notifications/ask-history").json["items"]
+                receipt = next(item for item in saved if item["ticket"] == ticket)
+                self.assertEqual((receipt["question"], receipt["outcome"]), (edit["prompt"], "Wait"))
+                self.assertEqual(closed["item"]["reason" if kind == "request" else "note"], edit["prompt"])
+
+    def test_deleted_decision_keeps_its_routing_but_hides_the_correction(self):
+        ticket = self.ticket(self.owner)
+        self.action(self.owner, "advance-task", {"id": ticket, "transition": "start", "note": "Review."})
+        self.action(self.owner, "advance-task", {
+            "id": ticket, "transition": "assign-human", "on": self.sam,
+            "note": "Which sample?", "options": '["First", "Last"]',
+        })
+        sent, = self.preview(ticket)["editable"]
+        draft = {"id": ticket, "request_id": sent["id"], "kind": "decision",
+                 "expected_revision": 0, "prompt": "Choose the beta sample."}
+        self.action(self.owner, "adjust-ask", draft)
+        self.action(self.owner, "delete-activity", {"id": ticket, "event": sent["id"]})
+        self.action(self.owner, "adjust-ask", {**draft, "expected_revision": 1}, status=409)
+        view = self.board.call(self.receiver, f"/api/v1/tasks/{ticket}").json["task"]
+        self.assertEqual((view["decision_request_id"], view["note"]), (sent["id"], ""))
+        self.assertEqual(self.preview(ticket)["editable"][0]["reason"], "")
+
     def test_preview_adjustment_retry_and_withdrawal(self):
         for effort in ("L", "M"):
             private = self.question(self.ticket(self.peer), effort, reason="Only Blake can edit this request.")

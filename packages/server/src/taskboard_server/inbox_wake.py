@@ -87,6 +87,8 @@ def _reference(item, project, board_url):
         label += f" ({goal_label})"
     if item.kind == "wait-review" and item.due_at:
         label += " (Waiting review due)"
+    if item.kind == "ask_recheck" and item.key.startswith(("question_evidence:", "decision_evidence:")):
+        label += " (Linked request evidence changed)"
     if item.kind == "ask_recheck" and item.key.startswith("release:") and board_url:
         label += f" ([Release update]({board_url.rstrip('/')}/activity/events/{item.source_event}))"
     if item.kind == "ask_recheck" and item.key.startswith("team_answer:") and board_url:

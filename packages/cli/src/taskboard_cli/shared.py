@@ -57,7 +57,7 @@ READS = {"suggest-duplicates", "ask-capacity", "ask-policy",
          ledger.READ} | attachments.READS
 WAIT_VERIFICATION_WRITES = {"propose-wait", "record-wait-verdict", "confirm-external-wait"}
 WRITES = ADVANCES | {
-    "set-reporting-line", "adjust-ask", "save-ask-policy",
+    "set-reporting-line", "adjust-ask", "save-ask-policy", "acknowledge-sent-response",
     "confirm-blocker", "create-project", "set-project-icon", "move-task", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
     "resolve-ask", "resolve-question", "ask-recheck-ack", "ask-recheck-defer", "cancel-attention", "edit-fyi",
     "set-ticket-field", "save-dri-postboard", "set-feedback", "submit-feedback",
@@ -971,6 +971,7 @@ def recheck_lines(recheck):
     when = f"{reminder} Pacific" if len(reminder) == 10 else reminder
     label = {
         "feedback": "Feedback recheck due", "conflict": "Watched PR conflict", "release": "Watched release update",
+        "question_evidence": "Question evidence changed", "decision_evidence": "Decision evidence changed",
         "goal_answer": "Goal decision answered", "team_answer": "Team Ask answered",
     }.get(recheck.get("kind"), "Ask recheck due")
     return (
@@ -1000,7 +1001,8 @@ def other_inbox_lines(result, url):
             continue
         if kind == "ask_recheck":
             recheck = item.get("recheck") or {}
-            if recheck.get("kind") in ("feedback", "conflict", "release", "goal_answer", "team_answer"):
+            if recheck.get("kind") in ("feedback", "conflict", "release", "goal_answer", "team_answer",
+                                       "question_evidence", "decision_evidence"):
                 if recheck["cue_key"] != ask.get("cue_key"):
                     lines.extend(f"  {line}" for line in recheck_lines(recheck))
                 continue
@@ -1363,9 +1365,14 @@ def run_shared_action(board, args, context, *, local_dri=None):
         return json.dumps(board.invoke(command, params, write=True), ensure_ascii=False)
     if command == "adjust-ask":
         params = {"id": task_ref(args.id), "request_id": args.request_id, "kind": args.kind,
-                  "expected_revision": args.expected_revision, "priority": args.priority, "effort": args.effort}
+                  "expected_revision": args.expected_revision, "priority": args.priority, "effort": args.effort,
+                  "prompt": args.prompt, **advisory_confirmation(args, "force_text")}
         return json.dumps(board.invoke(command, {k: v for k, v in params.items() if v is not None}, write=True),
                           ensure_ascii=False)
+    if command == "acknowledge-sent-response":
+        return json.dumps(board.invoke(command, {
+            "id": task_ref(args.id), "response_ref": args.response_ref,
+        }, write=True), ensure_ascii=False)
     if command == "sent-requests":
         return json.dumps(board.sent_requests(
             task_ref(args.id), include_fyi_history=args.include_fyi_history, before=args.before, limit=args.limit,

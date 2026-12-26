@@ -469,6 +469,13 @@ Ask. Refresh the preview after a revision conflict. Deferral keeps the points.
 An answer, `cancel-attention` for a Question or `withdraw-decision` for a
 Decision releases them.
 
+To correct the wording of your open Question or Decision, use the current
+revision and `--prompt`, for example
+`tasks --shared adjust-ask T-43 123 --expected-revision 1 --prompt "Publish sample 8?"`.
+The recipient sees **Edited** in Inbox. The correction keeps the same ID,
+recipient and answer options. It adds no wording to Activity and leaves the
+original send record intact. If an answer arrives first, the edit is rejected.
+
 Read the board policy with `tasks --shared ask-policy`. Only the board
 administrator can change it. Lowering the limit preserves all open Asks.
 

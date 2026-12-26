@@ -257,6 +257,7 @@ def arguments(argv=None):
     adjust.add_argument("--expected-revision", type=int, required=True, help="Current revision from ask-capacity.")
     adjust.add_argument("--priority", type=str.lower, choices=PRIORITIES, help="Reorder without freeing points.")
     adjust.add_argument("--effort", choices=("S", "M", "L"), help="Smaller recipient effort.")
+    adjust.add_argument("--prompt", type=nonblank, help="Correct the wording privately without changing the options.")
     commands.add_parser("ask-policy", help="Read the team's advisory Ask limit, effort weights and urgency labels.")
     policy = commands.add_parser("save-ask-policy", help="Update the team's advisory Ask policy.")
     policy.add_argument("--limit", required=True, type=int, help="Recipient point budget.")
@@ -293,13 +294,16 @@ def arguments(argv=None):
     ask_expiry = ask_defer.add_mutually_exclusive_group(required=True)
     ask_expiry.add_argument("--minutes", type=nonblank, help="Positive duration in minutes.")
     ask_expiry.add_argument("--clear", action="store_true", help="Clear the deferral before it expires.")
+    sent_ack = commands.add_parser("acknowledge-sent-response", help="Privately acknowledge an answer you received.")
+    sent_ack.add_argument("id", type=task_id, metavar="TICKET")
+    sent_ack.add_argument("response_ref", help="Exact response_ref from sent-requests --include-answered.")
     sent_requests = commands.add_parser("sent-requests", help="Read your sent requests for one ticket as JSON.")
     sent_requests.add_argument("id", type=task_id, metavar="TICKET")
     sent_requests.add_argument("--include-fyi-history", action="store_true",
                                help="Include acknowledged and canceled FYIs.")
-    sent_requests.add_argument("--include-answered", action="store_true", help="Include answered Questions.")
+    sent_requests.add_argument("--include-answered", action="store_true", help="Include answered Questions and Decisions.")
     sent_requests.add_argument("--limit", type=int, default=20, help="Results per page (1–100).")
-    sent_requests.add_argument("--before", type=int, help="next_cursor from the previous page.")
+    sent_requests.add_argument("--before", help="next_cursor from the previous page.")
 
     cancel_attention = commands.add_parser("cancel-attention", help="Cancel a Question or FYI you sent.")
     cancel_attention.add_argument("id", type=task_id, metavar="TICKET")
@@ -1273,7 +1277,7 @@ def arguments(argv=None):
     add_link_flag(delivery, OPERATOR_EVIDENCE_HELP)
     for name in (
         "add", "start", "update", "wait", "resume", "done", "close", "edit", "transfer",
-        "park", "unpark", "remind", "confirm-blocker", "raise-attention", "edit-fyi", "assign-human", "resolve-ask",
+        "park", "unpark", "remind", "confirm-blocker", "raise-attention", "edit-fyi", "adjust-ask", "assign-human", "resolve-ask",
         "propose-wait", "record-wait-verdict", "confirm-external-wait",
         "redirect-decision", "withdraw-decision", "reassign", "unassign", "reopen",
         "recurring-add", "ticket-recurrence", "complete-recurring-review", "peer-ask", "delegate", "worker-start", "worker-report",
@@ -1393,8 +1397,8 @@ def arguments(argv=None):
             parser.error("Use effort and needed-by dates only for a named Question or Decision.")
         if not all((args.effort, args.needed_by, args.time_zone, args.priority, args.request_key)):
             parser.error("Provide --effort, --needed-by, --time-zone, --priority and --request-key together.")
-    if args.command == "adjust-ask" and not (args.priority or args.effort):
-        parser.error("Use --priority, --effort or both with adjust-ask.")
+    if args.command == "adjust-ask" and not (args.priority or args.effort or args.prompt):
+        parser.error("Use --prompt, --priority or --effort with adjust-ask.")
     if args.command == "raise-attention" and args.audience == "team" and args.request_key is None:
         parser.error("Provide --request-key so the Team ask can be retried.")
     if args.command == PEER_ASK:

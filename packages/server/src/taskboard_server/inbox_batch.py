@@ -138,12 +138,12 @@ _PRIVATE_SUMMARIES = (_LEGACY_PRIVATE_SUMMARY, _PRIVATE_SUMMARY, _LEGACY_PRIVATE
 def select_batch_members(db, board_name, owner, project_filter, wake_at, *, observed, allows_ready,
                          goal_enabled=True, ticket_only=False, include_context=False, direct=False, now=None,
                          lane=None, ready_recovery_age=None, ready_order_at=None, legacy_ready_order=False,
-                         blocked=(), pending_singleton=False, paused_project=None):
+                         blocked=(), pending_singleton=False, paused_project=None, evidence_readers=None):
     """Use one ledger snapshot to select exact App batch members without sending."""
     if now is None:
         now = datetime.fromisoformat(wake_at).timestamp()
     stalled_before = datetime.fromtimestamp(now, timezone.utc) - _INBOX_STALLED_AGE
-    board = BoardQueries(db, board_name, principal=owner)
+    board = BoardQueries(db, board_name, principal=owner, evidence_readers=evidence_readers)
     selected, members = [], []
     pending_goal = False
     recovered = None
@@ -312,7 +312,7 @@ class InboxBatchDelivery:
                 counts.add("selector_calls")
             members, selected, pending_goal, requires_generic, stalled = select_batch_members(
                 self.db, saved["board"], owner, self.project, wake_at,
-                observed=self._was_observed,
+                observed=self._was_observed, evidence_readers=self.sender.evidence_readers,
                 allows_ready=lambda event: self.sender._receipt_allows_attempt(event, owner),
                 goal_enabled=goal_enabled, ticket_only=ticket_only, include_context=include_context,
                 direct=direct or lane == "recovery", now=now, lane=lane,

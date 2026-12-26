@@ -4,6 +4,7 @@ import json
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from taskboard_server.request_fields import RequestError
+import tasks_activity_deletions as activity_deletions
 import tasks_ask_policy as asks
 import tasks_core as ledger
 import tasks_projects as projects
@@ -97,7 +98,8 @@ def snapshot(db, recipient):
         edit = json.loads(task["adjustment"] or "{}")
         rows[f"{kind}:{identifier}"] = dict(
             kind=kind, id=identifier, ticket=projects.row_reference(task), project=task["project_prefix"],
-            task_id=task["id"], sender=task["sender"], reason=reason, asked_at=at,
+            task_id=task["id"], sender=task["sender"], reason=edit.get("prompt", reason), asked_at=at,
+            edited="prompt" in edit,
             **fields(payload, task["priority"], edit, config, now),
         )
 
@@ -116,6 +118,9 @@ def snapshot(db, recipient):
         context = ledger.event_context(row)
         if not context.get("human_wait"):
             add("decision", row["event_id"], row, row["note"], row["at"], context)
+    # A deleted Decision still consumes capacity and retains its answer options.
+    for event_id in activity_deletions.deleted_ids(db, (r["id"] for r in rows.values() if r["kind"] == "decision")):
+        rows[f"decision:{event_id}"].update(reason="", edited=False)
     return {"rows": rows, "capacity": {**config, "used": sum(r["points"] for r in rows.values())}}
 
 
@@ -161,13 +166,37 @@ def enrich_sent(db, items):
                                json.loads(saved["adjustment"] or "{}"), item["capacity"], now))
 
 
-def adjust(db, row, revision, priority, size):
+def correct_prompts(db, kind, items, identifier, field):
+    """Apply only the latest wording to already authorized sender or recipient rows."""
+    targets = {f"ask_adjustment:{kind}:{item[identifier]}": item for item in items if item.get(field)}
+    if not targets:
+        return
+    marks = ", ".join("?" for _ in targets)
+    for row in db.execute(f"SELECT key, value FROM board_settings WHERE key IN ({marks})", tuple(targets)):
+        if prompt := json.loads(row["value"]).get("prompt"):
+            targets[row["key"]].update({field: prompt, "edited": True})
+
+
+def correct_history(db, items):
+    for source, kind in (("attention", "request"), ("decision", "decision")):
+        correct_prompts(db, kind, (row for row in items if row["kind"] == source), "request_id", "question")
+
+
+def adjust(db, row, revision, priority, size, prompt=None):
     if revision != row["revision"]:
         raise RequestError("Refresh the Ask before changing it.", 409)
-    if size is None and priority is None:
-        raise RequestError("Choose a new urgency or a smaller effort.")
+    if size is None and priority is None and prompt is None:
+        raise RequestError("Correct the prompt, choose a new urgency or narrow the effort.")
     if size is not None and "SML".index(effort(size)) > "SML".index(row["effort"]):
         raise RequestError("Only narrow an existing Ask.")
-    edit = dict(priority=priority or row["priority"], effort=size or row["effort"], revision=revision + 1)
-    store(db, f"ask_adjustment:{row['kind']}:{row['id']}", edit)
-    return edit
+    key = f"ask_adjustment:{row['kind']}:{row['id']}"
+    edit = read(db, key, {})
+    edit["revision"] = revision + 1
+    if size is not None or priority is not None:
+        edit.update(priority=priority or row["priority"], effort=size or row["effort"])
+    if prompt is not None:
+        if not row["reason"]:
+            raise RequestError("This request is no longer visible.", 409)
+        edit["prompt"] = prompt
+    store(db, key, edit)
+    return {"revision": edit["revision"], "priority": priority or row["priority"], "effort": size or row["effort"]}

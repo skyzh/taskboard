@@ -467,6 +467,33 @@ class DecisionEditsFeedTest(DecisionBackendTest):
         self.fixture = self.decision_fixture()
         self.fixture.enable()
 
+    def test_sent_history_discloses_current_answer_and_excludes_deleted_events(self):
+        fixture = self.fixture
+        key = fixture.decision()
+        reference, _, request, answer = key
+        fixture.edit(key, 1)
+        query = {"id": reference, "include_answered": "true"}
+        for signed in (True, False):
+            if signed:
+                row, = fixture.board.action(fixture.owner, "my-sent-requests", query_string=query)["items"]
+            else:
+                row, = fixture.board.call(fixture.owner, f"/api/v1/tasks/{reference}/sent-requests",
+                                          query_string=query).json["items"]
+            self.assertEqual((row["id"], row["answer_event_id"], row["answer"], row["answer_choice"]),
+                             (request, answer, "Corrected HTTP answer.", "JSON"))
+            self.assertEqual(row["answer_details"], "Corrected HTTP rationale.")
+            self.assertTrue(row["answer_url"].endswith(f"/#event-{answer}-log"))
+            self.assertEqual(fixture.saved(key)["lock_reason"], "disclosure")
+        history, = fixture.board.call(fixture.responder, "/api/v1/notifications/ask-history").json["items"]
+        self.assertEqual(history["answer_url"], row["answer_url"])
+        fixture.board.action(fixture.owner, "delete-activity", {"id": reference, "event": answer})
+        history, = fixture.board.call(fixture.responder, "/api/v1/notifications/ask-history").json["items"]
+        self.assertNotIn("answer_url", history)
+        self.assertEqual(fixture.board.action(fixture.owner, "my-sent-requests", query_string=query)["items"], [])
+        fixture.board.action(fixture.owner, "acknowledge-sent-response", {
+            "id": reference, "response_ref": f"decision:{answer}",
+        }, status=404)
+
     def test_page_lookahead_does_not_lock_omitted_answers(self):
         replay_http_answer_feeds(self, self.fixture)
 
