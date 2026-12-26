@@ -118,13 +118,17 @@ def subagent_receipt(db, *, indexed=False):
     )
 
 
-def subagent_launch_join(db):
-    run_id, receipt = subagent_receipt(db)
+def subagent_launch_match(db, *, indexed=False):
+    run_id, receipt = subagent_receipt(db, indexed=indexed)
     exclude_peer = ""
     if watches.has_table(db, "peer_asks"):
         exclude_peer = "AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE review_run_id = worker_runs.id)"
-    return f"""JOIN events AS launch ON launch.task_id = worker_runs.task_id
+    return f"""launch.task_id = worker_runs.task_id
                AND {receipt} AND {run_id} = worker_runs.id {exclude_peer}"""
+
+
+def subagent_launch_join(db):
+    return f"JOIN events AS launch ON {subagent_launch_match(db)}"
 
 
 def title_suggestion_rank(needle, words, title):

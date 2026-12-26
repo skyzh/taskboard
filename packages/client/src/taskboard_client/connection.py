@@ -711,7 +711,7 @@ class SharedBoard:
                 return
             fields["before"] = page["next_cursor"]
 
-    def person(self, value, kind, task=None):
+    def person(self, value, kind, task=None, *, project=None):
         if is_stable_person_id(value, kind):
             return value
         name = value.removeprefix("@")
@@ -720,4 +720,6 @@ class SharedBoard:
             project, _ = projects.identifier(task)
             if project != projects.DEFAULT:
                 filters["project"] = project
+        elif project is not None:
+            filters["project"] = project
         return exact_person_id(self.pages("assignees", filters), value, kind)

@@ -69,6 +69,12 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
         "OR json_extract(events.context, '$.goal_assessment_submission.subject') = 'goal:' || subject.goal_id"
         if native_assessment else ""
     )
+    event_source = "events"
+    if native_assessment:
+        event_source = tasks_storage.goal_assessment_source(db, "events")
+        scope.append("json_type(events.context, '$.goal_assessment') = 'object'")
+    elif reviews_only:
+        scope.append(tasks_storage.goal_review_filter(db))
     if reviews_only:
         scope.append(f"""events.action = 'log' AND (
             {occurrence} LIKE 'review:%' OR json_extract(events.context, '$.goal_run.action') = 'review'
@@ -170,7 +176,7 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
                    END AS goal_state
             FROM subjects AS subject
             JOIN tasks AS anchor ON anchor.id = subject.task_id
-            JOIN events ON events.task_id = anchor.id
+            JOIN {event_source} ON events.task_id = anchor.id
                 AND (subject.legacy_source OR events.id = subject.creation_event_id OR (
                     events.action = 'log' AND json_extract(events.context, '$.goal_run.goal_id') = subject.goal_id
                     AND events.id IN (
@@ -205,7 +211,7 @@ def _latest_reviews(db, project, principal, *, owner=None, goal_id=None, task_id
     if native_assessment:
         kind += " OR json_extract(context, '$.goal_assessment_submission.subject') = 'goal:' || goal_id"
     owner_evidence = goals.activity_owner("candidates", "candidates.owner", "candidates.goal_id")
-    allowed = (f"{owner_evidence} AND json_type(context, '$.goal_assessment') = 'object'" if native_assessment else f"""
+    allowed = (owner_evidence if native_assessment else f"""
         {activity_deletions.visible_sql(db, 'candidates.id')} AND (typed_key IS NULL
          OR (due_at IS NOT NULL AND schedule_id IS NOT NULL AND run_key NOT LIKE 'final-review:%'))
     """)
@@ -285,7 +291,7 @@ def goal_health(db, goal, principal, today):
         assessment_row = db.execute(f"""
             SELECT assessment.id AS assessment_event_id, assessment.at AS assessment_at,
                    assessment.context AS assessment_context
-            FROM tasks AS anchor {goals.assessment_join("anchor")}
+            FROM tasks AS anchor {goals.assessment_join(db, "anchor")}
             WHERE anchor.id = ? AND anchor.project_prefix = ? AND {visibility}
         """, (source, project, *args)).fetchone()
         if assessment_row is None:

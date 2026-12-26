@@ -6,6 +6,7 @@ from binascii import Error as Base64Error
 from contextlib import ExitStack, closing, nullcontext
 from datetime import date, datetime, timedelta, timezone
 from functools import cache, partial
+import gzip
 from hashlib import sha256
 from html import escape
 from hmac import compare_digest
@@ -1111,6 +1112,12 @@ def create_app(
             response.headers["Cache-Control"] = "no-store"
         elif request.path.startswith(("/api/v1", "/auth/")) and "Cache-Control" not in response.headers:
             response.headers["Cache-Control"] = "no-store"
+        if (request.endpoint == "stats" and response.status_code == 200 and response.is_json
+                and (response.content_length or 0) >= 4096 and "Content-Encoding" not in response.headers):
+            response.vary.add("Accept-Encoding")
+            if request.accept_encodings.best_match(("gzip", "identity")) == "gzip":
+                response.set_data(gzip.compress(response.get_data(), compresslevel=1, mtime=0))
+                response.headers["Content-Encoding"] = "gzip"
         return response
 
     @app.after_request
@@ -5608,14 +5615,17 @@ def create_app(
         with tasks_storage.read(db()) as connection:
             return read_runtime_timeline(connection, project, start, end, now)
 
+    @app.get("/api/v1/stats/counts", defaults={"counts_only": True})
     @app.get("/api/v1/stats")
-    def stats():
+    def stats(counts_only=False):
         actor = current_actor()
         period = request.args.get("period", "day")
         if period not in tasks_stats.PERIODS:
             raise RequestError("Choose an hour, day, or week.")
         with tasks_storage.read(db()) as connection:
             project = project_filter(request.args)
+            if counts_only:
+                return tasks_stats.snapshot(connection, period, project=project, principal=actor_key(), counts_only=True)
             shared_details = shared_stats_reader()
             result = tasks_stats.snapshot(
                 connection, period, base=base, watcher_task=watcher_task_id(connection), project=project,
@@ -6705,7 +6715,8 @@ def create_app(
                       "project_ring1", "project_dri_removals")
             with tasks_storage.read_with_schema_cache(db(), preload=tables), profiles.visible_snapshot(db(), base):
                 return render_reports(args, actor, projection, summary=True)
-        return render_reports(args, actor, projection, summary=False)
+        with tasks_storage.read_with_schema_cache(db()), profiles.visible_snapshot(db(), base):
+            return render_reports(args, actor, projection, summary=False)
 
     def render_reports(args, actor, projection, *, summary):
         watching = args.get("view") == "watching"
@@ -6749,9 +6760,10 @@ def create_app(
             if canonical(args):
                 # Open before AnswerProjection can acquire the connection. Reuse on every retry.
                 g.report_timing = report_probe.start(g.request_started_ns, args.get("project", "all"))
-        return compatible_answer_read(lambda projection: report_projection(
+        result = compatible_answer_read(lambda projection: report_projection(
             args, actor, projection, summary=args.get("summary") == "true",
         ))
+        return profiles.with_profile_directory(result) if args.get("profiles") == "by_id" else result
 
     def ongoing_history_owners(project):
         selections = request.args.getlist("history_owner")
@@ -8231,11 +8243,12 @@ def create_app(
                     {"before": review}, ("peer", "review"), "Needs you",
                 ),
             )
-        with tasks_storage.read(db()):
-            return query().needs_you(
+        with tasks_storage.read_with_schema_cache(db()), profiles.visible_snapshot(db(), base):
+            result = query().needs_you(
                 actor, today=pacific_day(ledger.timestamp()), project=project, before=before, limit=limit,
                 reviews_only=kind == "review", tag=text(request.args, "tag", optional=True, maximum=120),
             )
+        return profiles.with_profile_directory(result) if request.args.get("profiles") == "by_id" else result
 
     @app.get("/api/v1/notifications/ask-history")
     def notification_ask_history():
@@ -11849,10 +11862,11 @@ def create_app(
                 waiting_selector=text(data, "waiting_on", optional=True, strip=False),
                 **queue_page_args(data, state, ready_order_at=ledger.timestamp()),
             )
-        if name == "unassigned-tasks":
+        if name in ("unassigned-tasks", "board-tasks"):
             state = status_arg(data)
+            owner = "" if name == "unassigned-tasks" else text(data, "dri", optional=True, maximum=160)
             return query().tasks(
-                dri="", state=state, project=project_scope(data), answer_projection=answer_projection,
+                dri=owner, state=state, project=project_scope(data), answer_projection=answer_projection,
                 waiting_selector=text(data, "waiting_on", optional=True, strip=False),
                 **queue_page_args(data, state),
             )
@@ -12679,7 +12693,7 @@ def create_app(
             if name == CODEX_SNAPSHOT_ACTION:
                 return upload_codex_snapshot(data)
             if name in {
-                "task", "my-queue", "unassigned-tasks", "tagged-tasks", "task-activity", "my-watches", "my-activity",
+                "task", "my-queue", "board-tasks", "unassigned-tasks", "tagged-tasks", "task-activity", "my-watches", "my-activity",
                 "search-tasks", "search-with-decisions", "search-activity", "search-results", "search-result",
                 "my-requested-asks", "goal-outcome", "reports-summary",
             }:

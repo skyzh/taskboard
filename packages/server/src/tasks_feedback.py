@@ -184,7 +184,17 @@ def submit(db, task, actor, answer, request_key, base, *, human=False, choice=No
 
 
 def ready_cue(db, task, feedback):
-    if not feedback or activity_deletions.contains(db, task["event_id"]):
+    # Only a Feedback resume can make a ticket Ready. Logs leave the handoff unchanged.
+    action = task["current_action"] if "current_action" in task.keys() else task["action"]
+    if action != "resume" or not isinstance(feedback, dict) or "question" not in feedback:
+        return {}
+    if feedback["question"] is not None and not isinstance(feedback["question"], str):
+        return {}
+    if feedback.get("previous_state") == "parked":
+        prior_id = feedback.get("previous_event_id")
+        if type(prior_id) is not int or not 0 < prior_id < task["event_id"]:
+            return {}
+    if activity_deletions.contains(db, task["event_id"]):
         return {}
     result = {"feedback_event": task["event_id"]}
     if feedback.get("previous_state") == "parked":

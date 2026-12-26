@@ -385,6 +385,13 @@ _ACTIONS = {
         "waiting_on": "Match an exact dependency or a visible recipient ID, name or username.",
         "order": "Use priority to order Ready tasks by priority and Ready age.", **_PROJECT, **_SCOPE, **_PAGINATION,
     }),
+    "board-tasks": _Action("GET", "List visible tickets in one state across owners, including unassigned work.", {
+        "state": "Task state to list.",
+    }, {
+        "dri": "Exact owner ID. Omit to include every owner and unassigned tickets.",
+        "waiting_on": "Match an exact dependency or a visible recipient ID, name or username.",
+        "order": "Use priority for the board’s Ready order.", **_PROJECT, **_SCOPE, **_PAGINATION,
+    }),
     "unassigned-tasks": _Action("GET", "List tasks that need an owner.", optional={
         "state": "Only include tasks in this state.",
         "waiting_on": "Match an exact dependency or a visible recipient ID, name or username.",

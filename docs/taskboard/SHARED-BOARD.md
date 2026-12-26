@@ -1185,6 +1185,17 @@ an optional project prefix and `period=hour`, `day`, or `week`. Each rollup
 and chart uses a rolling UTC window that includes its start and excludes
 its snapshot boundary.
 
+For successful Stats JSON responses of at least 4 KiB, the server negotiates
+gzip using `Accept-Encoding` and sets `Vary: Accept-Encoding`. Clients that
+omit the header, decline gzip or prefer identity receive plain JSON. Both
+representations retain `Cache-Control: no-store`.
+
+For summary counts, `GET /api/v1/stats/counts` accepts the same filters and
+uses the same visibility rules. It returns `period`, `project`, `from`, `to`,
+`recorded_subagent_launches` and the six totals under `activity` (`events`,
+`completions`, `tasknote_events`, `task_count`, `agent_count`, `other_events`).
+Use full Stats for charts, ranked lists, timings and integration activity.
+
 **Concurrency and active time.** The optional `runtime_metrics` field on the
 shared Stats response uses the same visible runtime and marked worker evidence.
 The project view includes activity elsewhere by agents on its timeline.
@@ -1885,3 +1896,11 @@ The signed owner action `project-self-diagnostics` accepts the source
 that omit both fields preserve the previous scope. Check the signed read
 after saving. To stop new
 investigations, turn the feature off. Existing tickets keep their history.
+
+### Profile directories for Reports and Needs you
+
+On GET /api/v1/reports and GET /api/v1/notifications/needs-you, add
+`profiles=by_id` to receive a response-local `profiles` map. A string in
+`profile` or an `*_profile` field refers to that ID in the map. Leave inline
+objects and nulls unchanged. Resolve references within their own page only.
+Omitting the parameter keeps the original inline format.

@@ -8,6 +8,7 @@ from threading import Barrier
 from unittest.mock import patch
 from uuid import UUID
 
+import tasks_feedback
 import test_tasks_service as service
 
 
@@ -496,6 +497,28 @@ class FeedbackTest(service.BackendTestCase):
         self.assertEqual(self.detail(self.owner)["feedback"]["responses"], [saved["feedback"]])
         inbox = self.action(self.owner, "my-next", query_string={"project": "T"})
         self.assertNotIn("feedback_event", inbox["work"])
+
+    def test_only_feedback_resumes_check_ready_receipt_visibility(self):
+        self.configure(self.owner)
+        self.advance("start")
+        self.advance("done")
+        saved = self.feedback(self.reader)
+        task = self.detail(self.owner)["task"]
+        feedback = task["context"]["ticket_feedback"]
+        deletions = tasks_feedback.activity_deletions
+        with closing(self.board.connect()) as db, patch.object(deletions, "contains", wraps=deletions.contains) as check:
+            for action in ("log", "add", "decide", "update"):
+                self.assertEqual(tasks_feedback.ready_cue(db, {**task, "action": action}, feedback), {})
+            for malformed in (
+                None, "bad", [1], {}, {"other": True}, {"question": []},
+                {"question": None, "previous_state": "parked", "previous_event_id": []},
+            ):
+                self.assertEqual(tasks_feedback.ready_cue(db, task, malformed), {})
+            check.assert_not_called()
+            self.assertEqual(tasks_feedback.ready_cue(db, task, feedback), {"feedback_event": saved["ready_event_id"]})
+            check.assert_called_once_with(db, saved["ready_event_id"])
+            check.return_value = True
+            self.assertEqual(tasks_feedback.ready_cue(db, task, feedback), {})
 
     def test_feedback_ready_inbox_points_to_receipt_and_prior_park(self):
         self.configure(self.owner)

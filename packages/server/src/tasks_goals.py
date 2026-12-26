@@ -379,12 +379,12 @@ def activity_owner(event, current_owner, goal_id, *, ownership="events AS owners
     ))"""
 
 
-def assessment_join(anchor):
+def assessment_join(db, anchor):
     goal_id = f"(SELECT goal_id FROM goal_outcomes WHERE legacy_task_id = {anchor}.id)"
     owner = activity_owner("review", f"{anchor}.dri", goal_id)
     return f"""
         LEFT JOIN events AS assessment ON assessment.id = (
-            SELECT review.id FROM events AS review
+            SELECT review.id FROM {tasks_storage.goal_assessment_source(db, "review")}
             WHERE review.task_id = {anchor}.id AND review.action = 'log' AND {owner}
               AND json_type(review.context, '$.goal_assessment') = 'object'
               AND COALESCE(json_extract(review.context, '$.goal_assessment_submission.subject'), 'ticket') = 'ticket'
@@ -449,7 +449,7 @@ def goal_rows(db, owners, project=None, kind=None, *, ticket_id=None, exclude_wa
         assessment_joins = f"""
         LEFT JOIN goal_outcomes AS native ON native.legacy_task_id = tasks.id AND native.project = tasks.project_prefix
         LEFT JOIN board_settings AS setup ON setup.key = 'goal:' || native.goal_id || ':work_setup'
-        {assessment_join("tasks")}"""
+        {assessment_join(db, "tasks")}"""
     return db.execute(f"""
         SELECT tasks.id, tasks.project_prefix, tasks.project_number, tasks.dri AS owner, tasks.title AS summary, tasks.priority,
                goals.kind, goals.deadline, goals.ticket_ids, events.state, events.at, events.context,

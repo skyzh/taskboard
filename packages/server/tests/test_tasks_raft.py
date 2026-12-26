@@ -125,6 +125,7 @@ class RaftActionRoutesTest(unittest.TestCase):
                           "deadline create ticket milestone tickets project keep_exploring stopping_criterion initial_advance"),
             "my-queue": ("GET", "", "state waiting_on order project scope before limit"),
             "my-task-reminders": ("GET", "", "project scope before limit"),
+            "board-tasks": ("GET", "state", "dri waiting_on order project scope before limit"),
             "unassigned-tasks": ("GET", "", "state waiting_on order project scope before limit"),
             "my-reviews": ("GET", "", "project before limit"),
             "my-wake-workers": ("GET", "status", "before limit"),

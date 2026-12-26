@@ -347,7 +347,7 @@ def ticket_only_listing(db, project, principal):
         LEFT JOIN board_settings AS exploration ON exploration.key = ? || CAST(anchor.id AS TEXT)
         LEFT JOIN board_settings AS setup ON setup.key = 'goal:' || anchor.project_prefix || '-' ||
             CAST(COALESCE(NULLIF(anchor.project_number, 0), anchor.id) AS TEXT) || ':work_setup'
-        {goals.assessment_join("anchor")}
+        {goals.assessment_join(db, "anchor")}
         WHERE original.retired = 0 AND anchor.record_kind = 'work' AND {scope}
           AND NOT EXISTS (SELECT 1 FROM goal_outcomes WHERE legacy_task_id = anchor.id)
         ORDER BY anchor.project_prefix, anchor.project_number
@@ -432,7 +432,7 @@ def listing(db, project, principal, *, owner=None, owners=None, open_only=False)
         FROM goal_outcomes
         LEFT JOIN tasks AS health_source ON health_source.id = goal_outcomes.legacy_task_id
             AND health_source.project_prefix = goal_outcomes.project
-        {goals.assessment_join("health_source")}
+        {goals.assessment_join(db, "health_source")}
         WHERE {scope} ORDER BY goal_outcomes.project, goal_id
     """, (*anchor_bindings, *anchor_bindings, *anchor_bindings, *import_bindings, *bindings)).fetchall()
 
