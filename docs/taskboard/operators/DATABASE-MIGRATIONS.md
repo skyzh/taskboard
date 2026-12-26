@@ -378,9 +378,30 @@ on a closed copy with a verified backup.
    fallback. A reader that predates 0022 support cannot open it. If either
    index fails validation, stop and preserve the ledger for recovery.
 
+### Summary owner lookup
+
+Fresh ledgers install `0026_summary_owner`. Existing 0025 ledgers keep their
+revision on startup. An explicit upgrade from 0025 adds one SQLite partial
+index on task IDs for occurrence and completion logs. PostgreSQL advances
+the receipt without adding an index. Keyed ticket creation works on both
+revisions.
+
+Before upgrading, verify both readers and the fallback selector support
+0026. Rehearse on a restored copy and compare Summary results, writer lock
+time and commit latency at the expected log volume. Check for malformed
+JSON in log contexts if index creation fails. A failed transaction leaves
+0025 in place. After a successful upgrade, use a compatible fallback reader.
+Returning to an older schema requires a coordinated restore with writes
+stopped and any intervening work reconciled.
+
+Compare write p50 and p95 with the pre-upgrade baseline at matching batch
+sizes and completion rates. Track busy errors and WAL checkpoints alongside
+Summary timing. Pause further rollout if tails stay elevated or errors rise.
+Check the receipt and index definition before resuming.
+
 ### Ticket creation receipts
 
-Fresh ledgers install `0025_ticket_creates`. Existing 0024 ledgers retain
+Revision `0025_ticket_creates` adds ticket creation receipts. Existing 0024 ledgers retain
 their revision on startup. Both unkeyed routes still work. Keyed creation
 returns a conflict until the explicit upgrade installs the receipt table.
 

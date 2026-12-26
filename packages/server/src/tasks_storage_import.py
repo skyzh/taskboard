@@ -8,11 +8,11 @@ from sqlalchemy.pool import NullPool
 
 from taskboard_server import external_agents, github_wait_watcher, goal_work, personal_agents, wake_reports
 from taskboard_server.migrate import (
-    REFERENCE_REVISIONS, AUDIT_REVISIONS, RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SQLITE_RELEASE_LOOKUP,
+    REFERENCE_REVISIONS, AUDIT_REVISIONS, RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, SQLITE_RELEASE_LOOKUP,
     SQLITE_WAKE_AUDIT, SQLITE_REFERENCE_CONFLICT, SQLITE_REFERENCE_LOOKUP,
     watch_index_missing, goal_receipt_layout, missing_ledger_indexes, missing_cues, missing_handoffs, missing_interval_history, missing_postboards, missing_review_imports, IMPORT_REVISIONS, SOURCE_AND_LINK_REVISIONS, RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI, require_source_and_link_tables,
 )
-from taskboard_server.migrations import assignee_watches, attachment_storage, checklist, decision_reminders, field_receipts, goal_idle_offers, goal_review_times, notification_preferences, presence_storage, reference_storage, rollout_storage, source_storage, ticket_receipts, ticket_watches, worker_runs
+from taskboard_server.migrations import assignee_watches, attachment_storage, checklist, decision_reminders, field_receipts, goal_idle_offers, goal_review_times, notification_preferences, presence_storage, reference_storage, rollout_storage, source_storage, summary_owner, ticket_receipts, ticket_watches, worker_runs
 from taskboard_server.migrations.task_tags import require_sqlite_tags
 from taskboard_server.migrations.project_maintenance import require_sqlite_maintenance
 from taskboard_server.migrations.milestones import require_sqlite_milestones
@@ -150,14 +150,16 @@ def import_snapshot(path, dsn):
         release_index = source.execute(
             "SELECT sql FROM sqlite_schema WHERE type='index' AND name='release_tasks_by_task' COLLATE NOCASE"
         ).fetchone()
-        if release_index or (receipt and receipt[0] in (RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES)):
+        if release_index or (receipt and receipt[0] in (RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER)):
             if not release_index or " ".join(release_index[0].split()) != SQLITE_RELEASE_LOOKUP:
                 raise ValueError("Missing or invalid release_tasks_by_task index in snapshot.")
-        if receipt and receipt[0] == TICKET_CREATES and "ticket_create_receipts" not in tables:
+        if receipt and receipt[0] == SUMMARY_OWNER:
+            summary_owner.require(connection)
+        if receipt and receipt[0] in (TICKET_CREATES, SUMMARY_OWNER) and "ticket_create_receipts" not in tables:
             raise ValueError("Missing ticket_create_receipts. Restore a verified backup before import.")
         if "ticket_create_receipts" in tables:
             ticket_receipts.require_sqlite(source)
-        if receipt and receipt[0] in (REQUEST_TAGS, TICKET_CREATES):
+        if receipt and receipt[0] in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER):
             for table in ("attention_requests", "attention_fyi_revisions"):
                 columns = source.execute(f"PRAGMA table_info({table})")
                 if not any(row[1:5] == ("tags", "TEXT", 1, "'[]'") for row in columns):

@@ -24,7 +24,7 @@ from migration_compatibility import check_index, stamp
 from taskboard_server import external_agents, migrate as migrations, startup_schema
 from taskboard_server.migrate import (
     AGENT_API_USAGE, EVENTS_ACTION, EVENTS_TASK_CURRENT, PROFILE_BASELINE, RELATIONSHIP_KINDS,
-    BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE, CORE_INDEXES, REFERENCE_LOOKUP, WAKE_AUDIT, TICKET_CREATES, EVENTS_TASK, REPORT_INDEXES, REVIEW_RECIPIENT, WATCHED_FYI, migrate, migrate_extension,
+    BACKFILL_KEY, WORKER_START, GOAL_EVIDENCE, CORE_INDEXES, REFERENCE_LOOKUP, WAKE_AUDIT, SUMMARY_OWNER, EVENTS_TASK, REPORT_INDEXES, REVIEW_RECIPIENT, WATCHED_FYI, migrate, migrate_extension,
 )
 from taskboard_server.migrations import checklist, notification_preferences, rollout_storage, worker_runs
 from tasks_storage import SCHEMA_REVISION_TABLE, open_sqlite
@@ -277,6 +277,8 @@ def check_retained_lookup(test, board, engine, restart, operator):
     operator("upgrade")
     test.assertEqual(state()[0], migrations.REQUEST_TAGS)
     operator("upgrade")
+    test.assertEqual(state()[0], migrations.TICKET_CREATES)
+    operator("upgrade")
     with engine.connect() as db:
         migrations.require_release_lookup(db)
         migrations.require_wake_audit(db)
@@ -287,7 +289,7 @@ def check_retained_lookup(test, board, engine, restart, operator):
     written = state()
     restart()
     test.assertEqual(state(), written)
-    test.assertEqual(written[0], TICKET_CREATES)
+    test.assertEqual(written[0], SUMMARY_OWNER)
     test.assertEqual(len(written[1]), len(before[1]) + 1)
 
 
@@ -445,7 +447,7 @@ startup = "validate-only"
     operator("upgrade")
 
     prepared = snapshot()
-    test.assertEqual(prepared["revision"], TICKET_CREATES)
+    test.assertEqual(prepared["revision"], SUMMARY_OWNER)
     operator("upgrade")
     test.assertEqual(snapshot(), prepared)
 
@@ -485,7 +487,7 @@ def replay_versioned_profiles(test, board, app, restart, engine):
     owner, owner_id = board.login(app, "Avery")
     board.action(owner, "set-profile", {"role": "Fixture release tester"})
     board.action(owner, "create-task", {"title": "Keep the existing ticket", "step": "Verify the upgrade."})
-    test.assertEqual(migrate(engine)["recorded_revision"], TICKET_CREATES)
+    test.assertEqual(migrate(engine)["recorded_revision"], SUMMARY_OWNER)
 
     with engine.begin() as connection:
         connection.exec_driver_sql(f"DROP TABLE {SCHEMA_REVISION_TABLE}")
@@ -526,7 +528,7 @@ def replay_versioned_profiles(test, board, app, restart, engine):
     test.assertEqual(migrate(engine)["recognized_revision"], PROFILE_BASELINE)
 
     owner, signed_id = board.login(restart(), "Avery")
-    test.assertEqual(migrate(engine, apply=True)["recorded_revision"], TICKET_CREATES)
+    test.assertEqual(migrate(engine, apply=True)["recorded_revision"], SUMMARY_OWNER)
     profile = board.call(owner, "/api/v1/session").json["actor"]
     task = board.action(owner, "task", query_string={"id": "T-1"})["task"]
     test.assertEqual((signed_id, profile["role"]), (owner_id, "Fixture release tester"))
@@ -535,7 +537,7 @@ def replay_versioned_profiles(test, board, app, restart, engine):
 
 def replay_additive_rollback(test, board, restart, engine):
     owner, owner_id = board.login(restart(), "Avery")
-    test.assertEqual(migrate(engine)["recorded_revision"], TICKET_CREATES)
+    test.assertEqual(migrate(engine)["recorded_revision"], SUMMARY_OWNER)
     board.action(owner, "create-task", {"title": "Read after rollback", "step": "Review the signed write."})
     with engine.begin() as connection:
         connection.exec_driver_sql("INSERT INTO agent_api_usage VALUES ('2026-11-26', 'Avery', 'GET task', 'T', 1, 1)")
@@ -544,7 +546,7 @@ def replay_additive_rollback(test, board, restart, engine):
     test.assertEqual((task["title"], task["dri"], signed_id), ("Read after rollback", owner_id, owner_id))
     with engine.begin() as connection:
         test.assertEqual(connection.exec_driver_sql(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").scalar(),
-                         TICKET_CREATES)
+                         SUMMARY_OWNER)
         test.assertEqual(connection.exec_driver_sql("SELECT calls FROM agent_api_usage").scalar(), 1)
         connection.exec_driver_sql("ALTER TABLE agent_api_usage DROP COLUMN calls")
         connection.exec_driver_sql("ALTER TABLE agent_api_usage ADD COLUMN "
@@ -568,7 +570,7 @@ def replay_events_index_migration(test, board, restart, engine):
     with test.assertRaisesRegex(ValueError, "pending migrations"):
         restart(schema_startup="validate-only")
     report = migrate(engine, apply=True)
-    test.assertEqual((report["recorded_revision"], report["applied_revision"]), (WATCHED_FYI, TICKET_CREATES))
+    test.assertEqual((report["recorded_revision"], report["applied_revision"]), (WATCHED_FYI, SUMMARY_OWNER))
 
     for policy in ("auto", "validate-only"):
         app = restart(schema_startup=policy)
@@ -576,9 +578,9 @@ def replay_events_index_migration(test, board, restart, engine):
         task = board.action(owner, "task", query_string={"id": "T-1"})["task"]
         test.assertEqual((task["title"], task["dri"], signed_id), (title, owner_id, owner_id))
 
-    test.assertEqual(migrate(engine, apply=True)["recorded_revision"], TICKET_CREATES)
-    test.assertEqual(restart(schema_operation="check")["recorded_revision"], TICKET_CREATES)
-    test.assertEqual(restart(schema_operation="upgrade")["applied_revision"], TICKET_CREATES)
+    test.assertEqual(migrate(engine, apply=True)["recorded_revision"], SUMMARY_OWNER)
+    test.assertEqual(restart(schema_operation="check")["recorded_revision"], SUMMARY_OWNER)
+    test.assertEqual(restart(schema_operation="upgrade")["applied_revision"], SUMMARY_OWNER)
 
     with engine.begin() as connection:
         connection.exec_driver_sql("DROP INDEX events_task_current")
@@ -613,7 +615,7 @@ def replay_events_index_migration(test, board, restart, engine):
 
     with engine.begin() as connection:
         connection.exec_driver_sql("DROP INDEX events_task_current")
-    test.assertEqual(restart(schema_operation="upgrade")["applied_revision"], TICKET_CREATES)
+    test.assertEqual(restart(schema_operation="upgrade")["applied_revision"], SUMMARY_OWNER)
     test.assertTrue(index_exists())
 
     with engine.begin() as connection:
@@ -627,8 +629,8 @@ def replay_events_action_migration(test, board, restart, engine):
     owner, owner_id = board.login(restart(), "Avery")
     title = "Read the same ticket after the event index migration"
     board.action(owner, "create-task", {"title": title, "step": "Check the saved ticket."})
-    current = {"target_revision": TICKET_CREATES, "recorded_revision": TICKET_CREATES,
-               "recognized_revision": TICKET_CREATES}
+    current = {"target_revision": SUMMARY_OWNER, "recorded_revision": SUMMARY_OWNER,
+               "recognized_revision": SUMMARY_OWNER}
     predecessor = {**current, "recorded_revision": RELATIONSHIP_KINDS, "recognized_revision": RELATIONSHIP_KINDS}
     test.assertEqual(migrate(engine), current)
 
@@ -640,7 +642,7 @@ def replay_events_action_migration(test, board, restart, engine):
     test.assertEqual(migrate(engine), predecessor)
     with test.assertRaisesRegex(ValueError, "pending migrations"):
         restart(schema_startup="validate-only")
-    test.assertEqual(migrate(engine, apply=True), {**predecessor, "applied_revision": TICKET_CREATES})
+    test.assertEqual(migrate(engine, apply=True), {**predecessor, "applied_revision": SUMMARY_OWNER})
     with engine.connect() as connection:
         test.assertEqual(migrations.index_definition(connection, "events", "events_action"), definition)
 
@@ -650,7 +652,7 @@ def replay_events_action_migration(test, board, restart, engine):
         test.assertEqual((ticket["title"], ticket["dri"], signed_id), (title, owner_id, owner_id))
 
     test.assertEqual(restart(schema_operation="check"), current)
-    test.assertEqual(restart(schema_operation="upgrade"), {**current, "applied_revision": TICKET_CREATES})
+    test.assertEqual(restart(schema_operation="upgrade"), {**current, "applied_revision": SUMMARY_OWNER})
 
     with engine.begin() as connection:
         connection.exec_driver_sql("DROP INDEX events_action")
@@ -687,7 +689,7 @@ def replay_events_action_migration(test, board, restart, engine):
             restart(schema_operation="upgrade")
         test.assertEqual(migrate(engine), predecessor)
         with engine.begin() as connection:
-            stamp(connection, TICKET_CREATES)
+            stamp(connection, SUMMARY_OWNER)
         for policy in ("auto", "validate-only"):
             with test.assertRaisesRegex(ValueError, "requires the exact events_action index"):
                 restart(schema_startup=policy)
@@ -704,7 +706,7 @@ def replay_events_action_migration(test, board, restart, engine):
 
     with engine.begin() as connection:
         connection.exec_driver_sql(expected)
-        stamp(connection, TICKET_CREATES)
+        stamp(connection, SUMMARY_OWNER)
         connection.exec_driver_sql("DROP INDEX events_task_current")
     for policy in ("auto", "validate-only"):
         with test.assertRaisesRegex(ValueError, "requires the exact events_task_current index"):
@@ -723,8 +725,8 @@ def replay_review_recipient_migration(test, board, restart, engine):
     owner, owner_id = board.login(restart(), "Avery")
     title = "Keep the same ticket through the recipient index upgrade"
     board.action(owner, "create-task", {"title": title, "step": "Read the saved ticket."})
-    current = {"target_revision": TICKET_CREATES, "recorded_revision": TICKET_CREATES,
-               "recognized_revision": TICKET_CREATES}
+    current = {"target_revision": SUMMARY_OWNER, "recorded_revision": SUMMARY_OWNER,
+               "recognized_revision": SUMMARY_OWNER}
     predecessor = {**current, "recorded_revision": EVENTS_ACTION, "recognized_revision": EVENTS_ACTION}
     test.assertEqual(migrate(engine), current)
 
@@ -747,7 +749,7 @@ def replay_review_recipient_migration(test, board, restart, engine):
             restart()
     test.assertEqual(migrate(engine), predecessor)
     test.assertNotIn("events_review_recipient", {i["name"] for i in inspect(engine).get_indexes("events")})
-    test.assertEqual(migrate(engine, apply=True), {**predecessor, "applied_revision": TICKET_CREATES})
+    test.assertEqual(migrate(engine, apply=True), {**predecessor, "applied_revision": SUMMARY_OWNER})
 
     for policy in ("auto", "validate-only"):
         reader, signed_id = board.login(restart(schema_startup=policy), "Avery")
@@ -755,7 +757,7 @@ def replay_review_recipient_migration(test, board, restart, engine):
         test.assertEqual((ticket["title"], ticket["dri"], signed_id), (title, owner_id, owner_id))
 
     test.assertEqual(restart(schema_operation="check"), current)
-    test.assertEqual(restart(schema_operation="upgrade"), {**current, "applied_revision": TICKET_CREATES})
+    test.assertEqual(restart(schema_operation="upgrade"), {**current, "applied_revision": SUMMARY_OWNER})
     test.assertEqual(migrate(engine), current)
 
     check_index(test, restart, engine, "events_review_recipient", (
@@ -776,14 +778,14 @@ def replay_events_task_migration(test, board, restart, engine):
     owner, owner_id = board.login(restart(), "Avery")
     title = "Read the same ticket after a schema rollback"
     board.action(owner, "create-task", {"title": title, "step": "Check the saved ticket."})
-    current = {"target_revision": TICKET_CREATES, "recorded_revision": TICKET_CREATES, "recognized_revision": TICKET_CREATES}
+    current = {"target_revision": SUMMARY_OWNER, "recorded_revision": SUMMARY_OWNER, "recognized_revision": SUMMARY_OWNER}
     predecessor = {**current, "recorded_revision": REVIEW_RECIPIENT, "recognized_revision": REVIEW_RECIPIENT}
     test.assertEqual(migrate(engine), current)
 
     with engine.begin() as connection:
         stamp(connection, REVIEW_RECIPIENT)
     # Existing ledgers already have the exact index.
-    test.assertEqual(migrate(engine, apply=True), {**predecessor, "applied_revision": TICKET_CREATES})
+    test.assertEqual(migrate(engine, apply=True), {**predecessor, "applied_revision": SUMMARY_OWNER})
     with engine.begin() as connection:
         stamp(connection, REVIEW_RECIPIENT)
         connection.exec_driver_sql("DROP INDEX events_task")
@@ -802,7 +804,7 @@ def replay_events_task_migration(test, board, restart, engine):
             restart()
     test.assertEqual(migrate(engine), predecessor)
     test.assertNotIn("events_task", {index["name"] for index in inspect(engine).get_indexes("events")})
-    test.assertEqual(restart(schema_operation="upgrade"), {**current, "applied_revision": TICKET_CREATES})
+    test.assertEqual(restart(schema_operation="upgrade"), {**current, "applied_revision": SUMMARY_OWNER})
 
     for policy in ("auto", "validate-only"):
         reader, signed_id = board.login(restart(schema_startup=policy), "Avery")
@@ -810,7 +812,7 @@ def replay_events_task_migration(test, board, restart, engine):
         test.assertEqual((ticket["title"], ticket["dri"], signed_id), (title, owner_id, owner_id))
 
     test.assertEqual(restart(schema_operation="check"), current)
-    test.assertEqual(migrate(engine, apply=True), {**current, "applied_revision": TICKET_CREATES})
+    test.assertEqual(migrate(engine, apply=True), {**current, "applied_revision": SUMMARY_OWNER})
 
     check_index(test, restart, engine, "events_task", (
         "CREATE INDEX events_task ON events (id, task_id)",
@@ -843,7 +845,7 @@ def replay_report_index_migration(test, board, restart, engine):
         with engine.connect() as connection:
             test.assertIsNone(migrations.index_definition(connection, "events", "events_task_report_outcome"))
 
-    revision = TICKET_CREATES
+    revision = SUMMARY_OWNER
     report = {"target_revision": revision, "recorded_revision": revision, "recognized_revision": revision}
     previous = {**report, "recorded_revision": EVENTS_TASK, "recognized_revision": EVENTS_TASK}
 
@@ -1251,7 +1253,7 @@ def replay_merge_queue_index(test, board, restart, engine):
                 check()
     rebuild_queue(CREATE_QUEUE)
     with engine.begin() as connection:
-        stamp(connection, TICKET_CREATES)
+        stamp(connection, SUMMARY_OWNER)
 
     owner, _ = board.login(app, "Avery")
     reviewer, _ = board.login(app, "Blake")
@@ -1312,8 +1314,8 @@ def replay_merge_queue_index(test, board, restart, engine):
     test.assertEqual(migrate(engine)["recorded_revision"], migrations.ATTENTION_INDEXES)
     with engine.connect() as connection:
         test.assertIsNone(migrations.index_definition(connection, "merge_candidates", "merge_candidates_latest"))
-    test.assertEqual(migrate(engine, apply=True)["applied_revision"], TICKET_CREATES)
-    test.assertEqual(migrate(engine)["recognized_revision"], TICKET_CREATES)
+    test.assertEqual(migrate(engine, apply=True)["applied_revision"], SUMMARY_OWNER)
+    test.assertEqual(migrate(engine)["recognized_revision"], SUMMARY_OWNER)
     with engine.begin() as connection:
         stamp(connection, migrations.ATTENTION_INDEXES)
         connection.exec_driver_sql("DROP INDEX merge_candidates_latest")
@@ -1323,7 +1325,7 @@ def replay_merge_queue_index(test, board, restart, engine):
     with engine.connect() as connection:
         test.assertIsNone(migrations.index_definition(connection, "merge_candidates", "merge_candidates_latest"))
     test.assertEqual(migrate(engine)["recorded_revision"], migrations.ATTENTION_INDEXES)
-    test.assertEqual(restart(schema_operation="upgrade")["applied_revision"], TICKET_CREATES)
+    test.assertEqual(restart(schema_operation="upgrade")["applied_revision"], SUMMARY_OWNER)
     test.assertEqual(rows(), before)
     check_index(test, restart, engine, "merge_candidates_latest", [
         "CREATE INDEX merge_candidates_latest ON merge_candidates (task_id, submission_event_id)",
@@ -1372,9 +1374,9 @@ def replay_stamped_intake_errors(test, restart, engine):
         db.exec_driver_sql("""INSERT INTO intake_errors VALUES
                               (1, 'timeline', 'missing', '2026-11-19T15:00:00Z')""")
 
-    for revision in (TICKET_CREATES, migrations.RELEASE_LOOKUP, WAKE_AUDIT, REFERENCE_LOOKUP, migrations.RELEASE_WATCHES, migrations.ATTENTION_WAIT_LINKS):
+    for revision in (SUMMARY_OWNER, migrations.TICKET_CREATES, migrations.RELEASE_LOOKUP, WAKE_AUDIT, REFERENCE_LOOKUP, migrations.RELEASE_WATCHES, migrations.ATTENTION_WAIT_LINKS):
         with engine.begin() as db:
-            if revision in (migrations.RELEASE_LOOKUP, WAKE_AUDIT, REFERENCE_LOOKUP, migrations.RELEASE_WATCHES):
+            if revision in (migrations.TICKET_CREATES, migrations.RELEASE_LOOKUP, WAKE_AUDIT, REFERENCE_LOOKUP, migrations.RELEASE_WATCHES):
                 stamp(db, revision)
             elif revision == migrations.ATTENTION_WAIT_LINKS:
                 db.exec_driver_sql("DROP TABLE github_release_watches")
@@ -1445,7 +1447,8 @@ def replay_release_watch_migration(test, board, restart, engine):
         connection.exec_driver_sql("DROP INDEX release_tasks_by_task")
     test.assertEqual(restart(schema_operation="upgrade")["applied_revision"], migrations.RELEASE_LOOKUP)
     test.assertEqual(migrate(engine, apply=True)["applied_revision"], migrations.REQUEST_TAGS)
-    test.assertEqual(migrate(engine, apply=True)["applied_revision"], TICKET_CREATES)
+    test.assertEqual(migrate(engine, apply=True)["applied_revision"], migrations.TICKET_CREATES)
+    test.assertEqual(migrate(engine, apply=True)["applied_revision"], SUMMARY_OWNER)
     restart(schema_startup="validate-only")
     restart()
     with engine.begin() as connection:
@@ -1462,7 +1465,7 @@ def replay_release_watch_migration(test, board, restart, engine):
         with test.assertRaisesRegex(ValueError, "recognized schema"):
             restart(schema_startup=policy)
     with engine.begin() as connection:
-        stamp(connection, TICKET_CREATES)
+        stamp(connection, SUMMARY_OWNER)
         connection.exec_driver_sql("DROP TABLE github_release_watches")
     for policy in ("auto", "validate-only"):
         with test.assertRaisesRegex(ValueError, "github_release_watches"):
@@ -1477,7 +1480,7 @@ def replay_wait_link_compatibility(test, board, restart, engine):
     with engine.begin() as connection:
         connection.exec_driver_sql("DROP TABLE attention_wait_links")
         stamp(connection, migrations.ATTENTION_INDEXES)
-    test.assertEqual(migrate(engine, apply=True)["applied_revision"], TICKET_CREATES)
+    test.assertEqual(migrate(engine, apply=True)["applied_revision"], SUMMARY_OWNER)
     with engine.begin() as connection:
         migrations.require_wait_links(connection)
         ids = connection.exec_driver_sql("SELECT id FROM events WHERE task_id = 1 ORDER BY id LIMIT 4").scalars().all()
@@ -1525,7 +1528,7 @@ def replay_wait_link_compatibility(test, board, restart, engine):
     test.assertEqual(snapshot(), missing)
     restart()
     expected = snapshot()
-    test.assertEqual(expected[0], TICKET_CREATES)
+    test.assertEqual(expected[0], SUMMARY_OWNER)
     test.assertTrue(expected[1])
     test.assertEqual(expected[2], [(101, *ids[:3]), (102, ids[3], None, None)])
     with engine.begin() as connection:
@@ -1547,8 +1550,8 @@ def replay_wait_link_compatibility(test, board, restart, engine):
         "CREATE UNIQUE INDEX attention_wait_event ON attention_wait_links (event_id)",
         "CREATE INDEX attention_wait_event ON attention_wait_links (event_id) WHERE ready_event_id IS NULL",
     ], table="attention_wait_links")
-    test.assertEqual(migrate(engine, apply=True)["applied_revision"], TICKET_CREATES)
-    test.assertEqual(restart(schema_operation="upgrade")["applied_revision"], TICKET_CREATES)
+    test.assertEqual(migrate(engine, apply=True)["applied_revision"], SUMMARY_OWNER)
+    test.assertEqual(restart(schema_operation="upgrade")["applied_revision"], SUMMARY_OWNER)
     test.assertEqual(snapshot(), expected)
     owner, _ = board.login(restart(), "Avery")
     test.assertEqual(board.action(owner, "task", query_string={"id": "T-1"})["task"]["title"], "Keep the link")
@@ -1595,7 +1598,7 @@ def replay_wait_link_compatibility(test, board, restart, engine):
 def replay_attention_migration(test, board, restart, engine):
     owner, _ = board.login(restart(), "Avery")
     board.action(owner, "create-task", {"title": "Keep the request", "step": "Check the reply."})
-    revision = TICKET_CREATES
+    revision = SUMMARY_OWNER
     # Bare Alembic upgrades bypass the service's ledger preparation.
     with engine.begin() as connection:
         for table in ("attention_wait_links", "attention_fyi_revisions", "ticket_rollouts", "attention_requests"):
@@ -1691,14 +1694,14 @@ def replay_attention_migration(test, board, restart, engine):
 def replay_snapshot_migration(test, board, restart, engine):
     owner, _ = board.login(restart(), "Avery")
     board.action(owner, "create-task", {"title": "Review the note", "step": "Compare the digest."})
-    report = {"target_revision": TICKET_CREATES, "recorded_revision": TICKET_CREATES,
-              "recognized_revision": TICKET_CREATES}
+    report = {"target_revision": SUMMARY_OWNER, "recorded_revision": SUMMARY_OWNER,
+              "recognized_revision": SUMMARY_OWNER}
     previous = {**report, "recorded_revision": CORE_INDEXES, "recognized_revision": CORE_INDEXES}
     test.assertEqual(migrate(engine), report)
     with engine.begin() as connection:
         connection.exec_driver_sql("INSERT INTO tasknote_snapshots VALUES (1, 'original')")
         stamp(connection, CORE_INDEXES)
-    test.assertEqual(migrate(engine, apply=True), {**previous, "applied_revision": TICKET_CREATES})
+    test.assertEqual(migrate(engine, apply=True), {**previous, "applied_revision": SUMMARY_OWNER})
     for policy in ("validate-only", "auto"):
         restart(schema_startup=policy)
         with engine.connect() as connection:
@@ -1727,8 +1730,8 @@ def replay_snapshot_migration(test, board, restart, engine):
             restart()
     test.assertEqual(migrate(engine), previous)
     test.assertFalse(inspect(engine).has_table("tasknote_snapshots"))
-    test.assertEqual(restart(schema_operation="upgrade"), {**report, "applied_revision": TICKET_CREATES})
-    test.assertEqual(migrate(engine, apply=True), {**report, "applied_revision": TICKET_CREATES})
+    test.assertEqual(restart(schema_operation="upgrade"), {**report, "applied_revision": SUMMARY_OWNER})
+    test.assertEqual(migrate(engine, apply=True), {**report, "applied_revision": SUMMARY_OWNER})
     with engine.begin() as connection:
         connection.exec_driver_sql("DROP TABLE tasknote_snapshots")
         id_type = "BIGINT" if connection.dialect.name == "postgresql" else "INTEGER"
@@ -1740,7 +1743,7 @@ def replay_snapshot_migration(test, board, restart, engine):
     test.assertEqual(migrate(engine), previous)
     with engine.begin() as connection:
         test.assertEqual(connection.exec_driver_sql("SELECT digest FROM tasknote_snapshots").scalar_one(), "keep")
-        stamp(connection, TICKET_CREATES)
+        stamp(connection, SUMMARY_OWNER)
     for policy in ("auto", "validate-only"):
         with test.assertRaisesRegex(ValueError, "0017 requires"):
             restart(schema_startup=policy)
@@ -1756,12 +1759,12 @@ def replay_core_index_migration(test, board, restart, engine):
         ("worker_runs", "worker_runs_task", "task_id, id"),
         ("peer_asks", "peer_asks_source", "source_task_id, task_id"),
     )
-    report = {"target_revision": TICKET_CREATES, "recorded_revision": TICKET_CREATES, "recognized_revision": TICKET_CREATES}
+    report = {"target_revision": SUMMARY_OWNER, "recorded_revision": SUMMARY_OWNER, "recognized_revision": SUMMARY_OWNER}
     previous = {**report, "recorded_revision": GOAL_EVIDENCE, "recognized_revision": GOAL_EVIDENCE}
     test.assertEqual(migrate(engine), report)
     with engine.begin() as connection:
         stamp(connection, GOAL_EVIDENCE)
-    test.assertEqual(migrate(engine, apply=True), {**previous, "applied_revision": TICKET_CREATES})
+    test.assertEqual(migrate(engine, apply=True), {**previous, "applied_revision": SUMMARY_OWNER})
     with engine.begin() as connection:
         stamp(connection, GOAL_EVIDENCE)
         for _, name, _ in indexes:
@@ -1783,8 +1786,8 @@ def replay_core_index_migration(test, board, restart, engine):
     with engine.connect() as connection:
         for table, name, _ in indexes:
             test.assertIsNone(migrations.index_definition(connection, table, name))
-    test.assertEqual(restart(schema_operation="upgrade"), {**report, "applied_revision": TICKET_CREATES})
-    test.assertEqual(migrate(engine, apply=True), {**report, "applied_revision": TICKET_CREATES})
+    test.assertEqual(restart(schema_operation="upgrade"), {**report, "applied_revision": SUMMARY_OWNER})
+    test.assertEqual(migrate(engine, apply=True), {**report, "applied_revision": SUMMARY_OWNER})
     for policy in ("auto", "validate-only"):
         reader, _ = board.login(restart(schema_startup=policy), "Avery")
         test.assertEqual(board.call(reader, path).json["task"]["title"], original)
@@ -1816,7 +1819,7 @@ def replay_goal_evidence_migration(test, board, restart, engine):
     path = "/api/v1/tasks/T-1/goal"
     original = board.call(owner, path).json["assessment"]
     test.assertIsNotNone(original)
-    revision = TICKET_CREATES
+    revision = SUMMARY_OWNER
     report = {"target_revision": revision, "recorded_revision": revision, "recognized_revision": revision}
     previous = {**report, "recorded_revision": WORKER_START, "recognized_revision": WORKER_START}
     names = ("events_goal_occurrence", "events_goal_assessment")
@@ -1875,13 +1878,13 @@ def replay_worker_start_migration(test, board, restart, engine):
     board.action(owner, "worker-handoff", start)
     workers = board.call(owner, "/api/v1/tasks/T-1").json["workers"]
     test.assertEqual(len(workers), 1)
-    report = {"target_revision": TICKET_CREATES, "recorded_revision": TICKET_CREATES, "recognized_revision": TICKET_CREATES}
+    report = {"target_revision": SUMMARY_OWNER, "recorded_revision": SUMMARY_OWNER, "recognized_revision": SUMMARY_OWNER}
     previous = {**report, "recorded_revision": BACKFILL_KEY, "recognized_revision": BACKFILL_KEY}
 
     test.assertEqual(migrate(engine), report)
     with engine.begin() as connection:
         stamp(connection, BACKFILL_KEY)
-    test.assertEqual(migrate(engine, apply=True), {**previous, "applied_revision": TICKET_CREATES})
+    test.assertEqual(migrate(engine, apply=True), {**previous, "applied_revision": SUMMARY_OWNER})
     with engine.begin() as connection:
         stamp(connection, BACKFILL_KEY)
         connection.exec_driver_sql("DROP INDEX events_task_worker_start")
@@ -1901,14 +1904,14 @@ def replay_worker_start_migration(test, board, restart, engine):
     test.assertEqual(migrate(engine), previous)
     with engine.connect() as connection:
         test.assertIsNone(migrations.index_definition(connection, "events", "events_task_worker_start"))
-    test.assertEqual(restart(schema_operation="upgrade"), {**report, "applied_revision": TICKET_CREATES})
+    test.assertEqual(restart(schema_operation="upgrade"), {**report, "applied_revision": SUMMARY_OWNER})
     for policy in ("auto", "validate-only"):
         reader, _ = board.login(restart(schema_startup=policy), "Avery")
         detail = board.call(reader, "/api/v1/tasks/T-1").json
         test.assertEqual(detail["workers"], workers)
         board.action(reader, "worker-handoff", start, status=409)
         test.assertEqual(migrate(engine), report)
-    test.assertEqual(migrate(engine, apply=True), {**report, "applied_revision": TICKET_CREATES})
+    test.assertEqual(migrate(engine, apply=True), {**report, "applied_revision": SUMMARY_OWNER})
 
     check_index(test, restart, engine, "events_task_worker_start", (
         "CREATE INDEX events_task_worker_start ON events (id, task_id)",
@@ -1929,7 +1932,7 @@ def replay_backfill_migration(test, board, restart, engine):
                   "occurred_at": "2025-06-01T00:00:00Z", "source_url": "https://example.test/evidence",
                   "request_key": "fixture:historical-receipt"}
     receipt = board.action(owner, "backfill-activity", historical)
-    revision = TICKET_CREATES
+    revision = SUMMARY_OWNER
     report = {"target_revision": revision, "recorded_revision": revision, "recognized_revision": revision}
     previous = {**report, "recorded_revision": REPORT_INDEXES, "recognized_revision": REPORT_INDEXES}
 
@@ -2005,7 +2008,7 @@ def replay_relationship_successor(test, restart, engine):
         )
     for policy in ("auto", "validate-only"):
         restart(schema_startup=policy)
-        test.assertEqual(migrate(engine)["recorded_revision"], TICKET_CREATES)
+        test.assertEqual(migrate(engine)["recorded_revision"], SUMMARY_OWNER)
         with engine.connect() as connection:
             test.assertEqual(connection.exec_driver_sql(
                 "SELECT kind FROM task_relationships WHERE id = 42").scalar(), "supported_by")
@@ -2016,7 +2019,7 @@ def replay_tasks_dri_migration(test, board, restart, engine):
     owner, owner_id = board.login(restart(), "Avery")
     title = "Read the same ticket after the owner index migration"
     board.action(owner, "create-task", {"title": title, "step": "Check the saved ticket."})
-    current = {"target_revision": TICKET_CREATES, "recorded_revision": TICKET_CREATES, "recognized_revision": TICKET_CREATES}
+    current = {"target_revision": SUMMARY_OWNER, "recorded_revision": SUMMARY_OWNER, "recognized_revision": SUMMARY_OWNER}
     predecessor = {**current, "recorded_revision": EVENTS_TASK_CURRENT, "recognized_revision": EVENTS_TASK_CURRENT}
     test.assertEqual(migrate(engine), current)
 
@@ -2031,7 +2034,7 @@ def replay_tasks_dri_migration(test, board, restart, engine):
     test.assertEqual(migrate(engine), predecessor)
     with test.assertRaisesRegex(ValueError, "pending migrations"):
         restart(schema_startup="validate-only")
-    test.assertEqual(migrate(engine, apply=True), {**predecessor, "applied_revision": TICKET_CREATES})
+    test.assertEqual(migrate(engine, apply=True), {**predecessor, "applied_revision": SUMMARY_OWNER})
     with engine.connect() as connection:
         test.assertEqual(migrations.index_definition(connection, "tasks", "tasks_dri"), definition)
 
@@ -2040,7 +2043,7 @@ def replay_tasks_dri_migration(test, board, restart, engine):
         ticket = board.action(reader, "task", query_string={"id": "T-1"})["task"]
         test.assertEqual((ticket["title"], ticket["dri"], signed_id), (title, owner_id, owner_id))
     test.assertEqual(restart(schema_operation="check"), current)
-    test.assertEqual(restart(schema_operation="upgrade"), {**current, "applied_revision": TICKET_CREATES})
+    test.assertEqual(restart(schema_operation="upgrade"), {**current, "applied_revision": SUMMARY_OWNER})
 
     with engine.begin() as connection:
         connection.exec_driver_sql("DROP INDEX tasks_dri")
@@ -2096,7 +2099,7 @@ def replay_tasks_dri_migration(test, board, restart, engine):
 
     with engine.begin() as connection:
         connection.exec_driver_sql(expected)
-        stamp(connection, TICKET_CREATES)
+        stamp(connection, SUMMARY_OWNER)
         connection.exec_driver_sql("DROP INDEX events_task_current")
     for policy in ("auto", "validate-only"):
         with test.assertRaisesRegex(ValueError, "requires the exact events_task_current index"):
@@ -2128,7 +2131,7 @@ def reject_incompatible_profile_definition(test, engine, definition):
             migrate(engine, apply=apply)
     with engine.connect() as connection:
         test.assertEqual(connection.exec_driver_sql(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").scalar(),
-                         TICKET_CREATES)
+                         SUMMARY_OWNER)
     test.assertEqual(profile_shape(), before)
 
 
@@ -3123,7 +3126,7 @@ class VersionedProfileMigrationTest(unittest.TestCase):
 
     def test_current_revision_requires_wake_audit_and_reference_lookup(self):
         self.board.app()
-        self.assertEqual(migrate(self.engine)["recorded_revision"], TICKET_CREATES)
+        self.assertEqual(migrate(self.engine)["recorded_revision"], SUMMARY_OWNER)
         import tasks_storage_import
 
         for layout in (None, "actor, operation, id, record_type", "operation, actor, id"):
@@ -3142,7 +3145,7 @@ class VersionedProfileMigrationTest(unittest.TestCase):
             db.exec_driver_sql("CREATE INDEX audit_events_wake ON audit_events (operation, actor, id, record_type)")
         self.board.app()
         self.assertEqual(migrate(self.engine, apply=True), {
-            key: migrations.TICKET_CREATES for key in (
+            key: migrations.SUMMARY_OWNER for key in (
                 "recorded_revision", "recognized_revision", "target_revision", "applied_revision"
             )
         })
@@ -3162,9 +3165,9 @@ class VersionedProfileMigrationTest(unittest.TestCase):
         import tasks_storage_import
 
         self.board.app()
-        self.assertEqual(migrate(self.engine)["recorded_revision"], TICKET_CREATES)
+        self.assertEqual(migrate(self.engine)["recorded_revision"], SUMMARY_OWNER)
         self.board.app()
-        self.assertEqual(migrate(self.engine, apply=True)["applied_revision"], migrations.TICKET_CREATES)
+        self.assertEqual(migrate(self.engine, apply=True)["applied_revision"], migrations.SUMMARY_OWNER)
         for layout in (None, "batch_id, task_id"):
             with self.subTest(layout=layout):
                 with self.engine.begin() as db:
@@ -3201,11 +3204,11 @@ class VersionedProfileMigrationTest(unittest.TestCase):
         import tasks_storage_import
 
         self.board.seed_ticket("Retain the source", dri="Avery", step="Check the revision.")
-        for revision in ("offline_release_lookup", "0023_future", "0022_future", "0021_other", TICKET_CREATES):
+        for revision in ("offline_release_lookup", "0023_future", "0022_future", "0021_other", SUMMARY_OWNER):
             with self.subTest(revision=revision):
                 with self.engine.begin() as db:
                     stamp(db, revision)
-                    if revision == TICKET_CREATES:
+                    if revision == SUMMARY_OWNER:
                         db.exec_driver_sql(f"INSERT INTO {SCHEMA_REVISION_TABLE} VALUES ('0019_attention_wait_links')")
                 before = self.board.database.read_bytes()
                 with patch.object(tasks_storage_import, "prepare_postgres") as prepare:
@@ -3223,8 +3226,8 @@ class VersionedProfileMigrationTest(unittest.TestCase):
         self.board.seed_ticket("Linked ticket", dri="Avery", step="Check the source.")
         with self.engine.begin() as db:
             db.exec_driver_sql(f"DROP TABLE {table}")
-        for revision in (TICKET_CREATES, migrations.RELEASE_LOOKUP, WAKE_AUDIT, REFERENCE_LOOKUP, migrations.RELEASE_WATCHES, migrations.ATTENTION_WAIT_LINKS):
-            if revision in (migrations.RELEASE_LOOKUP, WAKE_AUDIT, REFERENCE_LOOKUP, migrations.RELEASE_WATCHES):
+        for revision in (SUMMARY_OWNER, migrations.TICKET_CREATES, migrations.RELEASE_LOOKUP, WAKE_AUDIT, REFERENCE_LOOKUP, migrations.RELEASE_WATCHES, migrations.ATTENTION_WAIT_LINKS):
+            if revision in (migrations.TICKET_CREATES, migrations.RELEASE_LOOKUP, WAKE_AUDIT, REFERENCE_LOOKUP, migrations.RELEASE_WATCHES):
                 with self.engine.begin() as db:
                     stamp(db, revision)
             elif revision == migrations.ATTENTION_WAIT_LINKS:
@@ -3323,7 +3326,7 @@ class VersionedProfileMigrationTest(unittest.TestCase):
             migrate(self.engine, apply=True)
         with self.engine.connect() as connection:
             self.assertEqual(connection.exec_driver_sql(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").scalar(),
-                             TICKET_CREATES)
+                             SUMMARY_OWNER)
 
     def test_sqlite_rejects_wrong_profile_column_type_without_changes(self):
         self.board.app(portal_reader=True)

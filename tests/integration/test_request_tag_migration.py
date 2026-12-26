@@ -52,7 +52,7 @@ class RequestTagMigrationTest(fixture.BackendTestCase):
             for table in tables:
                 self.assertNotIn("tags", connection.exec_driver_sql(f"SELECT * FROM {table}").keys())
 
-        for target in (migrations.REQUEST_TAGS, migrations.TICKET_CREATES):
+        for target in (migrations.REQUEST_TAGS, migrations.TICKET_CREATES, migrations.SUMMARY_OWNER):
             self.assertEqual(restart(schema_operation="upgrade")["applied_revision"], target)
             restart(schema_startup="validate-only")
             restart()
