@@ -4296,12 +4296,19 @@ class BoardQueries:
             project: {entry["owner"]: entry for entry in scopes[project](rows, combining=True, outcomes_by_pair=outcomes)}
             for project, rows in rows_by_project.items()
         }
+        pending_pages = None
+        if summary_view == "active":
+            pending_pages = self.summary_pending_pages({
+                owner: owners[owner] for owner in selected
+                if any(row["report_count"] for row in owners[owner].values())
+            }, combined=True, hide_requests=hide_requests)
         items = []
         for owner in selected:
             project_rows = owners[owner]
             entries = [by_project[project][owner] for project in project_rows]
             items.append(self.combine_project_reports(
                 owner, project_rows, entries, hide_requests, summary_view=summary_view, answer_projection=answer_projection,
+                pending_pages=pending_pages,
             ))
         return {
             "items": items,
@@ -4309,7 +4316,7 @@ class BoardQueries:
         }
 
     def combine_project_reports(self, owner, project_rows, entries, hide_requests, *, summary_view=None,
-                                answer_projection=None):
+                                answer_projection=None, pending_pages=None):
         work = (row for entry in entries for row in entry["ranked_work"])
         if summary_view:
             selected = self.summary_preview(work, summary_view)
@@ -4328,9 +4335,11 @@ class BoardQueries:
         activity = [entry["last_activity"] for entry in entries if entry["last_activity"]]
         as_of = [entry["as_of"] for entry in entries if entry["as_of"]]
         report_count = sum(entry["report_count"] for entry in entries)
-        pending = self.pending_reports(
-            owner, project_prefixes=project_rows, unlinked=True, hide_requests=hide_requests,
-        ) if report_count else {"items": [], "next_cursor": None}
+        pending = {"items": [], "next_cursor": None}
+        if report_count:
+            pending = pending_pages[owner] if pending_pages is not None else self.pending_reports(
+                owner, project_prefixes=project_rows, unlinked=True, hide_requests=hide_requests,
+            )
         return {
             "owner": owner,
             "projects": list(project_rows),
@@ -4691,6 +4700,11 @@ class BoardQueries:
                 ranked_candidates = self.summary_ranked_rows(candidates, tasks)
                 for row, ranked in zip(candidates, ranked_candidates, strict=True):
                     summaries.setdefault(row["dri"], []).append(ranked)
+            pending_pages = None
+            if summary_view == "active" and project and not combining and not watcher:
+                pending_pages = self.summary_pending_pages({
+                    row["dri"]: (project,) for row in visible if row["report_count"]
+                }, hide_requests=hide_requests)
             results = []
             for row in visible:
                 person = row["dri"]
@@ -4714,9 +4728,11 @@ class BoardQueries:
                             ORDER BY report_rank, event_id DESC LIMIT 10""",
                         (project, *work_args, person, *watch_args),
                     ).fetchall()
-                pending = self.pending_reports(
-                    person, project=project, unlinked=True, hide_requests=hide_requests,
-                ) if not combining and row["report_count"] else {"items": [], "next_cursor": None}
+                pending = {"items": [], "next_cursor": None}
+                if not combining and row["report_count"]:
+                    pending = pending_pages[person] if pending_pages is not None else self.pending_reports(
+                        person, project=project, unlinked=True, hide_requests=hide_requests,
+                    )
                 if profile is None and person in names:
                     profile = projects.roster_profile(person, names[person])
                 if summary_view:
@@ -5042,6 +5058,40 @@ class BoardQueries:
             info.update(self.assignee_goals(owner, project))
         return info
 
+    def pending_report_filter(self, unlinked, hide_requests):
+        if not (unlinked or hide_requests) or not watches.has_table(self.db, "peer_asks"):
+            return ""
+        clause = "AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE review_run_id = worker_runs.id)" if unlinked else ""
+        return clause + " " + EXCLUDE_PEER_TASKS if hide_requests else clause
+
+    def summary_pending_pages(self, scopes, *, combined=False, hide_requests=False, limit=10):
+        pairs = [(owner, project) for owner, projects in scopes.items() for project in projects]
+        if not pairs:
+            return {}
+        visibility, bindings = self.project_visibility(active_only=combined)
+        filters = self.pending_report_filter(True, hide_requests)
+        marks = ", ".join("(?, ?)" for _ in pairs)
+        args = [value for pair in pairs for value in pair]
+        rows = self.db.execute(f"""
+            WITH selected(person, prefix) AS (VALUES {marks}),
+                 current AS ({ledger.current_tasks_sql(self.db)}),
+                 ranked AS (
+                     SELECT worker_runs.*, tasks.title AS task_title, {TASK_REFERENCE} AS task_key,
+                            tasks.dri AS report_owner,
+                            ROW_NUMBER() OVER (PARTITION BY tasks.dri ORDER BY worker_runs.id DESC) AS position
+                     FROM worker_runs JOIN tasks ON tasks.id = worker_runs.task_id
+                     JOIN selected ON selected.person = tasks.dri AND selected.prefix = tasks.project_prefix
+                     JOIN current ON current.id = tasks.id
+                     WHERE worker_runs.status = 'reported' AND current.display_state <> 'closed'
+                       AND worker_runs.id < ? AND {visibility} {filters}
+                 )
+            SELECT * FROM ranked WHERE position <= ? ORDER BY report_owner, position
+        """, (*args, projects.MAX_ID, *bindings, limit + 1))
+        grouped = {owner: [] for owner in scopes}
+        for row in rows:
+            grouped[row["report_owner"]].append(row)
+        return {owner: page(runs, limit, "id", self.report_rows) for owner, runs in grouped.items()}
+
     def pending_reports(self, person, *, before=None, limit=10, project=None, project_prefixes=None, unlinked=False,
                         hide_requests=False):
         if project_prefixes is not None and not project_prefixes:
@@ -5052,12 +5102,7 @@ class BoardQueries:
             marks = ", ".join("?" for _ in project_prefixes)
             scope = f"tasks.project_prefix IN ({marks})"
             scope_args = tuple(project_prefixes)
-        unlinked_filter = ""
-        if (unlinked or hide_requests) and watches.has_table(self.db, "peer_asks"):
-            if unlinked:
-                unlinked_filter = "AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE review_run_id = worker_runs.id)"
-            if hide_requests:
-                unlinked_filter += " AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE peer_asks.task_id = tasks.id)"
+        unlinked_filter = self.pending_report_filter(unlinked, hide_requests)
         visibility, bindings = self.project_visibility(active_only=project is None)
         runs = self.db.execute(
             f"""
