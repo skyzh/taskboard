@@ -3566,23 +3566,24 @@ class TasksServiceTest(BackendTestCase):
         self.action(avery, "peer-ask", {
             "id": worker_source, "transition": "create", "force_delivery": True, "force_delivery_reason": "Deliver this fixture request.", "recipient": blake_key, "note": "Provide the sample.",
         })
-        self.assertEqual(view(sam, project="T"), [("decision", decision, "Avery"), ("request", request, "Avery")])
+        # Both have normal urgency. The later FYI leads on both page sizes.
+        self.assertEqual(view(sam, project="T"), [("request", request, "Avery"), ("decision", decision, "Avery")])
         signed_rows = self.call(sam, path, query_string={"project": "T"}).json["items"]
-        self.assertEqual([item.get("intent") for item in signed_rows], [None, "fyi"])
+        self.assertEqual([item.get("intent") for item in signed_rows], ["fyi", None])
         self.assertEqual(view(sam, project="COURSE"), [("request", course, "Avery")])
         self.assertCountEqual(view(sam, scope="all"), [
             ("decision", decision, "Avery"), ("request", course, "Avery"), ("request", request, "Avery"),
         ])
         first_page = self.call(sam, path, query_string={"project": "T", "limit": 1}).json
-        self.assertEqual([item["ticket"] for item in first_page["items"]], [decision])
+        self.assertEqual([item["ticket"] for item in first_page["items"]], [request])
         self.assertTrue(first_page["next_cursor"])
         second_page = self.call(sam, path, query_string={
             "project": "T", "limit": 1, "before": first_page["next_cursor"],
         }).json
-        self.assertEqual([item["ticket"] for item in second_page["items"]], [request])
+        self.assertEqual([item["ticket"] for item in second_page["items"]], [decision])
         self.assertIsNone(second_page["next_cursor"])
         exact_page = self.call(sam, path, query_string={"project": "T", "limit": 2}).json
-        self.assertEqual([item["ticket"] for item in exact_page["items"]], [decision, request])
+        self.assertEqual([item["ticket"] for item in exact_page["items"]], [request, decision])
         self.assertIsNone(exact_page["next_cursor"])
         self.call(sam, path, query_string={"limit": 101}, status=400)
         self.assertEqual(view(avery), [])
@@ -13340,7 +13341,7 @@ class TasksServiceTest(BackendTestCase):
         expected = {sent["id"]: "ask", fyi["id"]: "fyi", signed_question["id"]: "ask"}
         self.assertEqual({int(row["id"].split(":")[1]): row["intent"] for row in rows}, expected)
         self.assertEqual({int(row["id"].split(":")[1]): row.get("effective_priority") for row in rows}, {
-            sent["id"]: "high", fyi["id"]: None, signed_question["id"]: "low",
+            sent["id"]: "high", fyi["id"]: "normal", signed_question["id"]: "low",
         })
         self.assertTrue(all(row["detail"] == body["reason"] for row in rows))
         requests = self.call(sam, "/api/v1/notifications/requests").json["items"]
