@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import tasks_activity_deletions as activity_deletions
-from taskboard_server import blocker_report, goal_work, owner_progress
+from taskboard_server import activity_candidates, blocker_report, goal_work, owner_progress
 import tasks_ask_policy as ask_policy
 import tasks_core as ledger
 import tasks_decision_edits as decision_edits
@@ -3086,7 +3086,7 @@ class BoardQueries:
         )
 
     def _activity_search_matches(self, needle, *, project, through, limit, render, answer_projection,
-                                 ticket=None, action=None):
+                                 ticket=None, action=None, candidate=None):
         scope, bindings = self.project_visibility()
         project_filter = " AND tasks.project_prefix = ?" if project is not None else ""
         project_args = (project,) if project is not None else ()
@@ -3117,13 +3117,14 @@ class BoardQueries:
             return matches
 
         if tasks_storage.supports_streaming_search(self.db):
+            predicate, params = activity_candidates.candidates(candidate)
             sql = f"""
                 SELECT {fields}
                 FROM events JOIN tasks ON tasks.id = events.task_id
-                WHERE {event_filter}{project_filter} AND {scope}
+                WHERE {event_filter}{project_filter} AND {scope}{predicate}
                 ORDER BY events.id DESC
             """
-            with tasks_storage.search_cursor(self.db, sql, (through, *event_args, *project_args, *bindings)) as stream:
+            with tasks_storage.search_cursor(self.db, sql, (through, *event_args, *project_args, *bindings, *params)) as stream:
                 return collect(iter(lambda: stream.fetchmany(500), []))
 
         # Page by primary key before joining in SQLite so a sparse search does
@@ -3161,6 +3162,7 @@ class BoardQueries:
             results = self._activity_search_matches(
                 url or search.casefold(), project=project, through=None if before is None else before - 1,
                 limit=limit, render=partial(activity_excerpt, additions=source_additions(self.db, url)),
+                candidate=None if url else search.casefold(),
                 answer_projection=answer_projection,
             )
             watchers = self.watcher_attribution(results)
@@ -3269,6 +3271,8 @@ class BoardQueries:
                     project=project, through=cutoff("activity"), limit=limit,
                     render=lambda row, needle: activity_search_snippet(row, needle, required_text, additions),
                     answer_projection=answer_projection, ticket=ticket, action=activity_type,
+                    candidate=(search and search.casefold()) if not github_url and search else (
+                        None if filter_url else required_text),
                 )
                 watchers = self.watcher_attribution(matches)
                 hits.extend((row["id"], search_hit(
