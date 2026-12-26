@@ -1201,6 +1201,16 @@ retry, other non-idle results, pending work, backlog and transient errors.
 Divide the change in `parent_cpu_ns` by the change in `monotonic_ns` for parent
 cores. Compare with whole-service CPU only over matching monotonic endpoints.
 If endpoints or group membership differ, leave the child share unknown.
+When supported, `children_cpu_ns` reports cumulative CPU for all children
+reaped by this process. Missing or null means unavailable. Take one delta per
+process across snapshots from the same invocation. Discard resets, gaps and
+windows with nonzero `events.launches_in_flight` at either edge. This gauge
+covers spawn through cleanup. CPU appears at reap, including work done before
+the window. It can include unrelated children and unsuccessful exec attempts.
+
+`startup_starts` and `presence_starts` count successful launches, including
+later timeouts and nonzero exits. `startup_failures` and `presence_failures`
+count spawn errors. These events cannot attribute CPU to individual sites.
 Short-lived children can escape process sampling. Keep the rest of the private
 status file local because its scope rows identify recipients.
 

@@ -6,6 +6,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 26 · Pending reports.** After the server upgrade, refresh Reports with requests hidden. Check that the pending count, preview and subsequent pages all exclude reports on request tickets. Linked reviews remain on their requests.
 
+- **December 26 · Sender diagnostics.** Optional shared scheduler counters now report CPU time for reaped children where supported, plus startup and presence launches, spawn failures and calls in flight. Compare snapshots from the same process with no calls in flight at either endpoint. The counts cannot attribute CPU to individual launch sites. Offline tests verified overlapping calls and restarts. Counters remain off by default.
+
 - **December 26 · Conditional handoffs.** After upgrading the server, action manifest and CLI, automation can supply `--expected-owner`, `--expected-state` and `--expected-event-id` together to shared `transfer` or `reassign`. Use the last read ticket’s dri, state and event_id. If rejected, read the current assignment before retrying. Verify the new owner in Activity. Omitting all three keeps the prior behavior.
 
 - **December 25 · Local DRI Activity.** A Local DRI can use `record-activity` without an override on an unassigned Knowledge entry it created in its project. Check the author in Activity. Another creator or an assigned peer still triggers confirmation.
