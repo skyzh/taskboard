@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo, available_timezones
 from taskboard_client.work import ACTIVITY_TECHNICAL, is_activity_headline
 import tasks_core as ledger
 from tasks_github import linked_source
-from tasks_queries import PACIFIC
+from tasks_goals import PACIFIC
 
 TIME_ZONE_NAMES = available_timezones() - {"localtime"}
 

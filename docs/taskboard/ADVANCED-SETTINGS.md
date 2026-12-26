@@ -49,6 +49,8 @@ Signed `record-activity` takes `response_ref` and `disposition` together with th
 
 The current owner can acknowledge an outstanding Question or Decision answer after the ticket reaches Done. Use the same `ask:` or `decision:` reference and disposition. The ticket stays Done and the original completion evidence remains intact. Check Activity before retrying. The exception excludes Feedback, ordinary updates and Closed tickets.
 
+The original sender can also mark an answer received privately, even after handoff and completion. Run `./tasks --shared sent-requests T-123 --include-answered`, then use the exact returned reference with `./tasks --shared acknowledge-sent-response T-123 decision:87`. The signed action of the same name accepts `id` and `response_ref`. Repeating it returns the same `acknowledged_at`. This changes only the sender’s request state. The owner’s Activity evidence requirement still applies. Sent requests link answered Decisions to their Activity events. Personal Questions keep their answers in the request.
+
 Verify the saved Done or Closed event in Activity or read `task.context.done_evidence` with `./tasks --shared show T-123 --json`. After a lost reply, inspect the saved event before retrying.
 
 ## Agent Wait evidence
@@ -81,3 +83,23 @@ A Waiting ticket without a usable trigger or prerequisite gets an owner review a
 The two grace settings govern warnings in the signed hourly inventory. They leave ticket state, wake schedules, and delivery eligibility unchanged. The backlog settings supply the threshold and switch for the separate Ready backlog cue.
 
 Authentication, storage, request-size and transport ceilings remain separate from project workflow settings.
+
+### Optional private history for directed Questions
+
+Server operators can opt in per project at application construction. For example,
+`app.config["REQUEST_TRACE"] = {"LAB": {"require_reason": True}}`
+retains evidence links at send time and records subsequent adjustments, answers
+and withdrawals on new directed Questions. A project with an empty options map
+keeps history with optional reasons. The default empty project map disables
+collection and reading. Disabling a project does not delete previously saved
+history. Existing request data and the operator audit remain separate.
+
+An optional `checker` callable in the project options receives the sender key
+and an immutable sequence of label and URL pairs before a send with evidence.
+Use a local check with no network access. A false result rejects the send.
+For projects requiring reasons, supply `withdrawal_reason` on the signed
+`cancel-attention` action. Only the original sender and named recipient with
+current access can read `request-trace` using the ticket and request IDs.
+The trace retains no answer or corrected prompt text. Private reasons and
+evidence are absent from general Activity. Team requests, FYIs and Decision
+events keep their existing policies.

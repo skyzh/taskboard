@@ -33,6 +33,7 @@ export function QuestionPrompt({ task, question, children }) {
     {question && <p>Waiting on <strong>{profileName(question.recipient, question.recipient_profile)}</strong>
       {task.at && <> · <ReportTime at={task.at} /></>}
       {!question.assigned_to_viewer && '. You can also resolve it.'}</p>}
+    {question && task.edited && <span className="event-meta">Edited</span>}
     <Markdown text={task.note} />
     {children}
     <EvidenceLinks links={task.links} />

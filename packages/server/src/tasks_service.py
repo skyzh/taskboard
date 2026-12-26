@@ -34,6 +34,7 @@ import tasks_agent_usage
 import tasks_api_usage
 import tasks_ask_policy as ask_policy
 import tasks_capacity as capacity
+from taskboard_server import request_trace
 import tasks_ticket_fields as ticket_fields
 import tasks_rollouts as rollouts
 import tasks_codex_usage
@@ -556,6 +557,7 @@ def create_app(
     raft_channel_lookup=None,
     public_raft_channel_urls=None,
     project_extensions=None,
+    evidence_readers=None,
     stats_github_coverage_projects=(),
     github_webhook_secrets=None,
     stamp_reader=None,
@@ -1351,7 +1353,7 @@ def create_app(
         return BoardQueries(
             connection if connection is not None else db(), base, local_links=local_readonly, project_roster=project_roster, principal=actor_key(),
             standing_exploration=agent_guidance["standing-exploration"], source_icon_rules=source_icon_rules,
-            public_reader=portal_reader and g.get("actor") is None,
+            public_reader=portal_reader and g.get("actor") is None, evidence_readers=evidence_readers,
         )
 
     if webhook_secrets:
@@ -2221,6 +2223,8 @@ def create_app(
         done_locked = ledger.work_ticket_locked(task)
         request_id = decision_request_id(task, actor)
         task["decision_request_id"] = request_id
+        if request_id is not None:
+            capacity.correct_prompts(db(), "decision", [task], "event_id", "note")
         if request_id is not None and (day := decision_reminder_day(request_id)) is not None:
             task["remind_on"] = day
         if key is not None:
@@ -8410,6 +8414,7 @@ def create_app(
             state="human_review", waiting_on=actor["ledger_key"], project=project, **page_args(request.args),
             decision_reminder_day=pacific_day(ledger.timestamp()), decision_deferred=(state == "deferred"),
         )
+        capacity.correct_prompts(db(), "decision", result["items"], "event_id", "note")
         for task in result["items"]:
             task["decision_request_id"] = decision_request_id(task, actor)
             task["remind_on"] = decision_reminder_day(task["event_id"])
@@ -8542,19 +8547,54 @@ def create_app(
 
     @app.get("/api/v1/tasks/<number>/sent-requests")
     def sent_attention(number):
-        return sent_attention_rows(current_actor(required=True), task_number(number), request.args)
+        actor = current_actor(required=True)
+        return compatible_answer_read(lambda projection: sent_attention_rows(
+            actor, task_number(number), request.args, projection,
+        ))
 
-    def sent_attention_rows(actor, task, data):
+    def acknowledge_sent_response(actor, task, data):
+        kind, _, identifier = text(data, "response_ref", maximum=32).partition(":")
+        if kind not in ("ask", "decision"):
+            raise RequestError("Use the response_ref from sent requests.")
+        number = integer(identifier, "response ID")
+        sender = actor["ledger_key"]
+        with tasks_storage.write(db()) as connection:
+            project = require_visible_task(connection, task)
+            rows = query(connection).sent_rows(sender, task, before=None, limit=1, include_answered=True,
+                                               include_fyi_history=False, exact=(kind, number))
+            if not rows:
+                raise NotFound()
+            ref = f"{kind}:{number}"
+            key = f"sent-ack:{ref}"
+            saved = connection.execute(
+                "INSERT INTO board_settings (key, value) VALUES (?, ?) ON CONFLICT DO NOTHING", (key, ledger.timestamp()),
+            )
+            if saved.rowcount:
+                ledger.bump_revision(connection, project)
+            at = connection.execute("SELECT value FROM board_settings WHERE key = ?", (key,)).fetchone()["value"]
+            return {"response_ref": ref, "acknowledged_at": at, "receipt": f"{ref} · Acknowledged"}
+
+    def sent_attention_rows(actor, task, data, projection):
         if actor_key() is None:
             raise RequestError("Sign in to manage sent requests.", 403)
         with tasks_storage.read(db()) as connection:
             require_visible_task(connection, task)
+            answered = data.get("include_answered") == "true"
+            if answered and str(data.get("before", "")).startswith("["):
+                paging = {"before": ordered_feed_cursor(data, ("decision", "request"), "sent requests"),
+                          "limit": integer(data.get("limit", 20), "limit", maximum=100)}
+            else:
+                paging = page_args(data)
             result = query(connection).sent_attention(
-                actor["ledger_key"], task, include_answered=data.get("include_answered") == "true",
-                include_fyi_history=data.get("include_fyi_history") == "true", **page_args(data),
+                actor["ledger_key"], task, include_answered=answered, answer_projection=projection,
+                include_fyi_history=data.get("include_fyi_history") == "true", **paging,
             )
 
             capacity.enrich_sent(connection, result["items"])
+            for kind, intent in (("request", "ask"), ("decision", "decision")):
+                capacity.correct_prompts(connection, kind, (
+                    item for item in result["items"] if item["intent"] == intent
+                ), "id", "reason")
             return result
 
     def fyi_revision(value):
@@ -8766,7 +8806,7 @@ def create_app(
         return receipt
 
     def settle_attention(actor, number, *, source=None, ticket_context=None, reply=None, expected_revision=None,
-                         include_read_receipt=False):
+                         include_read_receipt=False, withdrawal_reason=None):
         cancel = source is not None
         if cancel and actor_key() is None:
             raise RequestError("Sign in to manage sent requests.", 403)
@@ -8849,6 +8889,10 @@ def create_app(
                         (handled_at, answer, resolver if reply is not None else None,
                          json.dumps(question) if question is not None else None, number),
                     )
+                if ask and row["recipient"]:
+                    request_trace.append(connection, app.config.get("REQUEST_TRACE", {}), project, number,
+                                         "withdrawn" if cancel else "answered", resolver, settled_at,
+                                         reason=withdrawal_reason)
                 ready_event = release_attention_wait(connection, row, number, settled_at, cancel=cancel)
                 if cancel and ready_event is not None and ring1.crosses_private_boundary(connection, related_project, project):
                     ledger.bump_revision(connection, related_project)
@@ -9293,7 +9337,9 @@ def create_app(
                 if not request_row or not request_row["recipient"]:
                     raise NotFound()
                 recipient = request_row["recipient"]
-            elif kind == "decision" and task["event_id"] == identifier:
+            elif kind == "decision":
+                if task["event_id"] != identifier:
+                    raise RequestError("Refresh the open Ask before editing.", 409)
                 recipient = task["waiting_on"]
             else:
                 raise NotFound()
@@ -9301,8 +9347,16 @@ def create_app(
             row = state["rows"].get(f"{kind}:{identifier}")
             if not row or row["sender"] != sender:
                 raise RequestError("Refresh the open Ask before editing.", 409)
+            prompt = writing_text(data, "prompt") if "prompt" in data else None
             edit = capacity.adjust(connection, row, fyi_revision(data["expected_revision"]),
-                                   question_priority(data), data.get("effort"))
+                                   question_priority(data), data.get("effort"), prompt)
+            if kind == "request":
+                request_trace.append(connection, app.config.get("REQUEST_TRACE", {}), project, identifier,
+                                     "edited", sender, ledger.timestamp())
+            if prompt is not None:
+                audit.record(connection, scope="private", actor=sender, operation="adjust-ask",
+                             record_type="attention_request" if kind == "request" else "decision",
+                             record_id=identifier, at=ledger.timestamp())
             ledger.bump_revision(connection, project)
             return {"receipt": "Ask updated.", **edit,
                     **own_preview(connection, capacity.snapshot(connection, recipient), sender)}
@@ -9463,6 +9517,8 @@ def create_app(
             ledger.bump_revision(connection, project)
             result = {"id": identifier, "task_id": number, "raised_at": raised_at, "receipt": receipt, **hint}
             if intent == "ask":
+                request_trace.append(connection, app.config.get("REQUEST_TRACE", {}), project, identifier,
+                                     "sent", sender, raised_at, links=evidence)
                 result["ask_policy"] = ask_write_policy(connection, task, sender, recipient, raised_at)
                 result.update(ask_receipt(connection, sender, recipient, "request", identifier,
                                           scheduled=bool(schedule)))
@@ -11183,6 +11239,8 @@ def create_app(
         items = [{
             "kind": "ask_recheck", "key": ask["ticket"], "title": "Due request recheck",
             **({"title": "Feedback recheck due", "recheck": ask} if ask["kind"] == "feedback" else {}),
+            **({"title": ask["question"], "recheck": ask}
+               if ask["kind"] in ("question_evidence", "decision_evidence") else {}),
             **({"title": "Team Ask answered", "recheck": ask} if ask["kind"] == "team_answer" else {}),
             **({"title": "Goal decision answered", "recheck": ask} if ask["kind"] == "goal_answer" else {}),
             **({"title": "Watched PR conflict", "recheck": ask} if ask["kind"] == "conflict" else {}),
@@ -11348,7 +11406,7 @@ def create_app(
                     "receipt": f"{project} · {prompt} · Effective source: {effective['source']}"}
         prompt_manager_read = name in {"context", "field-guidance"} and manages_board_prompts(actor)
         reporting_admin = name in {"reporting-lines", "set-reporting-line"} and reporting_editor(actor, shared=True)
-        if (name != "list-projects" and not reporting_admin and actor["kind"] != "agent"
+        if (name not in ("list-projects", "request-trace") and not reporting_admin and actor["kind"] != "agent"
                 and not g.get("personal_agent_api") and not prompt_manager_read):
             raise RequestError("This action requires a signed-in agent or Personal Agents connection.", 403)
         if g.get("personal_agent_api") and name in STANDING_RAFT_ACTIONS:
@@ -11582,7 +11640,7 @@ def create_app(
             raw = text(data, "cue_key", optional=not write, maximum=64)
             exact = None
             if raw is not None:
-                cue = re.fullmatch(rf"(decision|attention|feedback|conflict|release|goal_answer|team_answer):([1-9][0-9]{{0,18}}):({INBOX_REMINDER_VALUE})", raw)
+                cue = re.fullmatch(rf"(decision|attention|feedback|conflict|release|goal_answer|team_answer|question_evidence|decision_evidence):([1-9][0-9]{{0,18}}):({INBOX_REMINDER_VALUE})", raw)
                 if cue is None:
                     raise RequestError("Use the exact ask recheck key from the signed Inbox.")
                 kind, identifier, reminder = cue.groups()
@@ -12261,15 +12319,38 @@ def create_app(
                 raise RequestError("Choose Person or Team for the request audience.")
             return raise_attention(actor, number, data, check_evidence=check_evidence)
         if name == "my-sent-requests":
-            return sent_attention_rows(actor, number, data)
+            return sent_attention_rows(actor, number, data, answer_projection)
+        if name == "acknowledge-sent-response":
+            return acknowledge_sent_response(actor, number, data)
         if name in {"edit-fyi", "fyi-revisions"}:
             request_id = integer(data.get("request_id"), "request ID")
             if name == "edit-fyi":
                 return edit_fyi(actor, number, request_id, data)
             return fyi_history(actor, number, request_id, data)
+        if name == "request-trace":
+            identifier = integer(data.get("request_id"), "request_id")
+            connection = db()
+            project = require_visible_task(connection, number)
+            participant = actor["ledger_key"]
+            row = connection.execute(
+                "SELECT unblocks_task_id FROM attention_requests WHERE id = ? AND task_id = ? "
+                "AND intent = 'ask' AND recipient IS NOT NULL AND (sender = ? OR recipient = ?)",
+                (identifier, number, participant, participant),
+            ).fetchone()
+            if row is None or project not in app.config.get("REQUEST_TRACE", {}):
+                raise NotFound()
+            if row["unblocks_task_id"]:
+                require_visible_task(connection, row["unblocks_task_id"])
+            items = request_trace.trace(connection, project, identifier)
+            for item in items:
+                for _, url in item.get("links", []):
+                    if related := internal_link_project(connection, url):
+                        require_visible_project(connection, related)
+            return {"items": items}
         if name == "cancel-attention":
             request_id = integer(data.get("request_id"), "request_id")
-            result = settle_attention(actor, request_id, source=number)
+            result = settle_attention(actor, request_id, source=number,
+                                      withdrawal_reason=text(data, "withdrawal_reason", optional=True, maximum=500))
             return {**result, "receipt": f"Attention request {request_id} · {result['status'].capitalize()}"}
         if name == "escalate-request-to-question":
             return escalate_request_to_question(actor, number, data)
@@ -12909,7 +12990,7 @@ def create_app(
             if name in {
                 "task", "my-queue", "board-tasks", "unassigned-tasks", "tagged-tasks", "task-activity", "my-watches", "my-activity",
                 "search-tasks", "search-with-decisions", "search-activity", "search-results", "search-result",
-                "my-requested-asks", "goal-outcome", "reports-summary",
+                "my-requested-asks", "my-sent-requests", "goal-outcome", "reports-summary",
             }:
                 result = compatible_answer_read(
                     lambda projection: dispatch_action(name, data, answer_projection=projection), signed=True,

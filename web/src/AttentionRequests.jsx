@@ -329,6 +329,7 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
           {item.rollout_check ? <span>Rollout check</span>
             : <RequestParticipant identity={item.sender} profile={item.sender_profile} />}
           {team && <span>Team{item.project && ` · ${item.project}`}</span>}
+          {item.edited && <span>Edited</span>}
         </RequestMetadata>
       </p>
       {deferredAsks.has(item.id) && recipientAsk(item) && <p className="attention-deferral" role="status">

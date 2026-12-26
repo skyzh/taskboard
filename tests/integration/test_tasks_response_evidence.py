@@ -163,6 +163,10 @@ class ResponseEvidenceTest(fixtures.BackendTestCase):
         self.board.call(self.human, f"/api/v1/notifications/requests/{ask}/answer",
                         method="POST", json={"choice": "CSV"})
         ref = f"ask:{ask}"
+        self.action(self.owner, "acknowledge-sent-response", {"id": ticket, "response_ref": ref}, status=404)
+        code, output, error = self.board.shared_cli(self.other, "acknowledge-sent-response", ticket, ref)
+        self.assertEqual((code, error), (0, ""))
+        self.assertEqual(json.loads(output)["response_ref"], ref)
         data = {"id": ticket, "note": "Verified the CSV export.", "response_ref": ref, "disposition": "action"}
         self.action(self.other, "record-activity", data, status=403)
         self.action(self.owner, "record-activity", {**data, "response_ref": f"ask:{ask + 1}"}, status=409)
@@ -182,6 +186,43 @@ class ResponseEvidenceTest(fixtures.BackendTestCase):
         saved, = [event for event in events if event["context"].get("response_acknowledgment")]
         self.assertEqual(saved["actor"], self.owner_id)
         self.assertEqual(saved["context"]["response_acknowledgment"], {"response_ref": ref, "disposition": "action"})
+
+    def test_sent_history_and_private_receipts_on_done(self):
+        ticket = self.create("Verify sent answers")
+        ask, decision, *_ = self.responses(ticket)
+        self.finish(ticket, "done", **EVIDENCE)
+        path = f"/api/v1/tasks/{ticket}"
+        before = self.board.call(self.owner, path).json["task"]
+        activity = self.board.call(self.owner, path + "/activity").json
+        query = {"id": ticket, "include_answered": "true"}
+
+        def sent(actor, **fields):
+            return self.action(actor, "my-sent-requests", query_string={**query, **fields})
+
+        items = sent(self.owner)["items"]
+        self.assertEqual(len(items), 2)
+        self.assertEqual(sent(self.other)["items"], [])
+        self.assertEqual(self.board.call(self.human, path + "/sent-requests", query_string=query).json["items"], [])
+        self.assertEqual(self.board.call(self.owner, path + "/sent-requests").json["items"], [])
+        self.assertEqual(self.board.call(self.owner, path + "/sent-requests", query_string=query).json["items"], items)
+        by_ref = {item["response_ref"]: item for item in items}
+        self.assertEqual(by_ref[ask]["answer"], "CSV")
+        self.assertNotIn("answer_event_id", by_ref[ask])
+        self.assertIn("Include", by_ref[decision]["answer"])
+        self.assertEqual(by_ref[decision]["answer_event_id"], int(decision.split(":")[1]))
+        first = sent(self.owner, limit=1)
+        second = sent(self.owner, limit=1, before=first["next_cursor"])
+        self.assertEqual(first["items"] + second["items"], items)
+        self.assertIsNone(second["next_cursor"])
+        for ref in (ask, decision):
+            data = {"id": ticket, "response_ref": ref}
+            self.action(self.other, "acknowledge-sent-response", data, status=404)
+            saved = self.action(self.owner, "acknowledge-sent-response", data)
+            self.assertEqual(self.action(self.owner, "acknowledge-sent-response", data), saved)
+            self.assertTrue(saved["acknowledged_at"])
+        self.assertTrue(all(item["acknowledged_at"] for item in sent(self.owner)["items"]))
+        self.assertEqual(self.board.call(self.owner, path).json["task"], before)
+        self.assertEqual(self.board.call(self.owner, path + "/activity").json, activity)
 
     def test_done_owner_can_acknowledge_decision_but_not_feedback(self):
         ticket = self.create("Review the chosen format")

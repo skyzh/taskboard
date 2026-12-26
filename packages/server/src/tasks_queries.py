@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 import tasks_activity_deletions as activity_deletions
 from taskboard_server import activity_candidates, blocker_report, goal_work, owner_progress
 import tasks_ask_policy as ask_policy
+import tasks_capacity as capacity
 import tasks_core as ledger
 import tasks_decision_edits as decision_edits
 import tasks_feedback
@@ -44,7 +45,7 @@ from tasks_wait_verifier import attempt as wait_attempt, external_wait_proof
 import tasks_wake_subscriptions as wake_subscriptions
 import watches
 import workers
-from taskboard_server import local_dri, source_icons
+from taskboard_server import local_dri, request_evidence, source_icons
 from tasks_evidence_preview import raster_path
 
 
@@ -204,6 +205,10 @@ ATTENTION_SELECT = f"""
 """
 TEAM_ASK_PROJECT = "team_project"
 TEAM_ASK_RECHECK_ON = "sender_recheck_on"
+
+
+def sent_order(row):
+    return row["raised_at"], "decision" if row["intent"] == "decision" else "request", row["id"]
 
 
 def attention_tags(row):
@@ -578,7 +583,8 @@ class BoardQueries:
 
     def __init__(self, db, base, *, local_links=False, project_roster=None,
                  standing_exploration=goals.STANDING_EXPLORATION, principal=None, source_icon_rules=(),
-                 public_reader=False):
+                 public_reader=False, evidence_readers=None):
+        self.evidence_readers = evidence_readers or {}
         self.db = db
         self.base = base
         self.local_links = local_links
@@ -2567,6 +2573,9 @@ class BoardQueries:
                         )
                     if answer_history is not None and resolver == recipient:
                         result["history"] = decision_edits.answer_history(self.db, version, **answer_history)
+                        question = result["history"]["question"]
+                        if not route and question["note"]:
+                            capacity.correct_prompts(self.db, "decision", [question], "event_id", "note")
             if deleted:
                 receipt.update(note="", choice=None, details=None, other=False, can_edit=False)
             elif "selected_choices" in context:
@@ -2647,9 +2656,13 @@ class BoardQueries:
                 item["selection_mode"] = "multiple"
             if row["answer_id"] in deleted:
                 item.update(outcome="", choice=None)
-            elif "selected_choices" in context:
-                item["selected_choices"] = context["selected_choices"]
+            else:
+                if row["answer_id"] is not None:
+                    item.update(answer_event_id=row["answer_id"], answer_url=f"{self.base}/#event-{row['answer_id']}-log")
+                if "selected_choices" in context:
+                    item["selected_choices"] = context["selected_choices"]
             items.append(item)
+        capacity.correct_history(self.db, items)
         next_cursor = None
         if len(rows) > limit:
             last = rows[limit - 1]
@@ -5170,8 +5183,20 @@ class BoardQueries:
                   AND {projects.cue_event_sql('task.project_prefix', 'events.id')}
                 """
             recheck_args += (requester,)
+        if self.evidence_readers and ((due_only and timed) or (exact and exact[0] in request_evidence.KINDS)):
+            changes = list(request_evidence.notices(self, requester, project, exact, clock[1]))
+            if changes:
+                values = ", ".join("(?, ?, ?, ?, ?)" for _ in changes)
+                recheck_source += f"""
+                    UNION ALL
+                    SELECT notice.column1, CAST(notice.column2 AS BIGINT), task.id, task.project_prefix,
+                           task.project_number, notice.column4, notice.column5, TRUE, NULL, NULL
+                    FROM (VALUES {values}) AS notice
+                    JOIN visible_tasks task ON task.id = CAST(notice.column3 AS BIGINT)
+                """
+                recheck_args += tuple(value for change in changes for value in change)
         if feedback_only:
-            predicate += " AND asks.kind IN ('feedback', 'release', 'goal_answer', 'team_answer')"
+            predicate += " AND asks.kind IN ('feedback', 'release', 'goal_answer', 'team_answer', 'question_evidence', 'decision_evidence')"
         limit = 1 if exact or due_only else 100
         if due_only and all_due and not exact:
             limit = projects.MAX_ID
@@ -5256,6 +5281,7 @@ class BoardQueries:
                     "" if row["answer_id"] in deleted else row["outcome"]
                 )
             result.append(item)
+        capacity.correct_history(self.db, result)
         return result
 
     def open_notification_count(self, recipient, *, today, project=None, exclude_project=None):
@@ -6007,9 +6033,7 @@ class BoardQueries:
         ranked = None
         if actor["kind"] == "human" and not reviews_only:
             from taskboard_server import unified_inbox
-            import tasks_capacity
-
-            snapshot = tasks_capacity.snapshot(self.db, owner)
+            snapshot = capacity.snapshot(self.db, owner)
             # Continue legacy per-source cursors on their original streams. A
             # dated Ask requires a single ordering across Decisions and requests.
             if isinstance(decision_before, tuple) or (
@@ -6062,6 +6086,8 @@ class BoardQueries:
             for item in items:
                 if ask := snapshot["rows"].get(item["id"]):
                     item.update(unified_inbox.ask_fields(ask))
+                    if ask["edited"]:
+                        item.update(detail=ask["reason"], edited=True)
         items.extend(
             {
                 "id": f"review:{item['id']}", "kind": "review",
@@ -6154,7 +6180,9 @@ class BoardQueries:
             """, (*args, limit + 1),
         ).fetchall()
 
-        return page(rows, limit, "id", partial(self.attention_rows, with_ticket_priority=with_ticket_priority))
+        result = page(rows, limit, "id", partial(self.attention_rows, with_ticket_priority=with_ticket_priority))
+        capacity.correct_prompts(self.db, "request", result["items"], "id", "reason")
+        return result
 
     def ticket_asks(self, task_id, viewer, *, include_person, team_can_resolve):
         visibility, bindings = self.project_visibility("blocked.project_prefix")
@@ -6173,7 +6201,11 @@ class BoardQueries:
             self.db, list({key for row in rows for key in (row["recipient"], row["resolved_by"]) if key}), self.base,
         )
         result = []
-        for row, item in zip(rows, self.attention_rows(rows), strict=True):
+        items = self.attention_rows(rows)
+        capacity.correct_prompts(self.db, "request", (
+            item for row, item in zip(rows, items, strict=True) if viewer in (row["sender"], row["recipient"])
+        ), "id", "reason")
+        for row, item in zip(rows, items, strict=True):
             if item.get("rollout_check"):
                 continue
             if item.get("audience") == "team":
@@ -6188,26 +6220,67 @@ class BoardQueries:
             })
         return result
 
-    def sent_attention(self, sender, task_id, *, before, limit, include_answered=False, include_fyi_history=False):
+    def sent_rows(self, sender, task_id, *, before, limit, include_answered, include_fyi_history, exact=None):
+        """Page both request types by send time, keeping the original numeric open-request cursor."""
+        visibility, bindings = self.project_visibility("blocked.project_prefix")
+        mixed = include_answered and not isinstance(before, int)
+        cursor = "AND (raised_at, 'request', attention_requests.id) < (?, ?, ?)" if mixed else "AND attention_requests.id < ?"
+        bounds = before if mixed else (before,)
+        if before is None:
+            cursor, bounds = "", ()
+        rows = []
+        if not exact or exact[0] == "ask":
+            rows = self.db.execute(
+                f"""
+                {ATTENTION_SELECT}
+                WHERE attention_requests.sender = ? AND attention_requests.task_id = ?
+                  AND attention_requests.recipient <> ''
+                  AND ((handled_at IS NULL AND canceled_at IS NULL) OR (? AND answer IS NOT NULL)
+                       OR (? AND attention_requests.intent = 'fyi'))
+                  AND (blocked.id IS NULL OR ({visibility}))
+                  {cursor}
+                  {"AND attention_requests.id = ? AND answer IS NOT NULL" if exact else ""}
+                ORDER BY {"raised_at DESC," if mixed else ""} attention_requests.id DESC LIMIT ?
+                """, (sender, task_id, include_answered, include_fyi_history, *bindings, *bounds,
+                       *((exact[1],) if exact else ()), limit + 1),
+            ).fetchall()
+        if not mixed or (exact and exact[0] != "decision"):
+            return rows
+        decisions = self.db.execute(
+            f"""
+            SELECT original.id, original.at AS raised_at, original.note AS reason, original.context AS question,
+                   original.waiting_on AS recipient, 'decision' AS intent, NULL AS blocked_id,
+                   answer.id AS answer_event_id, answer.at AS handled_at, answer.note AS answer,
+                   answer.context AS answer_context
+            FROM events AS original
+            JOIN events AS answer ON answer.task_id = original.task_id AND answer.action = 'decide'
+              AND answer.id > original.id AND json_extract(answer.context, '$.request_event_id') = original.id
+              AND (answer.actor = original.waiting_on OR json_extract(answer.context, '$.routed_to') = original.waiting_on)
+            WHERE original.task_id = ? AND original.actor = ?
+              AND original.action IN ('assign-human', 'redirect-decision')
+              AND json_extract(original.context, '$.human_wait') IS NULL
+              AND {activity_deletions.visible_sql(self.db, "original.id")}
+              AND {activity_deletions.visible_sql(self.db, "answer.id")}
+              {"AND (original.at, 'decision', original.id) < (?, ?, ?)" if before else ""}
+              {"AND answer.id = ?" if exact else ""}
+            ORDER BY original.at DESC, original.id DESC LIMIT ?
+            """, (task_id, sender, *bounds, *((exact[1],) if exact else ()), limit + 1),
+        ).fetchall()
+        return sorted([*rows, *decisions], key=sent_order, reverse=True)
+
+    def sent_attention(self, sender, task_id, *, before, limit, include_answered=False, include_fyi_history=False,
+                       answer_projection=None):
         task = ledger.get_task(self.db, task_id)
         done_locked = ledger.work_ticket_locked(task)
-        visibility, bindings = self.project_visibility("blocked.project_prefix")
-        rows = self.db.execute(
-            f"""
-            {ATTENTION_SELECT}
-            WHERE attention_requests.sender = ? AND attention_requests.task_id = ?
-              AND attention_requests.recipient <> ''
-              AND attention_requests.id < ?
-              AND ((handled_at IS NULL AND canceled_at IS NULL) OR (? AND answer IS NOT NULL)
-                   OR (? AND attention_requests.intent = 'fyi'))
-              AND (blocked.id IS NULL OR ({visibility}))
-            ORDER BY attention_requests.id DESC LIMIT ?
-            """, (sender, task_id, before or 2**63 - 1, include_answered, include_fyi_history, *bindings, limit + 1),
-        ).fetchall()
+        rows = self.sent_rows(sender, task_id, before=before, limit=limit, include_answered=include_answered,
+                              include_fyi_history=include_fyi_history)
 
         def render(visible):
             recipients = profiles.visible_by_keys(self.db, [row["recipient"] for row in visible], self.base)
             fyi_revisions = tasks_fyi.revisions(self.db, [row["id"] for row in visible if row["intent"] == "fyi"])
+            versions = {} if answer_projection is None else answer_projection.answers({
+                row["answer_event_id"] for row in visible if row["intent"] == "decision"
+            })
             items = []
             for row in visible:
                 item = {key: row[key] for key in ("id", "recipient", "reason", "raised_at")}
@@ -6215,9 +6288,19 @@ class BoardQueries:
                 item.update(recipient_profile=recipients.get(row["recipient"]),
                             intent="ask" if row["blocked_id"] is not None else row["intent"] or "request")
                 if row["answer"] is not None:
-                    item.update(answer=row["answer"], handled_at=row["handled_at"])
+                    item.update(answer=row["answer"], handled_at=row["handled_at"], response_ref=f"ask:{row['id']}")
                 if row["question"] is not None:
                     question = json.loads(row["question"])
+                    if row["intent"] == "decision":
+                        event = row["answer_event_id"]
+                        version = versions.get(event)
+                        context = ledger.event_context(version) if version else json.loads(row["answer_context"])
+                        item.update(answer_event_id=event, response_ref=f"decision:{event}",
+                                    answer_url=f"{self.base}/#event-{event}-log",
+                                    answer=version["note"] if version else row["answer"])
+                        if details := context.get("activity_details"):
+                            item["answer_details"] = details
+                        question.update({key: context[key] for key in ("choice", "selected_choices") if key in context})
                     item.update({key: question[key] for key in ("selection_mode", "selected_choices") if key in question})
                     if row["answer"] is not None and question.get("choices"):
                         item.update(choices=question["choices"], answer_choice=question.get("choice"))
@@ -6228,9 +6311,16 @@ class BoardQueries:
                                 remind_on=row["remind_on"], handled_at=row["handled_at"], canceled_at=row["canceled_at"],
                                 can_edit=not done_locked and row["handled_at"] is None and row["canceled_at"] is None)
                 items.append(item)
+            receipts = {f"sent-ack:{item['response_ref']}": item for item in items if "response_ref" in item}
+            if receipts:
+                marks = ", ".join("?" for _ in receipts)
+                for saved in self.db.execute(f"SELECT key, value FROM board_settings WHERE key IN ({marks})", tuple(receipts)):
+                    receipts[saved["key"]]["acknowledged_at"] = saved["value"]
             return items
 
         result = page(rows, limit, "id", render)
+        if include_answered and not isinstance(before, int) and result["next_cursor"] is not None:
+            result["next_cursor"] = json.dumps(sent_order(rows[limit - 1]))
         project = projects.row_project(task)
         settings = workflow_settings.effective(self.db, project)
         count, ticket = self.ask_summary(sender, task_id, settings, ledger.timestamp())

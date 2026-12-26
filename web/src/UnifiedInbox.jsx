@@ -230,6 +230,7 @@ export function InboxItem({ row, capacity, project, verbose, onChanged, onRead, 
   const metadata = <div className="unified-inbox-meta">
     <RequestKind kind={requestKind} hasChoices={item.choices?.length > 0} />
     {team && <span className="unified-inbox-status">Team</span>}
+    {item.edited && <span className="unified-inbox-status">Edited</span>}
     <AskMetadata row={row} capacity={capacity} />
     <RequestTags tags={row.tags} />
     <span className="unified-inbox-sender-time"><InboxSender row={row} />{time}</span>

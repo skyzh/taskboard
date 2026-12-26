@@ -40,6 +40,22 @@ function checkDisclosure(markup) {
 }
 
 for (const verbose of [false, true]) {
+  test(`open Inbox corrections show Edited in ${verbose ? 'verbose' : 'compact'} mode`, () => {
+    for (const kind of ['request', 'decision']) {
+      const item = kind === 'request'
+        ? { task_key: 'T-7', task_title: 'Export report', sender: 'Avery', reason: prompt, choices }
+        : { key: 'T-7', title: 'Export report', actor: 'Avery', note: prompt, context: { choices } }
+      const row = { key: `${kind}:41`, kind, type: 'question', state: 'open', id: 41,
+        at: '2026-11-26T17:00:00Z', item: { ...item, links: [] } }
+      const render = () => renderToStaticMarkup(React.createElement(InboxItem, { row, verbose, project: 'T', selection: {} }))
+      assert.doesNotMatch(render(), />Edited</)
+      row.item.edited = true
+      const edited = render()
+      assert.equal(edited.match(/>Edited</g)?.length, 1)
+      assert.ok(edited.includes(prompt))
+    }
+  })
+
   test(`answered Inbox Questions and Decisions keep the answer visible in ${verbose ? 'verbose' : 'compact'} mode`, () => {
     const common = { id: 41, task_id: 7, task_key: 'T-7', task_title: 'Export report', links: [] }
     for (const kind of ['request', 'decision']) {

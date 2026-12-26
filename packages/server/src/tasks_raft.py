@@ -865,10 +865,11 @@ _ACTIONS = {
     "ask-capacity": _Action("GET", "Preview a named recipient's workload and your editable Asks.", {
         **_TASK, "effort": "Recipient effort S, M or L.",
     }, {"recipient": "Recipient ID.", "recipient_name": "Exact human name instead of recipient."}),
-    "adjust-ask": _Action("POST", "Reorder or narrow your own open Ask.", {
+    "adjust-ask": _Action("POST", "Correct, reorder or narrow your own open Ask.", {
         **_TASK, "request_id": "Request or decision ID.", "kind": "request or decision.",
         "expected_revision": "Revision from ask-capacity.",
-    }, {"priority": "high, normal or low.", "effort": "Same or smaller recipient effort S, M or L."}),
+    }, {"priority": "high, normal or low.", "effort": "Same or smaller recipient effort S, M or L.",
+        "prompt": "Private correction to the open question, preserving its choices.", **_TEXT_OVERRIDE}),
     "raise-attention": _Action("POST", "Send a Team Ask or Question, or a Person Question or FYI, from a ticket you own.", {
         **_TASK, "reason": "What needs attention.",
     }, {
@@ -888,9 +889,15 @@ _ACTIONS = {
     }),
     "cancel-attention": _Action("POST", "Cancel an exact attention request that you sent.", {
         **_TASK, "request_id": "Exact ID from the request receipt.",
+    }, {"withdrawal_reason": "Private reason for withdrawing a directed Question on an enabled board."}),
+    "request-trace": _Action("GET", "Read your directed Question history on an enabled board.", {
+        **_TASK, "request_id": "Exact Question ID.",
+    }),
+    "acknowledge-sent-response": _Action("POST", "Privately acknowledge a response without changing its ticket.", {
+        **_TASK, "response_ref": "Exact ask or decision response_ref from my-sent-requests.",
     }),
     "my-sent-requests": _Action("GET", "Read your sent attention requests on one ticket.", _TASK, {
-        **_PAGINATION, "include_answered": "Include answered Questions you sent when true.",
+        **_PAGINATION, "include_answered": "Include answered Questions and Decisions you sent when true.",
         "include_fyi_history": "Include acknowledged and canceled FYIs you sent when true.",
     }),
     "edit-fyi": _Action("POST", "Update an open FYI that you sent without creating another notification.", {

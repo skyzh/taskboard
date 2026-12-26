@@ -375,3 +375,36 @@ Remove any obsolete example extension settings before upgrading.
   `read(url)`, which authenticates the provider and returns its events.
   Only current, independently reviewed waits are picked up. Each matching
   ticket returns to Ready once. Project settings alone start no reader.
+
+### Private request evidence notices
+
+A deployment can pass the same optional `evidence_readers` mapping to
+`create_app` and `ManagedReadySender`. With no mapping, request links trigger
+no reads. For example, a board can connect two local snapshots.
+
+```python
+from taskboard_server.request_evidence import Connector
+
+evidence_readers = {
+    "OPS": [
+        Connector("pull", "https://github.com/example/board/pull/", latest_pull_change),
+        Connector("reply", "https://discuss.example.test/topic/", latest_reply),
+    ],
+}
+```
+
+The connector receives only the sender's ledger key and one identifier under
+its configured HTTPS prefix. The identifier can contain letters, digits,
+underscores and hyphens. Supply a local lookup that checks the sender's
+current access to that object and returns the latest relevant change time
+in whole UTC seconds (`2026-04-01T11:02:00Z`). Return `None` for missing,
+inaccessible or stale observations. Run any external collection separately.
+The lookup runs inside a board read or acknowledgment transaction and must
+not perform network I/O.
+
+Signed Inbox rechecks and managed Inbox batches select only open Questions
+and Decisions in their original project. They recheck visibility and source
+access each time. The latest change after the request wins. Changes within
+one second share a cue, and acknowledging it leaves the request open. The
+notice identifies the ticket and change type without copying the request,
+source URL or reply into Activity.

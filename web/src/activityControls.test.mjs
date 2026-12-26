@@ -2076,12 +2076,18 @@ test('sent requests keep open requests and saved answers readable', () => {
     raised_at: '2026-11-26T16:00:00Z' }
   const answered = { ...open, id: 9, reason: 'Review the new sample.', answer: 'The sample passed.',
     handled_at: '2026-11-26T17:00:00Z' }
-  fixture.pages = { '/tasks/LAB-1/sent-requests': { data: { items: [open, answered] } } }
+  const decision = { ...answered, id: 8, intent: 'decision', answer: 'Ship the update.', answer_event_id: 101,
+    acknowledged_at: '2026-11-26T17:12:00Z' }
+  fixture.pages = { '/tasks/LAB-1/sent-requests': { data: { items: [open, answered, decision] } } }
   try {
     const result = renderToStaticMarkup(React.createElement(SentAttentionRequests, { ticket: 'LAB-1' }))
     assert.match(result, /Check the old sample/)
     assert.match(result, /Review the new sample/)
     assert.match(result, /The sample passed/)
+    assert.match(result, /Ship the update/)
+    assert.match(result, /href="#event-101-log"/)
+    assert.match(result, /Acknowledged/)
+    assert.equal(result.match(/View answer event/g)?.length, 1)
     assert.doesNotMatch(result, /Edit FYI|Cancel request/)
   } finally {
     fixture.pages = {}

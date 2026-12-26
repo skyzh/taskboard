@@ -407,6 +407,8 @@ class TasksTest(unittest.TestCase):
              {"limit": 6, "weights": weights, "labels": labels}, True),
             ("adjust-ask", ["T-7", "9", "--kind", "decision", "--expected-revision", "0", "--priority", "normal"],
              {"id": "T-7", "request_id": 9, "kind": "decision", "expected_revision": 0, "priority": "normal"}, True),
+            ("adjust-ask", ["T-7", "9", "--expected-revision", "1", "--prompt", "Use sample 8?"],
+             {"id": "T-7", "request_id": 9, "kind": "request", "expected_revision": 1, "prompt": "Use sample 8?"}, True),
             ("adjust-ask", ["LAB-3", "8", "--expected-revision", "4", "--effort", "S"],
              {"id": "LAB-3", "request_id": 8, "kind": "request", "expected_revision": 4, "effort": "S"}, True),
         ):
@@ -668,6 +670,19 @@ class TasksTest(unittest.TestCase):
                 self.assertEqual(main(["--shared", "save-goal", kind, summary, *flags]), 0)
                 self.assertEqual(invoke.call_args.args, ("save-goal", {"kind": kind, "summary": summary, **fields}))
                 self.assertEqual(invoke.call_args.kwargs, {"write": True})
+
+    def test_sent_requests_preserve_mixed_answer_cursor(self):
+        cursor = json.dumps(["2030-04-01T17:00:00Z", "decision", 42])
+        context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
+        with (
+            patch.dict("os.environ", {}, clear=True), redirect_stdout(StringIO()),
+            patch("taskboard_cli.shared.SharedBoard.invoke", side_effect=[context, {"items": []}]) as invoke,
+        ):
+            self.assertEqual(main(["--shared", "sent-requests", "LAB-7", "--include-answered",
+                                   "--before", cursor]), 0)
+        self.assertEqual(invoke.call_args.args, ("my-sent-requests", {
+            "id": "LAB-7", "include_answered": "true", "limit": 20, "before": cursor,
+        }))
 
     def test_signed_fyi_commands_preserve_the_request_and_revision(self):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
