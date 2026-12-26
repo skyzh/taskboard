@@ -6818,6 +6818,8 @@ def create_app(
             )
             if has_roster:
                 result["roster"] = True
+        if summary and not watching:
+            board.attach_report_updates(result["items"], project, hide_requests)
         if summary and project is not None and before is None and (viewer := actor_key()):
             result["other_project_request_count"] = board.open_notification_count(
                 viewer, today=pacific_day(ledger.timestamp()), exclude_project=project,
@@ -9989,7 +9991,8 @@ def create_app(
                 info["postboard_available"] = bool(
                     project and (info.get("profile") or {}).get("kind") == "agent"
                     and tasks_storage.has_table(connection, "dri_postboards")
-                    and project in info["projects"]
+                    and project in info["projects"] and ring1.visible(connection, project, owner)
+                    and not owner.startswith("watcher:") and profiles.get(connection, owner) is not None
                 )
                 if project is None:
                     # Goal-only and historical projects need not have a readable postboard.

@@ -286,7 +286,11 @@ export function AssigneeReport({ previewLimit = defaultPreviewLimit, entry, anch
   const projectChoices = entry.projects || []
   const multipleProjects = projectChoices.length > 1
   const scope = projectNames ? 'all' : project
-  const activityLink = projectHref(`#activity?${new URLSearchParams({ actor: owner, detail: 'all' })}`, scope)
+  const activityLink = projectHref(`#activity?${new URLSearchParams({
+    actor: owner, detail: 'all', ...(reportFilters?.hide_requests && { hide_requests: true }),
+  })}`, scope)
+  const activityCount = entry.activity_count_24h
+  const recent = activityCount == null ? '' : ` · ${activityCount} in 24h`
   const ownerLinks = owner && watchingPerson !== false && (!publicPreview || entry.task_counts) && (
     <div className="owner-links">
       {!trimmed && moreTasks > 0 && !publicPreview && (
@@ -305,7 +309,13 @@ export function AssigneeReport({ previewLimit = defaultPreviewLimit, entry, anch
       {hasOutcomes && (publicPreview ? <DemoUnavailable>All outcomes</DemoUnavailable>
         : <BoardLink href={ownerHref(owner, 'outcomes-title', scope)}>All outcomes</BoardLink>)}
       {publicPreview ? <DemoUnavailable>All tasks</DemoUnavailable> : <BoardLink href={ownerQueueHref(owner, project)}>All tasks</BoardLink>}
-      {!publicPreview && <BoardLink href={activityLink} aria-label={`Activity by ${name}`}>Activity</BoardLink>}
+      {!publicPreview && entry.postboard_project && (
+        <BoardLink href={ownerHref(owner, 'postboard-title', entry.postboard_project)}
+          aria-label={`Postboard for ${name} in ${entry.postboard_project}`}>
+          Postboard{projectNames && ` · ${entry.postboard_project}`}
+        </BoardLink>
+      )}
+      {!publicPreview && <BoardLink href={activityLink} aria-label={`Activity by ${name}${recent}`}>Activity{recent}</BoardLink>}
     </div>
   )
   return (
