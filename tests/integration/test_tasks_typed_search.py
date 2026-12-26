@@ -7,7 +7,7 @@ import test_tasks_service as service
 from tasks_activity_deletions import delete
 from tasks_core import record, timestamp
 from tasks_projects import register
-from tasks_storage import write
+from tasks_storage import supports_streaming_search, write
 
 
 SEARCH = "/api/v1/search"
@@ -57,7 +57,9 @@ def replay_typed_search(case, fixture, app, open_board):
 
     # Compare complete rendered pages (including visibility, order, cursor,
     # highlight spans and event links) against the exhaustive implementation.
-    if case.postgres_dsn:
+    with closing(open_board()) as db:
+        streaming = supports_streaming_search(db)
+    if streaming:
         for q in ("at", "STRASSE", "ß", "tail", "Beginning", "flag", "%_ flag", "absent"):
             query = dict(type="activity", q=q, limit=2)
             with patch("taskboard_server.activity_candidates.candidates", return_value=("", ())):
