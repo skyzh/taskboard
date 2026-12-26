@@ -259,6 +259,16 @@ test('All projects uses combined status counts and opens owner detail in the sam
     assert.doesNotMatch(html, /unfinished=true|current_work=all|Taskboard \(3\)|Course \(4\)/)
     assert.equal(html.match(/section=ready-title/g).length, 1)
   }
+  const updates = { postboard_project: 'COURSE', activity_count_24h: 7 }
+  const combined = render(updates)
+  assert.match(combined, /href="#dri=Avery&amp;section=postboard-title&amp;project=COURSE"[^>]*>Postboard · COURSE<\/a>/)
+  assert.match(combined, /href="#activity\?actor=Avery&amp;detail=all&amp;scope=all"[^>]*>Activity · 7 in 24h<\/a>/)
+  const local = render({ activity_count_24h: 0 }, {
+    project: 'T', projectNames: undefined, reportFilters: { hide_requests: true },
+  })
+  assert.match(local, /href="#activity\?actor=Avery&amp;detail=all&amp;hide_requests=true&amp;project=T"[^>]*>Activity · 0 in 24h<\/a>/)
+  assert.doesNotMatch(local, /Postboard/)
+  assert.doesNotMatch(render(updates, { publicPreview: true }), /Postboard|Activity ·/)
   assert.doesNotMatch(render({ watching_person: false }), /class="owner-links"/)
   assert.doesNotMatch(render({}, { publicPreview: true }), /href="#dri=|queue-heading|more tasks/)
 })

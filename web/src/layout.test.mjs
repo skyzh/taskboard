@@ -514,6 +514,13 @@ function assertWelcomeGuidance(markup) {
   assert.match(welcome, /<h3>Goals<\/h3>.*pursue a goal over days or weeks.*Schedule daily reviews/s)
 }
 
+test('Reports preserves both site credits when a board supplies its own name', () => {
+  const reports = render('#reports', { branding: { name: 'Field notes', credit: 'both' } })
+  assert.match(reports, /<span class="brand-name">Field notes<\/span>/)
+  assert.match(reports, /class="site-credit-compact"><span aria-hidden="true">Taskboard<\/span>/)
+  assert.match(reports, /class="site-credit-footer"><a [^>]*>Powered by Taskboard<\/a>/)
+})
+
 test('the decorative checklist mark preserves the custom board name and credit', () => {
   const board = render('#board', { branding: { name: 'Field notes', credit: 'below-name' } })
   const brand = board.match(/<a class="brand"[^>]*>(.*?)<\/a>/s)?.[1] ?? ''

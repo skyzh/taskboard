@@ -1,11 +1,15 @@
 """Replay postboard reads and revisions under signed project identities."""
 
 import json
+from contextlib import closing
 from subprocess import CompletedProcess
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from taskboard_client import SharedBoard
 
+import tasks_core as ledger
+from tasks_queries import BoardQueries
+from tasks_storage import Postgres, write
 import test_tasks_service as fixtures
 
 
@@ -93,6 +97,17 @@ def replay_postboards(test, board, app):
     test.assertNotIn("receipt", public_save)
     test.assertEqual(call(anonymous, separate).json["current"], public_save["current"])
     test.assertEqual(call(anonymous, separate + "/revisions").json["items"], [public_save["current"]])
+    def summary(reader, **scope):
+        page = call(reader, "/api/v1/reports", query_string={"view": "all", "summary": "true", **scope}).json
+        return next(item for item in page["items"] if item["owner"] == owner_id)
+
+    public = summary(anonymous, scope="all")
+    test.assertEqual(public["postboard_project"], "T")
+    test.assertNotIn("Public sample", str(public))
+    test.assertEqual(public["activity_count_24h"], 1)
+    test.assertEqual(summary(owner, project="LAB")["postboard_project"], "LAB")
+    test.assertEqual(summary(owner, project="LAB")["activity_count_24h"], 1)
+    test.assertEqual(summary(owner, scope="all")["activity_count_24h"], 2)
     public_profile = call(anonymous, "/api/v1/assignee", query_string={"owner": owner_id, "project": "T"}).json
     test.assertTrue(public_profile["postboard_available"])
     test.assertEqual(public_profile["projects"], ["T"])
@@ -109,6 +124,10 @@ def replay_postboards(test, board, app):
     call(manager, "/api/v1/projects/LAB/ring1", method="PUT", json={"principal": owner_id, "allowed": False})
     call(owner, path, status=404)
     call(manager, path, status=404)
+    revoked = call(manager, "/api/v1/assignee", query_string={"owner": owner_id, "project": "LAB"}).json
+    test.assertFalse(revoked["postboard_available"])
+    test.assertNotIn("postboard_project", summary(manager, project="LAB"))
+    test.assertEqual(summary(manager, scope="all")["postboard_project"], "T")
     overview = call(manager, "/api/v1/assignee", query_string={"owner": owner_id, "scope": "all"}).json
     test.assertEqual(overview["postboard_projects"], ["T"])
     return {"manager": manager_id, "owner": owner_id, "first": first, "second": second}
@@ -121,3 +140,46 @@ class PostboardTest(fixtures.BackendTestCase):
         self.addCleanup(board.doCleanups)
         app = board.app(portal_reader=True, project_admin_subject=board.provider.people["Sam"]["sub"])
         replay_postboards(self, board, app)
+
+    @patch("tasks_core.timestamp", return_value="2026-12-13T09:00:00Z")
+    def test_paged_summary_counts_recent_visible_activity_once(self, clock):
+        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        roster = {f"sample-{i:03}": f"Sample {i:03}" for i in range(200)}
+        app = board.app(portal_reader=True, project_roster=roster)
+        reader = app.test_client()
+        query = {"view": "all", "summary": "true", "project": "T", "limit": 20}
+        first = board.call(reader, "/api/v1/reports", query_string=query).json
+        self.assertEqual(len(first["items"]), 20)
+        owner = first["items"][0]["owner"]
+        with patch("tasks_core.timestamp", return_value="2026-12-11T09:00:00Z"):
+            board.seed_ticket("Example", dri=owner, step="Check the result.")
+        with closing(board.connect()) as db, write(db):
+            ticket = db.execute("SELECT id FROM tasks WHERE dri = ?", (owner,)).fetchone()[0]
+
+            def record(at):
+                return ledger.record(db, ticket, "log", owner, "ready", "Update", None, [], at=at)
+
+            record("2026-12-12T08:59:59Z")
+            record("2026-12-12T09:00:00+00:00")
+            record(clock.return_value)
+            db.execute("INSERT INTO activity_deletions (event_id, actor, at) VALUES (?, ?, ?)",
+                       (record(clock.return_value), owner, clock.return_value))
+            db.execute("UPDATE events SET backfill = TRUE WHERE id = ?", (record(clock.return_value),))
+            trace = Mock(spec=type(db), wraps=db)
+            BoardQueries(trace, fixtures.BASE, public_reader=True).attach_report_updates(first["items"], "T", False)
+            self.assertEqual(first["items"][0]["activity_count_24h"], 2)
+            self.assertTrue(all(item["activity_count_24h"] == 0 for item in first["items"][1:]))
+            counts = [call.args for call in trace.execute.call_args_list if "GROUP BY events.actor" in call.args[0]]
+            self.assertEqual(len(counts), 1)
+            sql, args = counts[0]
+            if not isinstance(db, Postgres):
+                plan = db.execute("EXPLAIN QUERY PLAN " + sql, args)
+                self.assertTrue(any("events_presence_time" in row[3] for row in plan))
+
+        page = board.call(reader, "/api/v1/reports", query_string=query).json
+        self.assertEqual(next(row for row in page["items"] if row["owner"] == owner)["activity_count_24h"], 2)
+        following = board.call(reader, "/api/v1/reports", query_string={**query, "before": page["next_cursor"]}).json
+        self.assertEqual(len(following["items"]), 20)
+        self.assertTrue(all(item["activity_count_24h"] == 0 for item in following["items"]))

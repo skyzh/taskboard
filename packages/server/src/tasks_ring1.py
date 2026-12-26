@@ -48,21 +48,32 @@ def visibility(db, column, principal):
     """Filter a qualified, caller-supplied project column before counting or paging."""
     if not tasks_storage.has_table(db, "project_ring1"):
         return "1 = 1", ()
+    removals = principal is not None and tasks_storage.has_table(db, "project_dri_removals")
+    return _scope(column, "?", removals), (principal, principal) if removals else (principal,)
+
+
+def principal_column_visibility(db, column, principal):
+    """Use qualified project and principal columns from the same row."""
+    if not tasks_storage.has_table(db, "project_ring1"):
+        return "1 = 1"
+    return _scope(column, principal, tasks_storage.has_table(db, "project_dri_removals"))
+
+
+def _scope(column, principal, removals):
     scope = f"""NOT EXISTS (
         SELECT 1 FROM project_ring1 AS restricted
         WHERE restricted.project = {column}
           AND NOT EXISTS (
               SELECT 1 FROM project_ring1_members AS membership
-              WHERE membership.project = restricted.project AND membership.principal = ?
+              WHERE membership.project = restricted.project AND membership.principal = {principal}
           )
     )"""
-    if principal is not None and tasks_storage.has_table(db, "project_dri_removals"):
+    if removals:
         scope += f""" AND NOT EXISTS (
             SELECT 1 FROM project_dri_removals AS removal
-            WHERE removal.project = {column} AND removal.principal = ?
+            WHERE removal.project = {column} AND removal.principal = {principal}
         )"""
-        return scope, (principal, principal)
-    return scope, (principal,)
+    return scope
 
 
 def dri_removed(db, project, principal):

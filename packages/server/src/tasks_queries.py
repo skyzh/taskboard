@@ -2449,6 +2449,60 @@ class BoardQueries:
             result["recurring_runs"] = history
         return result
 
+    def attach_report_updates(self, entries, project, hide_requests):
+        """Summarize only the current page, without loading post bodies or Activity rows."""
+        owners = [item["owner"] for item in entries if item.get("owner")]
+        if not owners:
+            return
+        marks = ", ".join("?" for _ in owners)
+        terms, args = self.activity_visibility()
+        terms.append(activity_deletions.visible_sql(self.db))
+        if project is not None:
+            terms.append("tasks.project_prefix = ?")
+            args.append(project)
+        else:
+            terms.append(projects.active_sql("tasks.project_prefix"))
+        if self.hide_peer_requests(hide_requests):
+            terms.append("NOT EXISTS (SELECT 1 FROM peer_asks WHERE peer_asks.task_id = tasks.id)")
+        now = datetime.fromisoformat(ledger.timestamp()).replace(tzinfo=None)
+        since = (now - timedelta(hours=24)).isoformat()
+        # Keep the range indexable. A historical import is not new work by the actor.
+        counts = dict(self.db.execute(f"""
+            SELECT events.actor, COUNT(*) FROM events CROSS JOIN tasks
+            WHERE tasks.id = events.task_id AND events.at >= ? AND events.at < ? AND NOT events.backfill
+              AND events.actor IN ({marks}) AND {" AND ".join(terms)}
+            GROUP BY events.actor
+        """, (since, (now + timedelta(seconds=1)).isoformat(), *owners, *args)))
+        for item in entries:
+            if item.get("owner"):
+                item["activity_count_24h"] = counts.get(item["owner"], 0)
+
+        agents = [item["owner"] for item in entries if (item.get("profile") or {}).get("kind") == "agent"
+                  and item.get("owner") and not item["owner"].startswith("watcher:")]
+        if not agents or not tasks_storage.has_table(self.db, "dri_postboards"):
+            return
+        scope, bindings = self.project_visibility("post.project", active_only=project is None)
+        membership = ring1.principal_column_visibility(self.db, "post.project", "post.dri")
+        marks = ", ".join("?" for _ in agents)
+        published = self.db.execute(f"""
+            SELECT post.dri, post.project FROM dri_postboards AS post
+            JOIN board_principals AS person ON person.ledger_key = post.dri AND person.kind = 'agent'
+            JOIN dri_postboard_revisions AS revision ON revision.project = post.project AND revision.dri = post.dri
+              AND revision.revision_id = (SELECT MAX(r.revision_id) FROM dri_postboard_revisions AS r
+                                          WHERE r.project = post.project AND r.dri = post.dri)
+            WHERE post.dri IN ({marks}) AND {scope} AND {membership}
+              {"AND post.project = ?" if project else ""}
+              AND EXISTS (SELECT 1 FROM ({self.assignee_project_sql("post.dri")}) AS related
+                          WHERE related.project_prefix = post.project)
+            ORDER BY revision.updated_at DESC, post.project
+        """, (*agents, *bindings, *((project,) if project else ())))
+        latest = {}
+        for row in published:
+            latest.setdefault(row["dri"], row["project"])
+        for item in entries:
+            if item.get("owner") in latest:
+                item["postboard_project"] = latest[item["owner"]]
+
     def report_last_activity(self, owners, project):
         if not owners:
             return {}
@@ -4826,27 +4880,28 @@ class BoardQueries:
                 row["assessment"] = {"status": assessment["status"]}
         return {"items": list(goals_by_id.values())}
 
+    def assignee_project_sql(self, owner):
+        # Postboards only need one matching relationship. Check current ownership before event history.
+        local = (f"UNION ALL SELECT project FROM local_dris WHERE actor = {owner}"
+                 if watches.has_table(self.db, "local_dris") else "")
+        return f"""
+            SELECT project_prefix FROM tasks WHERE dri = {owner}
+            UNION ALL SELECT prefix FROM projects WHERE dri = {owner}
+            UNION ALL SELECT project FROM project_owner_grants WHERE principal = {owner}
+            {local}
+            UNION ALL SELECT tasks.project_prefix FROM events JOIN tasks ON tasks.id = events.task_id
+                      WHERE events.actor = {owner} AND {ledger.work_records_sql(self.db)}
+        """
+
     def assignee_projects(self, owner):
         visibility, bindings = self.project_visibility("projects.prefix")
-        local = ""
-        local_args = ()
-        if watches.has_table(self.db, "local_dris"):
-            local = "UNION SELECT project FROM local_dris WHERE actor = ?"
-            local_args = (owner,)
         return [row["prefix"] for row in self.db.execute(
             f"""
-            WITH related(project) AS (
-                SELECT project_prefix FROM tasks WHERE dri = ?
-                UNION SELECT tasks.project_prefix FROM events JOIN tasks ON tasks.id = events.task_id
-                      WHERE events.actor = ? AND {ledger.work_records_sql(self.db)}
-                UNION SELECT prefix FROM projects WHERE dri = ?
-                UNION SELECT project FROM project_owner_grants WHERE principal = ?
-                {local}
-            )
-            SELECT prefix FROM projects JOIN related ON related.project = projects.prefix
-            WHERE {visibility}
+            WITH selected(owner) AS (VALUES (CAST(? AS TEXT))),
+                 related(project) AS ({self.assignee_project_sql("(SELECT owner FROM selected)")})
+            SELECT prefix FROM projects WHERE prefix IN (SELECT project FROM related) AND {visibility}
             ORDER BY projects.title, projects.prefix
-            """, (owner, owner, owner, owner, *local_args, *bindings),
+            """, (owner, *bindings),
         )]
 
     def assignee_goals(self, owner, project):
