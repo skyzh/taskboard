@@ -5,7 +5,7 @@ from hashlib import sha256
 import json
 
 import tasks_storage
-from taskboard_server.migrations import ticket_receipts
+from taskboard_server.migrations import summary_owner, ticket_receipts
 
 
 @dataclass(frozen=True)
@@ -21,7 +21,7 @@ class Intent:
 
     def replay(self, db, args):
         revision = db.execute(f"SELECT version_num FROM {tasks_storage.SCHEMA_REVISION_TABLE}").fetchone()
-        if not revision or revision[0] != ticket_receipts.REVISION or not tasks_storage.has_table(db, ticket_receipts.TABLE):
+        if not revision or revision[0] not in (ticket_receipts.REVISION, summary_owner.REVISION) or not tasks_storage.has_table(db, ticket_receipts.TABLE):
             raise ValueError("Upgrade the board to revision 0025 before using ticket creation keys.")
         row = db.execute("""
             SELECT payload_digest, ticket_key, receipt, tasks.project_prefix

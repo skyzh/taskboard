@@ -159,7 +159,7 @@ class FallbackTest(TestCase):
             self.assertEqual(rows(), watches)
             self.assertEqual(db.execute("SELECT title FROM tasks WHERE id=2").fetchone()[0], "During")
             self.assertEqual(db.execute("SELECT version_num FROM taskboard_schema_revision").fetchone()[0],
-                             "0025_ticket_creates")
+                             "0026_summary_owner")
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
         self.invoke()
         self.assertEqual(self.case.slots.selected(), 4397)
@@ -205,6 +205,12 @@ class FallbackTest(TestCase):
         with closing(sqlite3.connect(self.layout.database)) as db:
             self.assertEqual(db.execute("SELECT version_num FROM taskboard_schema_revision").fetchone(),
                              ("0020_release_watches",))
+
+    def test_two_compatible_slots_retain_ticket_receipts_revision(self):
+        with closing(sqlite3.connect(self.layout.database)) as db, db:
+            db.execute("UPDATE taskboard_schema_revision SET version_num='0025_ticket_creates'")
+        self.invoke("selected")
+        self.assertEqual(action.check_writer(self.layout), "0025_ticket_creates")
 
     def test_release_lookup_requires_both_readers_before_switch(self):
         from taskboard_server.migrate import RELEASE_LOOKUP
