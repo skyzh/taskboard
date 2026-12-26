@@ -90,9 +90,9 @@ def ensure_schema(db):
 
 
 def queue_owned_ready(db, task, event, at):
-    """Persist an opted-in Ready cue inside the transition's transaction."""
+    """Return whether this transaction added an opted-in Ready cue."""
     if not tasks_storage.has_table(db, "wake_subscriptions") or not tasks_storage.has_table(db, "wake_log"):
-        return
+        return False
     row = db.execute("""
         SELECT tasks.dri, tasks.project_prefix
         FROM tasks
@@ -104,12 +104,12 @@ def queue_owned_ready(db, task, event, at):
         """, (task, OWNED_READY)).fetchone()
     if (row is None or row["project_prefix"] not in MANAGED_READY_PROJECTS
             or ring1.private(db, row["project_prefix"])):
-        return
-    db.execute("""
+        return False
+    return db.execute("""
         INSERT INTO wake_log (source_event_id, recipient, acceptance, acceptance_at)
         VALUES (?, ?, 'pending', ?)
         ON CONFLICT (source_event_id) DO NOTHING
-        """, (event, row["dri"], observed_time(at)))
+        """, (event, row["dri"], observed_time(at))).rowcount == 1
 
 
 def outbox_receipt(kind, event, task, source_at, recipient, pending, confirmation=None):
