@@ -30,6 +30,11 @@ def add_maintenance_options(parser, *, setup=False):
         parser.add_argument("--clear-members", action="store_true", help="Stop checking owners against a roster.")
 
 
+def sent_cursor(value):
+    """Mixed answer pages use a JSON array. Older request pages use integer IDs."""
+    return value if value.startswith("[") else int(value)
+
+
 def add_ask_metadata(parser):
     parser.add_argument("--effort", choices=("S", "M", "L"), help="Recipient effort for this Ask.")
     parser.add_argument("--needed-by", type=review_date, metavar="YYYY-MM-DD", help="Date the answer is needed.")
@@ -303,7 +308,7 @@ def arguments(argv=None):
                                help="Include acknowledged and canceled FYIs.")
     sent_requests.add_argument("--include-answered", action="store_true", help="Include answered Questions and Decisions.")
     sent_requests.add_argument("--limit", type=int, default=20, help="Results per page (1–100).")
-    sent_requests.add_argument("--before", help="next_cursor from the previous page.")
+    sent_requests.add_argument("--before", type=sent_cursor, help="next_cursor from the previous page.")
 
     cancel_attention = commands.add_parser("cancel-attention", help="Cancel a Question or FYI you sent.")
     cancel_attention.add_argument("id", type=task_id, metavar="TICKET")

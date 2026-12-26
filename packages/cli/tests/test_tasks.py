@@ -671,6 +671,19 @@ class TasksTest(unittest.TestCase):
                 self.assertEqual(invoke.call_args.args, ("save-goal", {"kind": kind, "summary": summary, **fields}))
                 self.assertEqual(invoke.call_args.kwargs, {"write": True})
 
+    def test_sent_requests_preserve_mixed_answer_cursor(self):
+        cursor = json.dumps(["2030-04-01T17:00:00Z", "decision", 42])
+        context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
+        with (
+            patch.dict("os.environ", {}, clear=True), redirect_stdout(StringIO()),
+            patch("taskboard_cli.shared.SharedBoard.invoke", side_effect=[context, {"items": []}]) as invoke,
+        ):
+            self.assertEqual(main(["--shared", "sent-requests", "LAB-7", "--include-answered",
+                                   "--before", cursor]), 0)
+        self.assertEqual(invoke.call_args.args, ("my-sent-requests", {
+            "id": "LAB-7", "include_answered": "true", "limit": 20, "before": cursor,
+        }))
+
     def test_signed_fyi_commands_preserve_the_request_and_revision(self):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
         requests = {"items": [{"id": 12, "revision": 0, "can_edit": True}], "next_cursor": 8}
