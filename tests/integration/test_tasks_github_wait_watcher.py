@@ -38,6 +38,7 @@ class GitHubWaitWatcherTest(unittest.TestCase):
         clock.start()
         self.addCleanup(clock.stop)
         self.reads = []
+        self.verdict_events = set()
         self.metadata = {"state": "closed", "merged": True, "merge_commit_sha": COMMIT, "merged_at": MERGED_AT}
         self.reader = GitHubReader(transport=self.provider)
         self.configured = extensions.configuration(json.dumps({PROJECT: {extensions.EVENTS: {
@@ -87,9 +88,10 @@ class GitHubWaitWatcherTest(unittest.TestCase):
                      "trigger": {"event": "The pull request merges", "actor": "GitHub", "evidence": "The landed SHA",
                                  "work_now": "Review the fixture result"}},
         })["attempt_id"]
-        board.action(self.reviewer, "record-wait-verdict", {
+        verdict = board.action(self.reviewer, "record-wait-verdict", {
             "id": ticket, "attempt_id": attempt, "verdict": "pass", "note": "Checked the source.", "url": url,
         })
+        self.verdict_events.add(verdict["verdict_event_id"])
         wait_event = board.action(owner, "advance-task", {"id": ticket, "transition": "wait",
                                                           "wait_attempt_id": attempt, "note": note})["wait_event_id"]
         return {"ticket": ticket, "wait_event_id": wait_event, "repository": REPOSITORY, "pull": pull,
@@ -112,9 +114,14 @@ class GitHubWaitWatcherTest(unittest.TestCase):
 
     def merge_notifications(self):
         with closing(self.board.connect()) as db:
-            return [tuple(row) for row in db.execute(
+            notices = [tuple(row) for row in db.execute(
                 "SELECT event_id, recipient FROM extension_notifications ORDER BY event_id"
             )]
+        self.assertCountEqual(
+            [notice for notice in notices if notice[0] in self.verdict_events],
+            [(event, self.owner_id) for event in self.verdict_events],
+        )
+        return [notice for notice in notices if notice[0] not in self.verdict_events]
 
     def stock_refresh(self):
         with closing(self.board.connect()) as db:
