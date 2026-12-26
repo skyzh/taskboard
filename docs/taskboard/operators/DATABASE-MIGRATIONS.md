@@ -602,6 +602,15 @@ both startup modes.
 
 ## Verify older Goal Reviews
 
+Before automatic startup, a writable upgrade or a snapshot import, check the
+ledger or source snapshot read-only. If `board_settings` contains
+`goal_review_receipt_upgrade_v1` but `goal_review_receipts` is missing, stop
+and ask the operator to verify the ledger against a known-good backup.
+The saved event cutoff causes the upgrade to skip earlier events even if
+it creates an empty table. A successful startup cannot confirm that those
+links were recovered. Preserve the source and the marker. Do not clear or
+rewind the marker to force a rescan.
+
 Automatic startup and the configured upgrade attach each unambiguous legacy
 Review to its original Activity event and Goal ticket. Where the ticket already
 has a native Goal, the link also records that Goal ID. An older Goal without a

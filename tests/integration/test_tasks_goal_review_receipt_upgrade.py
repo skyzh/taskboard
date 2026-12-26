@@ -11,6 +11,8 @@ import tasks_goal_review_receipts as receipts
 import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_storage
+import test_tasks_service as fixtures
+from tasks_storage_import import import_snapshot
 from test_tasks_goal_outcomes import set_up_board
 from test_tasks_goal_owner_transfer import ASSESSMENT
 from test_tasks_service import BackendTestCase
@@ -57,10 +59,10 @@ class GoalReviewReceiptUpgradeTest(BackendTestCase):
         with closing(self.board.connect()) as db, tasks_storage.read(db):
             return [tuple(row) for row in db.execute(f"SELECT * FROM {table} ORDER BY {sort}")]
 
-    def counts(self):
+    def progress(self):
         with closing(self.board.connect()) as db, tasks_storage.read(db):
             saved = db.execute("SELECT value FROM board_settings WHERE key = ?", (receipts.PROGRESS,)).fetchone()
-            return json.loads(saved["value"])["counts"]
+            return json.loads(saved["value"])
 
     def old_ledger(self, *, exceptions=False):
         app = self.start()
@@ -133,25 +135,64 @@ class GoalReviewReceiptUpgradeTest(BackendTestCase):
         app = self.start()
         counts = {"link_legacy_receipt": 2, "link_existing_run": 1, "unmatched_author": 1,
                   "ambiguous_occurrence": 2, "invalid_receipt": 1, "missing_goal": 1}
-        self.assertEqual(self.counts(), counts)
+        progress = {"through_event": source[-1][0], "counts": counts}
+        self.assertEqual(self.progress(), progress)
         for current in (app, self.start(), self.start(schema_startup="validate-only")):
             self.assertEqual(self.snapshot("goal_review_receipts", "event_id"), expected)
             self.assertEqual(self.snapshot("events", "id"), source)
             self.assertEqual(self.snapshot("goal_outcome_runs", "goal_id, key"), runs)
             self.assertEqual(self.reads(current, original, transferred, goal_id), reads)
-            self.assertEqual(self.counts(), counts)
+            self.assertEqual(self.progress(), progress)
 
         peer, _ = self.login(app, "Blake")
         with patch("tasks_core.timestamp", return_value=NEXT):
             completion = self.complete(peer, transferred, "2030-04-02")
             self.assertEqual(self.complete(peer, transferred, "2030-04-02"), completion)
-        self.assertEqual(self.snapshot("goal_review_receipts", "event_id"), [
-            *expected, (completion["event_id"], expected[1][1], goal_id, completion["occurrence_key"]),
-        ])
+        expected.append((completion["event_id"], expected[1][1], goal_id, completion["occurrence_key"]))
+        self.assertEqual(self.snapshot("goal_review_receipts", "event_id"), expected)
+        self.assertEqual(self.progress(), progress)
+        for _ in range(2):
+            self.start(schema_operation="upgrade")
+            self.assertEqual(self.snapshot("goal_review_receipts", "event_id"), expected)
+            self.assertEqual(self.progress(), {
+                "through_event": completion["event_id"], "counts": {**counts, "already_linked": 1},
+            })
+
+    def test_sqlite_import_preserves_or_derives_the_same_review_links(self):
+        if not self.postgres_dsn:
+            self.skipTest("Snapshot import requires a PostgreSQL destination.")
+        source = fixtures.TasksServiceTest()
+        self.addCleanup(source.doCleanups)
+        source.setUp()
+        with patch.object(self, "board", source):
+            *_, expected = self.old_ledger(exceptions=True)
+            with closing(source.connect()) as db, tasks_storage.write(db):
+                db.execute("DROP TABLE goal_review_receipts")
+
+        # A legacy snapshot must inventory the copied events on the destination.
+        copied = import_snapshot(source.database, self.board.postgres_dsn)
+        self.assertNotIn("goal_review_receipts", copied)
+        self.assertEqual(self.snapshot("goal_review_receipts", "event_id"), expected)
+        progress = self.progress()
+
+        # Upgrade the same source, then copy its links and marker to a fresh destination.
+        with patch.object(self, "board", source):
+            self.start()
+            self.assertEqual(self.snapshot("goal_review_receipts", "event_id"), expected)
+            self.assertEqual(self.progress(), progress)
+        with patch.object(self, "board", set_up_board(self)):
+            copied = import_snapshot(source.database, self.board.postgres_dsn)
+            self.assertEqual(copied["goal_review_receipts"], len(expected))
+            self.assertEqual(self.snapshot("goal_review_receipts", "event_id"), expected)
+            self.assertEqual(self.progress(), progress)
+            self.start()
+            self.assertEqual(self.snapshot("goal_review_receipts", "event_id"), expected)
+            self.assertEqual(self.progress(), progress)
 
     def test_interrupted_configured_upgrade_retries_cleanly(self):
         _, _, _, _, expected = self.old_ledger()
         with closing(self.board.connect()) as db, tasks_storage.write(db):
+            db.execute("DROP TABLE goal_review_receipts")
             db.execute("DROP INDEX events_task")
             db.execute("UPDATE taskboard_schema_revision SET version_num = '0010_review_recipient'")
         before = self.snapshot("events", "id")
@@ -165,8 +206,8 @@ class GoalReviewReceiptUpgradeTest(BackendTestCase):
         with patch.object(receipts, "record", side_effect=interrupted):
             with self.assertRaisesRegex(RuntimeError, "interrupt after the first link"):
                 self.start(schema_startup="validate-only", schema_operation="upgrade")
-        self.assertEqual(self.snapshot("goal_review_receipts", "event_id"), [])
         with closing(self.board.connect()) as db:
+            self.assertFalse(tasks_storage.has_table(db, "goal_review_receipts"))
             self.assertEqual(db.execute("SELECT version_num FROM taskboard_schema_revision").fetchone()[0],
                              "0010_review_recipient")
         self.assertEqual(self.snapshot("board_settings", "key"), settings)
@@ -177,4 +218,6 @@ class GoalReviewReceiptUpgradeTest(BackendTestCase):
             self.start(schema_startup="validate-only")
             self.assertEqual(self.snapshot("goal_review_receipts", "event_id"), expected)
             self.assertEqual(self.snapshot("events", "id"), before)
-            self.assertEqual(self.counts(), {"link_legacy_receipt": 2, "link_existing_run": 1})
+            self.assertEqual(self.progress(), {
+                "through_event": before[-1][0], "counts": {"link_legacy_receipt": 2, "link_existing_run": 1},
+            })

@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 26, 12:00–18:00 UTC · Goal Review receipts.** SQLite and PostgreSQL now install the receipt table during service migration. Focused checks cover rollback, signed retries and importing older Reviews. If the table is missing but the upgrade marker remains, stop before writable startup or import and [verify the ledger](operators/DATABASE-MIGRATIONS.md#verify-older-goal-reviews). Recreating the table can leave earlier links missing.
+
 - **December 26, 12:00–18:00 UTC · Reports Summary on SQLite.** Active Summary can narrow the Last activity search using a visible event from a ranked ticket. It checks the event against the same owner and project before applying the bound. Later activity on completed work and hidden peer requests still counts. Missing or ineligible events use the existing lookup. No migration or configuration change is required.
 
 - **December 26, 12:00–18:00 UTC · Personal Agent publishing instructions.** SQLite and PostgreSQL now install the publishing instructions table during service migration. Existing instructions stay with their owners across restarts and supported imports. Read-only checks still require the table. If a check reports it missing, verify the ledger and its history before upgrading. Creating an empty table cannot recover lost instructions. No settings or schedule changes are required.
