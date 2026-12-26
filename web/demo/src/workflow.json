@@ -2034,6 +2034,7 @@
       "id": "decision:23",
       "kind": "decision",
       "needed_by": null,
+      "over_capacity": false,
       "overdue": false,
       "points": 1,
       "requester": "raft:agent:00000000-0000-0000-0000-000000000028",
@@ -2050,7 +2051,10 @@
       },
       "ticket": "FLOW-6",
       "time_zone": "UTC",
-      "title": "Choose the next speed check"
+      "title": "Choose the next speed check",
+      "urgency_label": "Normal",
+      "urgency_level": 3,
+      "urgency_scale": 6
     }
   ],
   "overview": {

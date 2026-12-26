@@ -6172,7 +6172,7 @@ class BoardQueries:
         ranked = None
         if actor["kind"] == "human" and not reviews_only:
             from taskboard_server import unified_inbox
-            snapshot = capacity.snapshot(self.db, owner)
+            snapshot = unified_inbox.recipient_snapshot(self.db, owner)
             # Continue legacy per-source cursors on their original streams. A
             # dated Ask or extended urgency needs one order across Decisions and requests.
             if isinstance(decision_before, tuple) or (
@@ -6350,13 +6350,15 @@ class BoardQueries:
         items = self.attention_rows(rows)
         capacity.correct_prompts(self.db, "request", (
             item for row, item in zip(rows, items, strict=True) if viewer in (row["sender"], row["recipient"])
-        ), "id", "reason")
+        ), "id", "reason", include_priority=True)
         for row, item in zip(rows, items, strict=True):
             if item.get("rollout_check"):
                 continue
-            if item.get("audience") == "team":
-                item.update(capacity.urgency(self.db, item["project"], item.get("priority") or row["ticket_priority"],
+            if item.get("audience") == "team" or viewer in (row["sender"], row["recipient"]):
+                prefix, _ = projects.identifier(item["task_key"])
+                item.update(capacity.urgency(self.db, prefix, item.get("priority") or row["ticket_priority"],
                                              cache=urgency_cache))
+            if item.get("audience") == "team":
                 result.append({**item, "assigned_to_viewer": False,
                                "can_resolve": team_can_resolve and row["handled_at"] is None and row["canceled_at"] is None})
                 continue

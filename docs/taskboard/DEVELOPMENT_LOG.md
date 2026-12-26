@@ -4,7 +4,7 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
-- **December 26 · Ask urgency.** Upgrade the server and CLI together before using the six Ask levels. Check `tasks --shared ask-policy --project LAB` with a visible project, then verify low and critical show levels 1 and 6 at the same effort. Existing Asks and board capacity need no migration. Browser settings are a separate change.
+- **December 26 · Ask urgency.** Upgrade the server and CLI together before using the six Ask levels. Check `tasks --shared ask-policy --project LAB` with a visible project, then verify low and critical show levels 1 and 6 at the same effort. Existing Asks and board capacity need no migration. Needs you and Inbox also mark Asks beyond the recipient’s point limit. Check the same Ask across project filters and pages. Browser settings and collapsing overflow are separate changes.
 
 - **December 26 · Ask presentation.** Needs you now leads with the question when previews are on. Compact Inbox puts the question above ticket context. Effort letters and priority-colored point bars replace repeated labels. After upgrading, compare a populated queue in both Inbox modes and Reports, including overdue dates, custom weights and preview-off rows. No settings change is needed.
 

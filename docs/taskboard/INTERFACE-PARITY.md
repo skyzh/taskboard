@@ -503,6 +503,12 @@ Ask rows expose `urgency_label`, `urgency_level` and `urgency_scale`. The level
 counts enabled keys up to and including the Ask's key. The scale counts all
 enabled keys. A disabled key keeps its label and sort position on earlier Asks.
 
+In Needs you and the unified Inbox, personal Asks that consume points carry
+`over_capacity`. The server ranks the recipient’s open Asks across projects
+before filters and paging. The first Ask that exceeds the remaining points and
+all later Asks are over capacity. Exact fits stay within budget. Sending stays
+available, and filtering the list does not free points.
+
 ### Read shared asks
 
 Signed viewers can read Questions and Decisions from tickets they can already

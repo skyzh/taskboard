@@ -232,14 +232,17 @@ def enrich_sent(db, items):
             item.update(urgency(db, saved["project_prefix"], item["priority"], cache=levels))
 
 
-def correct_prompts(db, kind, items, identifier, field):
-    """Apply only the latest wording to already authorized sender or recipient rows."""
+def correct_prompts(db, kind, items, identifier, field, *, include_priority=False):
+    """Apply corrections to already authorized sender or recipient rows."""
     targets = {f"ask_adjustment:{kind}:{item[identifier]}": item for item in items if item.get(field)}
     if not targets:
         return
     marks = ", ".join("?" for _ in targets)
     for row in db.execute(f"SELECT key, value FROM board_settings WHERE key IN ({marks})", tuple(targets)):
-        if prompt := json.loads(row["value"]).get("prompt"):
+        edit = json.loads(row["value"])
+        if include_priority and "priority" in edit:
+            targets[row["key"]]["priority"] = edit["priority"]
+        if prompt := edit.get("prompt"):
             targets[row["key"]].update({field: prompt, "edited": True})
 
 

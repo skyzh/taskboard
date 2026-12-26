@@ -98,7 +98,23 @@ def has_schedule(row):
     return row["needed_by"] is not None or row["revision"] > 0
 
 
-ASK_FIELDS = ("effort", "points", "needed_by", "time_zone", "overdue", *capacity.URGENCY_FIELDS)
+def recipient_snapshot(db, recipient):
+    """Mark the recipient's entire open queue before applying view filters or cursors."""
+    state = capacity.snapshot(db, recipient)
+    remaining = state["capacity"]["limit"]
+
+    def rank(row):
+        # Match the default descending Inbox order, including ties across sources.
+        return (PRIORITY_RANKS[row["priority"]], *_due_order(row["needed_by"], row["asked_at"]),
+                row["asked_at"], row["kind"], row["id"])
+
+    for row in sorted(state["rows"].values(), key=rank, reverse=True):
+        remaining -= row["points"]
+        row["over_capacity"] = remaining < 0
+    return state
+
+
+ASK_FIELDS = ("over_capacity", "effort", "points", "needed_by", "time_zone", "overdue", *capacity.URGENCY_FIELDS)
 
 
 def ask_fields(row):
@@ -364,7 +380,7 @@ def listing(board, recipient, *, state, category, project, now, before, limit, a
         track_deadline = False
     snapshot = summary_snapshot
     if snapshot is None and recipient is not None and state != "history" and category in (None, "question"):
-        snapshot = capacity.snapshot(board.db, recipient)
+        snapshot = recipient_snapshot(board.db, recipient)
     prioritized = priority_ordered(state, category, sort)
     candidates, options, tag_options = _candidates(
         board, recipient, state=state, category=category, project=project,

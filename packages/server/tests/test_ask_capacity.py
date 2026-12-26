@@ -74,6 +74,9 @@ class AskCapacityTest(fixture.BackendTestCase):
                 self.assertEqual(outstanding["question"], edit["prompt"])
                 path = f"/api/v1/tasks/{ticket}"
                 detail = self.board.call(self.receiver, path).json
+                if kind == "request":
+                    ticket_ask, = detail["ticket_asks"]
+                    self.assertEqual((ticket_ask["priority"], ticket_ask["urgency_level"]), ("high", 5))
                 self.assertIn(edit["prompt"], json.dumps(detail))
                 self.assertNotIn(edit["prompt"], json.dumps(self.board.call(self.peer, path).json))
                 activity = self.action(self.peer, "task-activity", query_string={"id": ticket})
@@ -172,6 +175,45 @@ class AskCapacityTest(fixture.BackendTestCase):
         self.assertEqual(self.preview(ticket)["capacity"]["used"], 0)
         sent = self.action(self.owner, "raise-attention", draft)
         self.assertEqual(sent["capacity"]["used"], 2)
+
+    def test_overflow_starts_at_first_excess_and_recomputes_after_edits(self):
+        def budget(limit):
+            self.action(self.receiver, "save-ask-policy", {
+                "limit": limit, "weights": json.dumps({"S": 1, "M": 2, "L": 3}),
+                "labels": json.dumps({"low": "Low", "normal": "Normal", "high": "Urgent"}),
+            })
+
+        def flags():
+            rows = self.board.call(self.receiver, "/api/v1/notifications/inbox", query_string={
+                "view": "unified", "type": "question", "project": "T",
+            }).json["items"]
+            return [(row["id"], row["over_capacity"]) for row in rows]
+
+        budget(2)
+        small, large = self.ticket(self.owner), self.ticket(self.owner)
+        a = self.action(self.owner, "raise-attention", self.question(small, "S", priority="modest"))["id"]
+        b = self.action(self.owner, "raise-attention", self.question(large, "L", priority="critical"))["id"]
+        self.assertEqual(flags(), [(b, True), (a, True)])
+        other = self.board.call(self.peer, "/api/v1/notifications/inbox", query_string={
+            "view": "unified", "type": "question",
+        }).json
+        self.assertEqual(other["items"], [])
+        self.assertNotIn("over_capacity", json.dumps(other))
+        self.assertNotIn("over_capacity", json.dumps(self.board.call(self.peer, f"/api/v1/tasks/{large}").json))
+        self.action(self.owner, "adjust-ask", {
+            "id": large, "kind": "request", "request_id": b, "expected_revision": 0, "effort": "M",
+        })
+        self.assertEqual(flags(), [(b, False), (a, True)])
+        self.action(self.owner, "adjust-ask", {
+            "id": large, "kind": "request", "request_id": b, "expected_revision": 1, "priority": "low",
+        })
+        self.assertEqual(flags(), [(a, False), (b, True)])
+        budget(0)
+        self.assertEqual(flags(), [(a, True), (b, True)])
+        budget(2)
+        self.action(self.owner, "cancel-attention", {"id": small, "request_id": a})
+        self.assertEqual(flags(), [(b, False)])
+        self.assertEqual(self.preview(large)["capacity"]["used"], 2)
 
     def test_suggestions_start_with_the_lowest_urgency_and_latest_date(self):
         tickets = [self.ticket(self.owner) for _ in range(3)]

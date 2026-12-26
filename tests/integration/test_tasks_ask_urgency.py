@@ -159,3 +159,36 @@ class AskUrgencyTest(service.BackendTestCase):
         row, = self.board.call(self.admin, "/api/v1/notifications/needs-you").json["items"]
         self.assertEqual((row["effective_priority"], row["urgency_level"], row["urgency_scale"], row["urgency_label"]),
                          ("high", 5, 6, "Urgent"))
+
+    def test_recipient_capacity_uses_one_urgency_prefix_across_projects_and_pages(self):
+        first = self.ticket()
+        with closing(self.board.connect()) as db, write(db):
+            register(db, "LAB", "Second project", self.avery)
+        lab = self.action(self.owner, "create-task", {"project": "LAB", "title": "Other sample",
+                                                      "step": "Check it."})["key"]
+        # LAB consumes three of six points. The last one-point Ask cannot skip the two-point overflow.
+        for ticket, priority, size in ((first, "high", "M"), (self.ticket(), "normal", "M"),
+                                      (self.ticket(), "low", "S"), (lab, "critical", "L")):
+            self.action(self.owner, "raise-attention", {
+                **question(ticket, self.sam, f"sample-{ticket}"), "priority": priority, "effort": size,
+                "needed_by": "2031-01-02", "time_zone": "UTC",
+            })
+        preview = self.action(self.owner, "ask-capacity", query_string={"id": first, "recipient": self.sam, "effort": "S"})
+        self.assertEqual(preview["capacity"]["used"], 8)
+        self.assertNotIn("over_capacity", json.dumps(preview))
+        for feed, filters in (("needs-you", {}), ("inbox", {"view": "unified", "type": "question"})):
+            path = f"/api/v1/notifications/{feed}"
+            query = {"project": "T", "limit": 1, **filters}
+            for priority, overflow in (("high", False), ("normal", True), ("low", True)):
+                page = self.board.call(self.admin, path, query_string=query).json
+                row, = page["items"]
+                self.assertEqual(row["effective_priority"], priority)
+                self.assertIs(row["over_capacity"], overflow)
+                query["before"] = page["next_cursor"]
+            self.assertIsNone(query["before"])
+        self.action(self.owner, "raise-attention", {"id": self.ticket(), "intent": "fyi",
+                                                    "recipient": self.sam, "reason": "Read the sample."})
+        fyi, = self.board.call(self.admin, "/api/v1/notifications/inbox", query_string={
+            "view": "unified", "type": "fyi", "project": "T",
+        }).json["items"]
+        self.assertNotIn("over_capacity", fyi)
