@@ -1,12 +1,13 @@
 """Replay compact typed results and exact reads through signed Taskboard routes."""
 
 from contextlib import closing
+from unittest.mock import patch
 
 import test_tasks_service as service
 from tasks_activity_deletions import delete
 from tasks_core import record, timestamp
 from tasks_projects import register
-from tasks_storage import write
+from tasks_storage import supports_streaming_search, write
 
 
 SEARCH = "/api/v1/search"
@@ -53,6 +54,17 @@ def replay_typed_search(case, fixture, app, open_board):
 
     def browser(client=reader, *, status=200, **filters):
         return call(client, SEARCH, query_string={"q": QUERY, **filters}, status=status).json
+
+    # Compare complete rendered pages (including visibility, order, cursor,
+    # highlight spans and event links) against the exhaustive implementation.
+    with closing(open_board()) as db:
+        streaming = supports_streaming_search(db)
+    if streaming:
+        for q in ("at", "STRASSE", "ß", "tail", "Beginning", "flag", "%_ flag", "absent"):
+            query = dict(type="activity", q=q, limit=2)
+            with patch("taskboard_server.activity_candidates.candidates", return_value=("", ())):
+                expected = browser(**query)
+            case.assertEqual(browser(**query), expected, q)
 
     result = browser(project="T")
     signed_result = signed(project="T")
