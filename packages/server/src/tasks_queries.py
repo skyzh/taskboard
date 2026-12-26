@@ -2580,19 +2580,25 @@ class BoardQueries:
         ).fetchall()
         return {row["dri"]: {"id": row["id"], "at": row["at"]} for row in rows}
 
-    def last_activity(self, *, owner=None, task_id=None, project=None):
+    def last_activity(self, *, owner=None, task_id=None, project=None, candidate_id=None):
         column, value = ("tasks.dri", owner) if owner is not None else ("events.task_id", task_id)
         scope = ledger.work_records_sql(self.db) if owner is not None else "TRUE"
         visibility, bindings = self.project_visibility()
-        event = self.db.execute(
-            f"""
+        selection = f"""
             SELECT events.id, events.at
             FROM tasks JOIN events ON events.task_id = tasks.id
             WHERE {column} = ? AND (? IS NULL OR tasks.project_prefix = ?) AND {scope} AND {visibility}
               AND NOT events.backfill
-            ORDER BY events.id DESC LIMIT 1
-            """, (value, project, project, *bindings),
-        ).fetchone()
+        """
+        args = (value, project, project, *bindings)
+        if candidate_id is not None:
+            # In this read snapshot a matching event proves the winner cannot be older.
+            # Check the full activity scope since current state can include backfills.
+            bounded = (*args, candidate_id)
+            if self.db.execute(selection + " AND events.id = ?", bounded).fetchone():
+                selection += " AND events.id >= ?"
+                args = bounded
+        event = self.db.execute(selection + " ORDER BY events.id DESC LIMIT 1", args).fetchone()
         return dict(event) if event else None
 
     def decision_receipt(self, number, request_id, recipient, *, answer_projection=None,
@@ -4779,7 +4785,10 @@ class BoardQueries:
                 else:
                     if timing is not None:
                         started = timing.begin()
-                    last_activity = self.last_activity(owner=person, project=project)
+                    candidate_id = None
+                    if summary_view == "active" and project and not watcher:
+                        candidate_id = tasks_storage.ranked_activity_bound(self.db, ranked)
+                    last_activity = self.last_activity(owner=person, project=project, candidate_id=candidate_id)
                     if timing is not None:
                         timing.add("last", started)
                 tasks = self.summary_preview(ranked, summary_view) if summary_view and not combining else owned
