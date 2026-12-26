@@ -10,15 +10,6 @@ import tasks_storage
 
 
 PROGRESS = "goal_review_receipt_upgrade_v1"
-SCHEMA = """
-    CREATE TABLE IF NOT EXISTS goal_review_receipts (
-        event_id BIGINT PRIMARY KEY NOT NULL REFERENCES events (id),
-        task_id BIGINT NOT NULL REFERENCES tasks (id),
-        goal_id TEXT REFERENCES goal_outcomes (goal_id),
-        occurrence_key TEXT NOT NULL,
-        UNIQUE (task_id, occurrence_key)
-    )
-"""
 
 
 def record(db, task, event_id, occurrence_key):
