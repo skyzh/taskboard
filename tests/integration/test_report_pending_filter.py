@@ -67,3 +67,10 @@ class ReportPendingFilterTest(fixtures.BackendTestCase):
                         )).json
                         self.assertEqual([item["run_id"] for item in tail["items"]], expected[10:])
                         self.assertIsNone(tail["next_cursor"])
+
+            # Single-project profiles send neither a Reports view nor a request filter.
+            for extra in ({}, {"view": "profile"}):
+                tail = board.call(client, "/api/v1/reports/pending", query_string={
+                    "project": "T", "owner": owner, "before": runs[2], **extra,
+                }).json
+                self.assertEqual([item["run_id"] for item in tail["items"]], [runs[1], runs[0], older, linked])
