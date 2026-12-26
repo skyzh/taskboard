@@ -95,16 +95,26 @@ def target_snapshot(db, task, wait, *, confirm_override=False):
     return result
 
 
-def propose(db, task, actor, attempt_key, reviewer, wait, links):
+def propose(db, task, actor, attempt_key, reviewer, wait, links, *, inferred_blocker=None):
     request_key = f"wait-review-request:{task['id']}:{attempt_key}"
     inputs = {"proposer": actor, "reviewer": reviewer, "wait": wait, "links": [list(link) for link in links]}
     if previous := setting(db, request_key):
         saved = attempt(db, task["id"], previous)
+        if "submitted_wait" in saved:
+            saved = {**saved, "wait": saved["submitted_wait"]}
         if any(saved[key] != value for key, value in inputs.items()):
             raise ValueError("This attempt key identifies a different proposed wait. Use a new key.")
         return previous
     if task["state"] not in ledger.TRANSITIONS["wait"][0]:
         raise ValueError("Open the current actionable ticket before proposing a wait.")
+    if inferred_blocker:
+        # The reviewer sees the exact ticket. Retries match the original input,
+        # even if the dependency has since closed.
+        inputs["submitted_wait"] = wait
+        wait = {**wait, "blocked_by": inferred_blocker}
+        del wait["external_actor"]
+        wait.pop("recheck_at", None)
+        inputs["wait"] = wait
     target = target_snapshot(db, task, wait, confirm_override=True)
     event_id = ledger.record(db, task["id"], "log", actor, task["state"], "Independent wait review requested.",
                              None, [], {"wait_review": "proposal"})
@@ -133,11 +143,24 @@ def record_verdict(db, task, attempt_id, saved, actor, value, note, links):
             raise ValueError("This attempt already has a different verdict. Propose a new wait.")
         return previous["event_id"]
     require_current(db, task, attempt_id, saved)
-    event_id = ledger.record(db, task["id"], "log", actor, task["state"], "Independent wait review recorded.",
+    headline = f"Wait review recorded. Read the verdict with wait-verification {projects.row_reference(task)} --attempt-id {attempt_id}."
+    event_id = ledger.record(db, task["id"], "log", actor, task["state"], headline,
                              None, [], {"wait_review": "verdict", "attempt_id": attempt_id})
+    db.execute("INSERT INTO extension_notifications (event_id, recipient) VALUES (?, ?)",
+               (event_id, saved["proposer"]))
     insert_setting(db, f"wait-review-verdict:{attempt_id}", {**inputs, "event_id": event_id})
     ledger.bump_revision(db, projects.row_project(task))
     return event_id
+
+
+def verdict_guidance(result, attempt_id):
+    if result["verdict"] == "pass":
+        return f"Use wait with the exact proposed note and --wait-attempt {attempt_id}."
+    if result["verdict"] == "narrow-trigger":
+        correction = "Specify the exact event, actor and evidence that would let you resume."
+    else:
+        correction = "Do the available work first. Explain what still blocks progress before proposing another wait."
+    return f"{correction} Use a new attempt key for a revised proposal. Reviewer: {result['note']}"
 
 
 def committed(db, attempt_id):
@@ -160,7 +183,9 @@ def commit(db, task, attempt_id, saved, actor, *, native_signed):
         return previous
     require_current(db, task, attempt_id, saved)
     result = verdict(db, attempt_id)
-    if result is None or result["verdict"] != "pass":
+    if result and result["verdict"] != "pass":
+        raise ValueError(verdict_guidance(result, attempt_id))
+    if result is None:
         raise ValueError("The independent reviewer must pass this exact attempt before Waiting.")
     wait = saved["wait"]
     context = {"reviewed_wait": {"attempt_id": attempt_id, "verdict_event_id": result["event_id"]}}
@@ -184,7 +209,7 @@ def commit(db, task, attempt_id, saved, actor, *, native_signed):
         on = target["ticket"]
         context.update(wait_kind="ticket-change", ticket_change_wait={
             "source_id": target["id"], "project": target["project"], "after_event": target["after_event"],
-            "condition": change["condition"],
+            "condition": change["condition"], **({"event": change["event"]} if "event" in change else {}),
         })
     args = Namespace(command="wait", id=task["id"], by=actor, note=wait["note"], on=on, automation=False,
                      blocked_by=wait.get("blocked_by"), blocked_by_step=wait.get("blocked_by_step"),

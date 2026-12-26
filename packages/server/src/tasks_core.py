@@ -476,7 +476,8 @@ def record(db, number, action, actor, state, note, waiting_on, links, context=No
 
         notification_log.queue_owned_ready(db, number, event, at)
     if action in wait_changes.CHANGES and (board_url := live_board_url(db)):
-        if action == "done" and state == "done":
+        # Closed uses an update event in the same terminal state as Done.
+        if state == "done" and (action == "done" or (action == "update" and "closure" in context)):
             release_linked_waits(db, number, event, board_url)
         wait_changes.release(db, number, event, at, action, actor, context, board_url)
     if (action, state) in (("done", "done"), ("park", "parked")):
@@ -509,7 +510,7 @@ def done_episode_start_sql(task_id, state_event_id):
 
 
 def blocker_completion_event(db, blocker):
-    if blocker["display_state"] != "done":
+    if blocker["state"] != "done":
         return None
     return db.execute(f"SELECT {done_episode_start_sql('?', '?')}",
                       (blocker["id"], blocker["event_id"], blocker["id"], blocker["event_id"])).fetchone()[0]
@@ -534,16 +535,19 @@ def checklist_completion_event(db, blocker_id, dependency):
 def release_wait(db, task, blocker, completion_event, board_url, *, step=None):
     source = projects.row_reference(blocker)
     condition = f"completed checklist step {step['position']}: {step['label']}" if step else "is Done"
+    closed = not step and blocker["display_state"] == "closed"
+    note = (f"{source} was closed. Review the closure reason and decide how to proceed." if closed else
+            f"{source} {condition}. Review the evidence and start the next step.")
     record_confirmed_blocker(
-        db, task, "Taskboard", f"{source} {condition}. Review the evidence and start the next step.",
-        [("Blocker completion", f"{board_url.rstrip('/')}/#event-{completion_event}-log")],
+        db, task, "Taskboard", note,
+        [("Blocker closure" if closed else "Blocker completion", f"{board_url.rstrip('/')}/#event-{completion_event}-log")],
         {"blocker_completion_event": completion_event} if step else None,
     )
 
 
 def release_linked_waits(db, blocker_id, completion_event, board_url, *, step=None):
     blocker = get_task(db, blocker_id)
-    if step is None and (blocker["display_state"] != "done" or blocker["event_id"] != completion_event):
+    if step is None and (blocker["state"] != "done" or blocker["event_id"] != completion_event):
         return
     source_project = projects.row_project(blocker)
     candidates = db.execute(
@@ -1364,6 +1368,15 @@ def save_attention_wait_link(db, request_id, event_id, previous_event_id):
     )
 
 
+def update_estimate(db, task, eta, clear_eta):
+    if eta is not None and clear_eta:
+        raise ValueError("Set or clear the estimated completion time in one update.")
+    estimate = normalize_eta(eta) if eta is not None else None
+    if estimate != task["eta"]:
+        db.execute("UPDATE tasks SET eta = ? WHERE id = ?", (estimate, task["id"]))
+    return estimate
+
+
 def change_task(db, args, links, *, automation=None):
     task = get_work_task(db, args.id)
     wait_review_context = getattr(args, "reviewed_wait_context", {})
@@ -1400,11 +1413,25 @@ def change_task(db, args, links, *, automation=None):
             raise ValueError("Use Complete review to finish this started recurring Review.")
         if parked_for_recurrence(db, task, projects.row_project(task)):
             raise ValueError("This ticket is parked for recurrence. Change the next run or cancel its recurrence.")
+    eta, clear_eta = getattr(args, "eta", None), getattr(args, "clear_eta", False)
+    changing_eta = args.command == "update" and (eta is not None or clear_eta)
+    if changing_eta and task["state"] in ("waiting", "parked"):
+        if args.by != task["dri"]:
+            raise PermissionError("Only the ticket owner can update this estimate.")
+        if any(getattr(args, field, None) for field in ("checklist_step", "start_check", "check", "standing_pass", "details")):
+            raise ValueError("Update the estimate separately from progress or checklist changes.")
+        estimate = update_estimate(db, task, eta, clear_eta)
+        if estimate == task["eta"]:
+            return f"{projects.row_reference(task)} · Estimate unchanged"
+        # Return triggers reference the exact wait or park event. A log leaves it current.
+        audit = {"action": "eta-change", "previous": task["eta"], "current": estimate}
+        record(db, args.id, "log", args.by, task["state"], args.note, None, links, {"audit": audit, "eta": estimate})
+        return f"{projects.row_reference(task)} · Estimate updated"
     if args.command == "update" and parked_for_recurrence(db, task, projects.row_project(task)):
         if args.by != task["dri"]:
             raise PermissionError("Only the ticket owner can update its parked handoff.")
-        if any(getattr(args, field, None) for field in ("checklist_step", "start_check", "check", "eta", "clear_eta")):
-            raise ValueError("Update the parked handoff without changing checklist steps or the estimate.")
+        if any(getattr(args, field, None) for field in ("checklist_step", "start_check", "check")):
+            raise ValueError("Update the parked handoff without changing checklist steps.")
         task = activity_deletions.redact_handoff(db, task)
         current = event_context(task)
         context = {key: current[key] for key in (*PARKED_REMINDER_FIELDS, "readiness", "recurring") if key in current}
@@ -1654,13 +1681,9 @@ def change_task(db, args, links, *, automation=None):
             context["reviewed_readiness_event"] = reviewed_event
         if feature_deferred:
             context["feature_deferred"] = True
-    eta, clear_eta = getattr(args, "eta", None), getattr(args, "clear_eta", False)
-    if args.command == "update" and (eta is not None or clear_eta):
-        if eta is not None and clear_eta:
-            raise ValueError("Set or clear the estimated completion time in one update.")
-        estimate = normalize_eta(eta) if eta is not None else None
+    if changing_eta:
+        estimate = update_estimate(db, task, eta, clear_eta)
         if estimate != task["eta"]:
-            db.execute("UPDATE tasks SET eta = ? WHERE id = ?", (estimate, args.id))
             context["eta"] = estimate
     elif args.command == "start" and goal_kind == "standing" and task["eta"] is not None:
         db.execute("UPDATE tasks SET eta = NULL WHERE id = ?", (args.id,))
@@ -2213,6 +2236,8 @@ def event_label(action, context=None):
             return "Knowledge proposal withdrawn"
         if "knowledge_source_event" in (context or {}):
             return "Knowledge change applied"
+        if ((context or {}).get("audit") or {}).get("action") == "eta-change":
+            return "Estimate updated"
         if ((context or {}).get("audit") or {}).get("action") == "move-project":
             return "Ticket moved to another project"
         return "Activity logged"
@@ -2713,9 +2738,9 @@ def release_due_deferrals(db, as_of):
     active_only = (f"AND {projects.cue_event_sql('tasks.project_prefix', 'events.id')}"
                    if tasks_storage.has_table(db, "board_settings") and "project_prefix" in task_columns(db) else "")
     rows = db.execute(current_tasks_sql(db) + f"""
-        WHERE (events.state = 'parked'
+        WHERE ((events.state = 'parked' {ordinary_only})
               OR (events.state = 'waiting' AND json_extract(events.context, '$.wait_kind') = 'external'))
-          AND json_extract(events.context, '$.defer_until') <= ? {ordinary_only} {active_only}
+          AND json_extract(events.context, '$.defer_until') <= ? {active_only}
         ORDER BY json_extract(events.context, '$.defer_until'), events.id
     """, (as_of,)).fetchall()
     released = []
@@ -2896,7 +2921,7 @@ def save_task(db, args, links, *, committed_events=None):
             getattr(args, "registration_handle", None) is not None
             or args.command in tasks_recurring.EDITS
             or (args.command == "ticket-recurrence" and args.change == "disable")
-            or args.command in ("recurring-tick", maintenance.WRITE, peer_asks.COMMAND, "tag", "remind", "edit", "checklist")
+            or args.command in ("recurring-tick", maintenance.WRITE, peer_asks.COMMAND, "tag", "remind", "edit", "checklist", "update")
             or (args.command == "wait" and getattr(args, "peer_recipient", None) is not None)
             or (args.command == "done" and getattr(args, "verification_attempt", None) is not None)
         )

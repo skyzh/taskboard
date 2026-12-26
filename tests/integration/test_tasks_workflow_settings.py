@@ -311,6 +311,71 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
         })
         self.assertEqual(replacement["settings"]["max_park_hours"], 3)
 
+    def test_manager_ask_age_holds_only_discretionary_explore(self):
+        from taskboard_server import reporting
+        from test_tasks_ask_policy import question
+
+        manager, sam = self.board.login(self.app, "Sam")
+        _, quinn = self.board.login(self.app, "Quinn")
+        scope = {"project": "T"}
+        action = self.board.action
+        with patch("tasks_core.timestamp") as clock:
+            clock.return_value = "2030-04-01T15:00:00Z"
+            source = action(self.owner, "create-task", {
+                "title": "Review the fixture", "step": "Check the result.",
+            })["receipt"].split()[0]
+            ask = action(self.owner, "raise-attention", question(source, sam, "ask-sam"))
+            action(self.owner, "raise-attention", {
+                "id": source, "recipient": sam, "request_key": "notice", "intent": "fyi", "reason": "For reference.",
+            })
+            goal = action(self.reader, "save-goal", {
+                "kind": "standing", "summary": "Check release status.", "keep_exploring": True,
+                "stopping_criterion": "Identify all outstanding changes.",
+            })["ticket"]
+            action(self.reader, "set-goal-review-time", {"id": goal, "time": "09:00"})
+            action(self.reader, "advance-task", {"id": goal, "transition": "start", "note": "Check status."})
+
+            def occurrences():
+                return {row["key"] for row in action(self.reader, "my-goal-occurrences", query_string=scope)["items"]}
+
+            def manager_is(key):
+                with closing(self.board.connect()) as db, write(db):
+                    reporting.save(db, {self.reader_key: key})
+
+            manager_is(sam)
+            clock.return_value = "2030-04-01T16:00:00Z"
+            explore, review = f"explore:{goal}:2030-04-01", f"review:{goal}:2030-04-01"
+            self.assertEqual(occurrences(), {explore, review})
+            self.save(manager_ask_pause_hours=1)
+            clock.return_value = "2030-04-01T15:59:59Z"
+            self.assertIn(explore, occurrences())
+            clock.return_value = "2030-04-01T16:00:00Z"
+            manager_is(quinn)
+            self.assertIn(explore, occurrences())
+            manager_is(sam)
+            self.assertEqual(occurrences(), {review})
+            self.assertFalse(action(self.reader, "my-ticket-cues", query_string=scope)["items"])
+            explicit = action(self.reader, "save-goal", {
+                "kind": "dated", "deadline": "2030-04-04", "summary": "Prepare the scheduled report.",
+            })["ticket"]
+            due = "2030-04-01T17:00:00Z"
+            action(self.reader, "save-goal-work-setup", {
+                "ticket": explicit, "advance_owner": "agent", "advance_mode": "interval",
+                "advance_schedule": {"cadence_hours": 1, "anchor_at": due},
+                "review": {"local_time": "20:00", "time_zone": "UTC"},
+            })
+            clock.return_value = due
+            with closing(self.board.connect()) as db, write(db):
+                scheduled, = outcomes.record_due(db, due, recorded_at=due, project="T")
+            self.assertTrue(scheduled["key"].startswith("advance:"))
+            with closing(self.board.connect()) as db:
+                query = BoardQueries(db, fixtures.ORIGIN + fixtures.BASE, principal=self.reader_key)
+                work, _ = query.mixed_inbox_work(self.reader_key, project="T", wake_at=due, delivery=True)
+                self.assertEqual([item["occurrence_key"] for item in work], [review, scheduled["key"]])
+            self.board.call(manager, f"/api/v1/notifications/requests/{ask['id']}/answer",
+                            method="POST", json={"selected_choices": ["Run it"]})
+            self.assertEqual(occurrences(), {explore, review})
+
     def test_routine_explore_pause_preserves_review_history_and_other_projects(self):
         scope = {"project": "T"}
         all_projects = {"scope": "all"}
@@ -467,8 +532,9 @@ class WorkflowSettingsTest(fixtures.BackendTestCase):
                 action(self.reader, "my-inbox-wake", query_string={"include_occurrences": "true"})
                 with closing(self.board.connect()) as db:
                     query = BoardQueries(db, fixtures.ORIGIN + fixtures.BASE, principal=self.reader_key)
-                    paused = query.paused_exploration_sql("t")
-                    row = db.execute(f"SELECT {paused} AS paused FROM tasks AS t WHERE t.id = 1").fetchone()
+                    args = []
+                    paused = query.paused_exploration_sql("t", self.reader_key, "2030-04-01T16:00:00Z", args)
+                    row = db.execute(f"SELECT {paused} AS paused FROM tasks AS t WHERE t.id = 1", args).fetchone()
                     self.assertEqual(bool(row["paused"]), mode == "idle")
 
     def test_hourly_inventory_applies_advanced_grace_at_the_exact_boundary(self):

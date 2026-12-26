@@ -14,7 +14,7 @@ DEFAULT_MECHANISM = "raft_app"
 CUE_KINDS = (
     "ready", "review", "report", "readiness", "request", "decision", "reminder", "in_progress",
     "shared_ready", "worker_checkpoint", "resolved-wait", "wait-review", "ask_recheck",
-    "goal_review", "goal_explore", "goal_timed", "goal_deadline",
+    "goal_review", "goal_explore", "goal_advance", "goal_timed", "goal_deadline",
 )
 RUNTIME_FRESHNESS = timedelta(minutes=3)
 _ENROLLMENT_SCHEMA = """CREATE TABLE IF NOT EXISTS agent_delivery_enrollments (

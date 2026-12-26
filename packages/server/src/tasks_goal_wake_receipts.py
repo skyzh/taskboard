@@ -125,7 +125,8 @@ def listing(db, project, recipient, *, before, limit, principal, attempted_only=
             **({"carrier": "raft_app"} if row["attempts"] > 0 else {}),
             "task_id": row["task_id"], "task": projects.row_reference(row),
             "source_at": row["observed_at"], "acceptance": row["acceptance"], "acceptance_at": row["observed_at"],
-            "reason": "goal_review" if row["occurrence_key"].startswith(("review:", "final-review:")) else "goal_explore",
+            "reason": ("goal_review" if row["occurrence_key"].startswith(("review:", "final-review:"))
+                       else "goal_advance" if row["occurrence_key"].startswith("advance:") else "goal_explore"),
             **({"cursor": _cursor(row)} if include_cursors else {}),
             **({"goal_outcome": {"id": row["outcome_id"], "at": row["outcome_at"]}}
                if row["outcome_id"] is not None else {}),

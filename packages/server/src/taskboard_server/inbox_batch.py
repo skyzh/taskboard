@@ -102,7 +102,7 @@ _FALLBACK_WARNING_PREFIXES = {
     "delivery inbox is not available for this agent yet: its raft CLI is too old": "agent_cli_old",
     "delivery inbox is not available for this agent yet: Raft has no recent answer": "agent_cli_unknown",
 }
-_GOAL_KINDS = {"goal_review", "goal_explore"}
+_GOAL_KINDS = {"goal_review", "goal_explore", "goal_advance"}
 _GOAL_PREFIX = "goal_"
 _INBOX_STALLED_AGE = timedelta(minutes=2)
 

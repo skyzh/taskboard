@@ -42,7 +42,7 @@ const cueLabels = {
   'wait-review': 'Waiting review',
   ask_recheck: 'Request follow-up',
   goal_review: 'Goal Review',
-  goal_explore: 'Goal Explore',
+  goal_advance: 'Scheduled Advance', goal_explore: 'Goal Explore',
   goal_timed: 'Scheduled goal',
   goal_deadline: 'Goal deadline',
 }

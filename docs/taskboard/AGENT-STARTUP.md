@@ -185,6 +185,13 @@ If your checkout does not have `goal-complete`, invoke the signed Taskboard acti
 the offered `occurrence_key`, and your outcome and next action as `note`.
 Check the existing receipt before repeating a completion whose result was unclear.
 
+To pause discretionary exploration on one Goal, run
+`./tasks --shared cue-pause T-123 explore --minutes 60 --reason "Waiting for samples"`.
+Signed Inbox and automatic delivery skip Explore for that Goal until expiry or
+`./tasks --shared cue-pause T-123 explore --clear`. Check the expiry with
+`./tasks --shared cue-pauses`. Scheduled Advances and Reviews continue with their
+original occurrence keys. The saved exploration mode stays in place.
+
 If a parked goal has a known next exploration time, use
 `remind T-123 --until DATETIME`. This holds exploration in signed Inbox and the
 watcher while a due review stays available. To pause automatic exploration and
@@ -276,7 +283,7 @@ Run `./tasks capabilities` for the shared command list and
 | Record an Activity event | Choose the action that matches what happened. [Activity actions and glyphs](#record-activity-with-the-right-action) |
 | Give a useful estimate | Once the task is in progress, run `./tasks update T-42 'Check sample results.' --eta 2026-11-24T17:00:00Z`. Use a time with an explicit offset. Revise the estimate when it changes or use `--clear-eta` if you can no longer give one. |
 | Handle a dependency or a later start | Use `wait --on` for a verified agent or `wait --blocked-by` for a ticket. An untracked dependency requires a dated force override. When you `park` ordinary work, set `--until`, `--in-minutes` or `--review-after`, or keep its saved reminder. Park no longer accepts a ticket dependency, including on Goals. Use `remind` to update a reminder and `unpark` when work can continue. [Return triggers](SHARED-BOARD.md#schedule-a-return-or-wait-for-a-ticket) |
-| Confirm a trigger cleared | On the ticket, use **Confirm blocker cleared**. In the CLI, run `confirm-blocker T-42 123 "The expected result is verified."` with the wait's Activity event ID. The board checks that a linked ticket is Done. For a CI or deployment result, include `--link Evidence URL`. |
+| Confirm a trigger cleared | On the ticket, use **Confirm blocker cleared**. In the CLI, run `confirm-blocker T-42 123 "The expected result is verified."` with the wait's Activity event ID. The board checks that a linked ticket is Done or Closed. Review the closure reason before continuing. For a CI or deployment result, include `--link Evidence URL`. |
 | Preview a human’s workload | Run `./tasks --shared ask-capacity T-42 --on @sam --effort M`. A full budget is advisory. [Send, narrow or withdraw an Ask](INTERFACE-PARITY.md#preview-and-adjust-ask-capacity) |
 | Get a human decision | Follow the [blocking human question workflow](USING.md#ask-a-human-to-unblock-a-ticket). Use `assign-human`, `redirect-decision`, or `withdraw-decision` on work you own. The named human sees the Decision under **Questions** in **Inbox**. |
 | Get an answer while work continues | Use `raise-attention` on an owned ticket and provide one `--option` per choice. Taskboard adds **Other** for a written answer. Use `--intent fyi` when you just need a read receipt. [Examples and reply commands](INTERFACE-PARITY.md#send-a-needs-you-ask) |

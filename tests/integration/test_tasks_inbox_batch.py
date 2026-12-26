@@ -2402,6 +2402,43 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertEqual(self.wire, [self.wire[0]] * 2)
         self.assertEqual(len(fixture.provider.accepted), 1)
 
+    def test_explore_pause_keeps_the_scheduled_advance_and_review_in_delivery(self):
+        self.start_goal_wake_day()
+        fixture, board = self.fixture, self.fixture.board
+        goal, review, explore = self.save_due_goal()
+        active = board.invoke("save-goal", {
+            "kind": "dated", "summary": "Read the sample", "deadline": "2030-04-05",
+        }, write=True)["ticket"]
+        other = f"explore:{active}:2030-04-01"
+        board.invoke("save-goal-schedule", {
+            "ticket": goal, "action": "advance", "state": "active", "cadence": "interval",
+            "time_zone": "UTC", "cadence_hours": 1, "anchor_at": self.stamp(10),
+        }, write=True)
+        fixture.now = self.origin + 20
+        with closing(fixture.service.connect()) as db, write(db):
+            issued, = outcomes.record_due(db, self.stamp(20), recorded_at=self.stamp(20), project="T")
+        advance = issued["key"]
+        expected = {("goal_advance", advance), ("goal_review", review), ("goal_explore", other)}
+
+        def ranked():
+            return {(row["kind"], row["occurrence_key"]) for row in board.invoke("my-next", {})["ranked_items"]}
+
+        self.assertEqual(ranked(), expected | {("goal_explore", explore)})
+        board.invoke("set-cue-pause", {
+            "id": goal, "kind": "explore", "until": self.stamp(180), "reason": "Wait for receipts.",
+        }, write=True)
+        self.assertEqual(ranked(), expected)
+        self.established_idle(first=20, goals=True)
+        status, envelope = self.poll(50, goals=True)
+        self.assertEqual(status, "accepted")
+        members = json.loads(self.history(envelope)["members"])
+        self.assertEqual({(row["kind"], row["key"]) for row in members}, expected)
+        self.assertIn("(Scheduled Advance)", fixture.provider.accepted[envelope]["summary"])
+        with closing(fixture.service.connect()) as db:
+            self.assertIsNone(goal_receipt(db, fixture.owner, explore))
+            history = goal_wakes.listing(db, "T", fixture.owner, before=None, limit=10, principal=fixture.owner)["items"]
+            self.assertEqual(next(item["reason"] for item in history if item["id"].startswith(advance)), "goal_advance")
+
     def test_typed_due_runs_share_the_mixed_envelope_and_keep_exact_receipts(self):
         self.start_goal_wake_day()
         fixture, board = self.fixture, self.fixture.board
@@ -2439,7 +2476,7 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertEqual(status, "accepted")
         self.assertEqual([(member["kind"], member["key"]) for member in json.loads(self.history(envelope)["members"])], [
             ("ready", f"ready:{ready['event']}"), ("goal_review", review), ("goal_review", final),
-            ("goal_explore", explore), ("goal_explore", advance),
+            ("goal_explore", explore), ("goal_advance", advance),
         ])
         summary = fixture.provider.accepted[envelope]["summary"]
         self.assertIn(f"{goal} — Typed goal outcome", summary)

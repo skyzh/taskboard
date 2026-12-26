@@ -217,7 +217,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             ),
             "set-wait-review-policy": ("POST", "project required", ""),
             "propose-wait": ("POST", "id attempt_key reviewer wait", "url label force force_reason force_text"),
-            "wait-verification": ("GET", "id", "attempt_id"),
+            "wait-verification": ("GET", "id", "attempt_id reviewers"),
             "record-wait-verdict": ("POST", "id attempt_id verdict note", "url label force_text"),
             "confirm-external-wait": ("POST", "id wait_event_id note url", "label force_text"),
             "set-done-verifier": ("POST", "id reviewer", ""),

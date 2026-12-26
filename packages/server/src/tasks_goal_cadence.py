@@ -2,7 +2,6 @@
 
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
-from functools import cache, partial
 import json
 import re
 
@@ -13,7 +12,6 @@ import tasks_goal_intervals as intervals
 import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_storage
-from tasks_workflow_settings import routine_explore_paused
 from tasks_recurring import checked_slot, clear_move, moved_slot, moved_slots, utc, utc_text
 
 
@@ -355,7 +353,7 @@ def occurrences(db, owner, project, now, *, review_cues=None):
 def _occurrence_slots(db, owner, project, now):
     daily = {row["id"]: row["review_time"] for row in schedule_rows(db, owner, project)}
     setups = goals.owner_work_setups(db, owner, project)
-    paused = cache(partial(routine_explore_paused, db))
+    paused = goals.exploration_pauses(db, owner, now)
     day = now.date().isoformat()
     for row in goals.goal_rows(db, [owner], project):
         number = row["id"]
@@ -370,7 +368,7 @@ def _occurrence_slots(db, owner, project, now):
         idle_advance = setup is not None and setup["advance_mode"] == "idle"
         if ((setup is None or idle_advance) and row["state"] in ("parked", "ready", "in_progress")
                 and (not deferred_until or now >= datetime.fromisoformat(deferred_until))
-                and not paused(row["project_prefix"])
+                and not paused(row["project_prefix"], number)
                 and goals.exploration_available(db, row, now)):
             key = f"explore:{ticket}:{day}"
             offer = {"kind": "explore", "ticket": ticket, "key": key, "day": day}
@@ -574,7 +572,7 @@ def due_reviews(db, owner, project, now, *, principal, include_timed=True, deadl
     times = {row["id"]: row for row in schedule_rows(db, owner, project)}
     setups = goals.owner_work_setups(db, owner, project)
     counts, last_completed, last_review = review_history(db, active)
-    paused = cache(partial(routine_explore_paused, db))
+    paused = goals.exploration_pauses(db, owner, now)
     standing_offer = None
     deadlines, timed, scheduled = [], [], []
     for row in active:
@@ -583,7 +581,7 @@ def due_reviews(db, owner, project, now, *, principal, include_timed=True, deadl
         summary = {"ticket": ticket, "summary": row["summary"], "completed_checks": counts[number]}
         standing = row["kind"] == "standing"
         setup = setups.get(number)
-        if standing and (setup is None or setup["advance_mode"] == "idle") and not paused(row["project_prefix"]):
+        if standing and (setup is None or setup["advance_mode"] == "idle") and not paused(row["project_prefix"], number):
             if not goals.exploration_available(db, row, now):
                 continue
             if row["stopping_criterion"] or setup is not None:

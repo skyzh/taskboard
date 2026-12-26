@@ -167,7 +167,8 @@ def _legacy_goals(db, bounds, project, principal, shared):
         SELECT task.project_prefix AS project, receipt.recipient,
                CASE WHEN run.action = 'review' OR receipt.occurrence_key LIKE 'review:%'
                         OR receipt.occurrence_key LIKE 'final-review:%'
-                    THEN 'goal_review' ELSE 'goal_explore' END AS kind,
+                    THEN 'goal_review' WHEN receipt.occurrence_key LIKE 'advance:%' THEN 'goal_advance'
+                    ELSE 'goal_explore' END AS kind,
                receipt.occurrence_key AS cue, 'raft_app' AS carrier,
                CASE WHEN receipt.acceptance = 'unsendable' THEN 'unknown' ELSE receipt.acceptance END AS acceptance,
                receipt.observed_at, run.due_at AS eligible_at, run.started_at AS pickup_at, run.delivered_at,

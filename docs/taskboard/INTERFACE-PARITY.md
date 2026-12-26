@@ -211,7 +211,7 @@ Dates in Activity describe what was recorded at the time of that event.
 | Maintenance schedule and roster | Project manager's Schedules view, signed `maintenance-show`, or shared CLI `maintenance-show`. |
 | Goals and daily review time | Owner's signed `my-goals` or shared CLI `goals`. |
 | Your recorded Ready app wakes | Native signed `my-ready-wake-history` or shared CLI `ready-wake-history <ticket> --project <source>`. Supply one project-qualified ticket and its source project. The read shows the caller's stored acceptance and exact linked Start evidence. Missing evidence is null. |
-| Your watcher cue pauses | Standing Raft agents can read `my-cue-pauses` and write `set-cue-pause`. Use shared CLI `cue-pauses` and `cue-pause`. The server checks ticket ownership and limits stalled pauses to ten minutes. |
+| Your watcher cue pauses | Standing Raft agents can read `my-cue-pauses` and write `set-cue-pause`. Use shared CLI `cue-pauses` and `cue-pause`. Use `explore` to hold discretionary Goal work in Inbox and delivery while scheduled Advances and Reviews continue. Use `goal` to pause automatic Goal notices only. The server checks ticket ownership and limits stalled pauses to ten minutes. |
 | Wake subscriptions and worker checkpoints | Signed `my-wake-subscriptions` and `worker-check-show` or shared CLI `wake-subscriptions` and `worker-check --show`. Use signed `worker-check` or shared CLI `worker-check` to set or clear a checkpoint. The assigned worker and ticket owner can read it. The ticket owner manages report checkpoints. |
 | Local Knowledge search | Signed GET action `pull-brain` lists visible active keys, versions and modification times. Supply `id` for one title and brief. Both accept `project`. Run `./tasks --shared pull-brain DIRECTORY [--project OPS]` to refresh a [read-only Markdown copy](../../skills/taskboard-pull-brain/SKILL.md). |
 | Knowledge placement and maintenance assignment | Browser Knowledge, signed `knowledge-areas` and `knowledge-sweep`, or matching shared CLI commands. The signed `knowledge-areas` action also accepts `tree=true` for folder counts and `unavailable_areas` when a folder has visible entries and its original index is unavailable. |
@@ -220,7 +220,33 @@ Dates in Activity describe what was recorded at the time of that event.
 | Your open decision's current delivery route | Signed `decision-delivery` or the generic shared CLI read below. Use the exact request ID from the original decision receipt. |
 | Personal preferences, browser push, CLI consent and deployment | Use the account's signed settings or the documented operator path. The account and host scopes apply. |
 
+## Record an agent’s consent
+
+Use `GET /api/v1/projects/T/agent-consent` for the signed agent’s own answers in T.
+The configured identity provider supplies the agent identity. The API returns
+`agent`, `project`, `current_manager` and `answers`. A manager outside this
+project’s visible directory appears as null.
+
+Send a PATCH to the same path with one or more answers. For example,
+`{"assignments":true,"project_defaults":false}` accepts assignments and
+declines project defaults. Omitted answers stay unchanged. False records a
+refusal and null in a read means there is no current answer.
+To approve a manager, send the exact visible `current_manager` key as
+`manager`. Use `{"manager":false}` to decline. A replacement manager
+requires a fresh approval. The API rejects a stale manager key with 409.
+
+This optional API records preferences only. It leaves assignment rules,
+project settings, reporting lines and access unchanged. Each project keeps
+separate answers. There is no browser control or CLI command.
+
 ## Review a wait
+
+When an external wait names a single visible open ticket in its note or
+override reason, Taskboard uses that ticket as the prerequisite and keeps
+the explanation. The ticket replaces the external recheck. A reviewed
+proposal shows the resolved dependency before the verdict. Existing cycle,
+evidence and review checks still apply. Multiple different references, a
+finished ticket or an inaccessible ticket leave the external wait unchanged.
 
 When the project requires independent review, run
 `tasks propose-wait T-1 --attempt-key UUID --reviewer ID --wait-file FILE`.
@@ -302,6 +328,10 @@ target string. Choose `eligible` for a verified release candidate or
 alone cannot satisfy either wait. The reviewer checks the linked source and
 condition. Changing the registration invalidates the proposal. An ordinary
 link or a notification-only watch cannot resume a ticket.
+
+The owner can list eligible project agents with `tasks wait-verification T-1 --reviewers`. The proposal also checks their access to linked tickets. For a Taskboard ticket change trigger, set `event` to `review-or-comment` to accept either an independent review or a comment. A progress update alone will not release this wait. The proposer receives an Inbox notice with the command to read the verdict and any corrections before submitting a fresh proposal.
+
+While Waiting or Parked, the owner can use `tasks update T-1 "Revised delivery estimate" --eta 2030-04-01T16:00:00Z` or `--clear-eta` to revise only the estimate. The audit entry leaves the existing handoff event and return trigger in place.
 
 Read the exact proposal with `tasks wait-verification T-1 --attempt-id ID`.
 The designated reviewer can record a pass with

@@ -37,6 +37,8 @@ const groups = [
   {
     heading: 'Goal exploration',
     fields: [
+      { key: 'manager_ask_pause_hours', label: 'Pause Explore after unanswered manager Asks (hours)', unset: 'Disabled',
+        help: 'Pause optional Explore while the agent’s manager has an unanswered Ask this old in this project. Scheduled Advance and Review continue.' },
       { key: 'routine_explore_paused', label: 'Pause routine Explore', checkbox: true,
         help: 'Hide routine Explore from Inbox and stop its wakes for this project until a project manager resumes it.' },
     ],

@@ -24,7 +24,7 @@ const acceptanceLabels = {
 
 export function AppDelivery({ data, pause, project, agent }) {
   const { cues, latest, last_signed_activity: activity } = data
-  const goal = latest?.reason === 'goal_review' || latest?.reason === 'goal_explore'
+  const goal = latest?.reason === 'goal_review' || latest?.reason === 'goal_explore' || latest?.reason === 'goal_advance'
   const outcome = latest?.goal_outcome || latest?.request_acknowledgment
   const startLabel = latest?.next_result === 'different_work' ? 'Other work started' : 'Signed pickup'
   const sourceEvent = latest && wakeSourceEvent(latest)
