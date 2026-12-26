@@ -939,6 +939,26 @@ test('Needs you shows shared capacity and deadline metadata without deriving tot
   }
 })
 
+test('Ask markers separate effort, configured point weights, urgency and local dates', () => {
+  const render = (priority, points, max, labels) => {
+    const items = [{ id: 'request:4', kind: 'request', intent: 'ask', ticket: 'T-3', title: 'Review layout',
+      requester: 'Sam', priority, effort: 'M', points, needed_by: '2026-12-29', time_zone: 'Asia/Tokyo' }]
+    const page = { data: { items, capacity: { weights: { S: 1, M: points, L: max }, labels } } }
+    return renderToStaticMarkup(React.createElement(ReportRequests, { page, project: 'T' }))
+  }
+  const normal = render('normal', 4, 6)
+  assert.match(normal, /class="ask-size" data-effort="M" aria-hidden="true">M</)
+  assert.match(normal, /class="visually-hidden">Normal<.*Effort M · 4 points/)
+  assert.equal(normal.match(/data-filled="true"/g).length, 4)
+  assert.match(normal, /<span><[/]span><span><[/]span>/)
+  assert.match(normal, /dateTime="2026-12-29" title="Asia[/]Tokyo">Dec 29, 2026<.*class="visually-hidden"> Asia[/]Tokyo</)
+  assert.match(render('normal', 2, 3, { normal: 'Planned' }), /class="ask-urgency">Planned</)
+  assert.match(render('high', 2, 3), /data-priority="high".*class="ask-urgency">Urgent</)
+  const large = render('low', 50, 100)
+  assert.match(large, /class="ask-points" aria-hidden="true">50 pt</)
+  assert.doesNotMatch(large, /data-filled/)
+})
+
 test('Reports keeps due decisions, FYIs and asks in server order with a scoped Inbox link', () => {
   const page = { data: { items: [
     { id: 'decision:9', asked_at: selected.at, effective_priority: 'high', kind: 'decision', ticket: 'T-1', requester: 'Avery', title: 'Move the meeting', detail: 'Is Friday okay?' },
@@ -2427,6 +2447,7 @@ test('Inbox keeps the signed Ask totals, deadline, choices and Defer during a re
       assert.match(html, /7 of 6 points used · 1 over.*Low.*Effort M · 2 points.*Dec 27, 2026/)
       assert.match(html, /Answer.*Defer/)
       if (mode === 'verbose') assert.match(html, /Today · Tomorrow · Other/)
+      else assert.match(html, /unified-inbox-title.*When[?].*compact-work-excerpt.*Review copy/)
     }
   } finally {
     fixture.pages = {}
@@ -6216,7 +6237,7 @@ test('Activity and wake modes request groups before pagination and keep the indi
 
 test('Needs you previews signed Questions and FYIs once, excluding Decisions and blank text', () => {
   const items = [
-    { kind: 'request', intent: 'ask', detail: 'Which <day>?' },
+    { kind: 'request', intent: 'ask', detail: 'Which <day>?\n\nAdditional details', title: 'Review **copy**' },
     { kind: 'request', intent: 'fyi', detail: 'FYI body' },
     { kind: 'decision', detail: 'Decision body' },
     { kind: 'request', intent: 'ask', detail: '  ' },
@@ -6230,8 +6251,8 @@ test('Needs you previews signed Questions and FYIs once, excluding Decisions and
   }
   assert.doesNotMatch(render(false), /Which|FYI body|Decision body/)
   const enabled = render(true)
-  assert.match(enabled, /Same title.*needs-you-preview">Which &lt;day&gt;\?/)
+  assert.match(enabled, /needs-you-task">Which &lt;day&gt;\?.*needs-you-preview">Review <strong>copy<[/]strong>/)
   assert.equal(enabled.match(/needs-you-preview/g).length, 2)
   assert.match(enabled, /needs-you-preview">FYI body/)
-  assert.doesNotMatch(enabled, /Decision body/)
+  assert.doesNotMatch(enabled, /Decision body|Additional details/)
 })

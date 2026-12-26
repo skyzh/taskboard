@@ -25,11 +25,23 @@ export function AskMetadata({ row, capacity }) {
   const priority = row.priority || row.effective_priority || 'normal'
   if (!row.effort) return <PriorityCue priority={row.effective_priority} />
   const label = capacity?.labels?.[priority] || urgencyLabels[priority]
-  return <span className="ask-metadata">
-    <span className={priority === 'normal' ? undefined : 'priority-cue'} data-priority={priority}>{label}</span>
-    <span>Effort {row.effort}{row.points != null && ` · ${row.points} ${row.points === 1 ? 'point' : 'points'}`}</span>
-    {row.needed_by && <span data-overdue={row.overdue || undefined}>
-      {row.overdue ? 'Overdue' : 'Needed by'} <time dateTime={row.needed_by}>{formatCalendarDate(row.needed_by)}</time> {row.time_zone}
+  const { effort, points, needed_by: date, time_zone: zone, overdue } = row
+  const description = `Effort ${effort}` + (points == null ? '' : ` · ${points} ${points === 1 ? 'point' : 'points'}`)
+  // Policy weights are unbounded. Keep large custom scales readable on narrow cards.
+  const scale = Math.max(capacity?.weights?.L ?? 3, points ?? 0)
+  return <span className="ask-metadata" data-priority={priority}>
+    <span className="ask-signal" title={`${label} · ${description}`}>
+      <span className="ask-size" data-effort={effort} aria-hidden="true">{effort}</span>
+      {points != null && <span className="ask-points" aria-hidden="true">
+        {scale > 12 ? `${points} pt` : Array.from({ length: scale }, (_, i) =>
+          <span key={i} data-filled={i < points || undefined} />)}
+      </span>}
+      <span className={priority === 'normal' && label === 'Normal' ? 'visually-hidden' : 'ask-urgency'}>{label}</span>
+      <span className="visually-hidden"> {description}</span>
+    </span>
+    {date && <span className="ask-date" data-overdue={overdue || undefined}>
+      {overdue ? 'Overdue' : 'Needed by'} <time dateTime={date} title={zone}>{formatCalendarDate(date)}</time>
+      {zone && <span className="visually-hidden"> {zone}</span>}
     </span>}
   </span>
 }
