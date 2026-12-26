@@ -318,7 +318,12 @@ main [id] { scroll-margin-top: .8rem; }
   position: absolute;
   inset-block-start: calc(100% + .35rem);
   inset-inline-end: 0;
-  width: min(14rem, calc(100vw - 2rem));
+  inline-size: max-content;
+  min-inline-size: min(14rem, 100vw - 4rem);
+  max-inline-size: min(82rem, 100vw - 4rem);
+  max-block-size: calc(100dvh - var(--app-header-height, 4rem) - 1rem);
+  overflow: auto;
+  overscroll-behavior: contain;
   padding: .25rem;
   border: 1px solid var(--line);
   border-radius: .45rem;

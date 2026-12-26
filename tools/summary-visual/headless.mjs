@@ -143,6 +143,29 @@ async function checkWatchingOrder(page, base) {
   assert.ok(await trigger.evaluate(node => node === document.activeElement), 'Watching sort lost keyboard focus')
 }
 
+async function checkAccountMenu(page, layout) {
+  const phone = layout === 'compact'
+  await page.setViewportSize(phone ? { width: 320, height: 360 } : { width: 1100, height: 800 })
+  if (phone) await page.evaluate(() => { document.documentElement.dir = 'rtl' })
+  const trigger = page.locator('.profile-toggle')
+  if (phone) await trigger.tap()
+  else await trigger.press('Enter')
+  const panel = page.locator('.profile-actions')
+  await panel.waitFor()
+  const initial = (await panel.boundingBox()).width
+  await panel.locator('button[aria-keyshortcuts]').evaluate(button => {
+    button.textContent = 'Keyboard shortcuts for navigation and account settings'
+  })
+  const box = await panel.boundingBox()
+  assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= page.viewportSize().width &&
+    box.y + box.height <= page.viewportSize().height, 'Account menu left the viewport')
+  assert.ok(await panel.evaluate(node => node.scrollWidth <= node.clientWidth))
+  if (!phone) assert.ok(box.width > initial, 'Account menu should grow to fit the longest label')
+  await page.keyboard.press('Escape')
+  await panel.waitFor({ state: 'hidden' })
+  assert.ok(await trigger.evaluate(node => node === document.activeElement))
+}
+
 async function checkPickerFocus(page, base) {
   await page.route(url => url.pathname.endsWith('/api/v1/projects'), route => route.fulfill({ json: {
     items: [{ prefix: 'T', title: 'Taskboard' }, { prefix: 'D', title: 'Design' }],
@@ -314,6 +337,7 @@ for (const engine of [chromium, webkit]) {
           await checkPickerFocus(page, url)
           await checkWatchingOrder(page, url)
           if (layout === 'desktop') await checkAgentJump(page, url)
+          await checkAccountMenu(page, layout)
         }
       } finally {
         await page.close()
