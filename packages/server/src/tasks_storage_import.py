@@ -12,7 +12,7 @@ from taskboard_server.migrate import (
     SQLITE_WAKE_AUDIT, SQLITE_REFERENCE_CONFLICT, SQLITE_REFERENCE_LOOKUP,
     watch_index_missing, goal_receipt_layout, missing_ledger_indexes, missing_cues, missing_handoffs, missing_interval_history, missing_postboards, missing_review_imports, IMPORT_REVISIONS, SOURCE_AND_LINK_REVISIONS, RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI, require_source_and_link_tables,
 )
-from taskboard_server.migrations import assignee_watches, attachment_storage, checklist, decision_reminders, field_receipts, fyi_history, goal_idle_offers, goal_review_times, notification_preferences, presence_storage, reference_storage, rollout_storage, source_storage, summary_owner, ticket_receipts, ticket_watches, worker_runs
+from taskboard_server.migrations import assignee_watches, attachment_storage, checklist, decision_reminders, field_receipts, fyi_history, goal_idle_offers, goal_review_times, notification_preferences, owner_grants, presence_storage, reference_storage, rollout_storage, source_storage, summary_owner, ticket_receipts, ticket_watches, worker_runs
 from taskboard_server.migrations.task_tags import require_sqlite_tags
 from taskboard_server.migrations.project_maintenance import require_sqlite_maintenance
 from taskboard_server.migrations.milestones import require_sqlite_milestones
@@ -122,6 +122,7 @@ def import_snapshot(path, dsn):
             raise ValueError("The source snapshot contains a broken reference.")
         checklist.sqlite_layout(source, allow_legacy=True)
         require_sqlite_settings(source)
+        owner_grants.require_history(tables)
         rollout_storage.require_sqlite(source)
         require_snapshot_queue(source, tables)
         require_sqlite_milestones(source)
@@ -232,7 +233,7 @@ def copy_snapshot(source, tables, settings, revisions, connection):
     for table in TABLES:
         if table in tables:
             counts[table] = copy_table(source, destination, table)
-    projects.ensure_schema(destination, seed_legacy=False)
+    projects.ensure_schema(destination, seed_legacy=False, versioned=True)
     for table, column in IDENTITIES.items():
         reset_identity(destination, table, column)
     migrate_goal_tickets(destination)

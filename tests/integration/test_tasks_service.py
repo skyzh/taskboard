@@ -203,6 +203,8 @@ class TasksServiceTest(BackendTestCase):
             "Checks byte-for-byte preservation of the selected SQLite file after a failed local launch.",
         "test_prepare_preserves_requests_from_the_previous_schema":
             "Constructs a pre-migration SQLite ledger and checks legacy request rows after automatic preparation.",
+        "test_unscoped_seed_rejects_missing_owner_history":
+            "Checks legacy SQLite layout recognition before a persistent journal mode change.",
         "test_project_registry_preserves_legacy_links_and_scopes_queues":
             "Seeds an original unscoped SQLite task and event layout before registering projects.",
         "test_record_merge_checks_exact_linked_pull_and_reuses_provider_receipt":
@@ -7033,7 +7035,7 @@ class TasksServiceTest(BackendTestCase):
         result = self.call(avery, goals_path, query_string={"scope": "all"}).json
         self.assertEqual([row["project"] for row in result["items"]], ["OPS", "T"])
 
-    def test_project_registry_preserves_legacy_links_and_scopes_queues(self):
+    def seed_unscoped_registry_ledger(self):
         from taskboard_server.migrations.checklist import CREATE as CHECKLIST
         from taskboard_server.migrations.merge_queue import CREATE_INDEX, CREATE_QUEUE
         from taskboard_server.migrations.milestones import SCHEMA as MILESTONES
@@ -7058,9 +7060,64 @@ class TasksServiceTest(BackendTestCase):
             db.execute(
                 "INSERT INTO task_watches (task_id, watcher, after_event) VALUES (1, 'Blake', 1)"
             )
-            legacy_events = db.execute("SELECT * FROM events ORDER BY id").fetchall()
+            return db.execute("SELECT * FROM events ORDER BY id").fetchall()
 
+    def test_unscoped_seed_rejects_missing_owner_history(self):
+        from taskboard_server import migrate
+        from tasks_recurring import ensure_project_binding
+
+        lifecycle = """INSERT INTO board_settings VALUES (
+            'project-lifecycle:LAB',
+            '{"archived_at":"2026-12-20T12:00:00Z","restored_at":null,"restored_after_event":null}'
+        )"""
+        maintenance = "INSERT INTO project_maintenance(project, definition_id) VALUES ('LAB', 1)"
+        cases = (
+            ("CREATE TABLE projects(prefix TEXT PRIMARY KEY, title TEXT NOT NULL, dri TEXT)", None),
+            ("CREATE TABLE task_project_aliases(project_prefix TEXT)", None),
+            ("ALTER TABLE tasks ADD COLUMN project_prefix TEXT NOT NULL DEFAULT 'T'", None),
+            ("ALTER TABLE tasks ADD COLUMN project_number INTEGER", None),
+            ("CREATE TABLE extra_history(id INTEGER PRIMARY KEY)", None),
+            (maintenance, None),
+            ("ALTER TABLE recurring_definitions ADD COLUMN project_prefix TEXT REFERENCES projects(prefix)", None),
+            (lifecycle, None),
+            ("INSERT INTO board_settings VALUES ('default_project', 'LAB')", None),
+            (None, "LAB"),
+            (None, "T"),
+            (lifecycle, "LAB"),
+        )
+        for index, (change, project) in enumerate(cases):
+            with self.subTest(change=change, project=project):
+                self.database = self.scratch / f"legacy-{index}.sqlite3"
+                self.seed_unscoped_registry_ledger()
+                with closing(sqlite3.connect(self.database)) as db, db:
+                    if change == maintenance or project:
+                        db.execute("""
+                            INSERT INTO recurring_definitions
+                                (id, owner, schedule_key, title, step, cadence_hours, first_at, next_at, state)
+                            VALUES (1, 'Avery', 'daily', 'Daily', 'Check', 24, ?, ?, 'paused')
+                        """, ("2026-12-20T12:00:00Z", "2026-12-21T12:00:00Z"))
+                    if change:
+                        db.execute(change)
+                    if project:
+                        ensure_project_binding(db)
+                        db.execute("UPDATE recurring_definitions SET project_prefix = ? WHERE id = 1", (project,))
+                    self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "delete")
+                before = self.database.read_bytes()
+                with patch.object(migrate, "bootstrap_writer") as writer:
+                    for options in ({}, {"schema_operation": "upgrade"}):
+                        with self.assertRaisesRegex(ValueError, "Missing project_owner_grants"):
+                            self.app(**options)
+                        self.assertEqual(self.database.read_bytes(), before)
+                        with closing(sqlite3.connect(self.database)) as db:
+                            self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "delete")
+                    writer.assert_not_called()
+
+    def test_project_registry_preserves_legacy_links_and_scopes_queues(self):
+        legacy_events = self.seed_unscoped_registry_ledger()
         app = self.app(portal_reader=True)
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM project_owner_grants").fetchone()[0], 0)
         for actor in ("Avery", "Blake"):
             bind_owner(self.database, SERVER, "agent", self.provider.people[actor]["sub"], actor)
         avery, _ = self.login(app, "Avery")

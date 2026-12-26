@@ -9,6 +9,7 @@ from uuid import UUID
 import tasks_ring1 as ring1
 import tasks_storage
 from taskboard_server import storage_schema
+from taskboard_server.migrations import owner_grants
 
 from taskboard_client.references import DEFAULT, MAX_ID, identifier, prefix
 
@@ -76,13 +77,6 @@ def bootstrap(db, initial, *, required=False):
 
 PROJECT_FIELDS = {DEFAULT: ("queued_for_release", "release_number")}
 
-OWNER_GRANTS_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS project_owner_grants (
-        project TEXT NOT NULL REFERENCES projects (prefix),
-        principal TEXT NOT NULL,
-        PRIMARY KEY (project, principal)
-    )
-"""
 LIFECYCLE_SETTING = "project-lifecycle:"
 
 
@@ -195,7 +189,7 @@ def ensure_alias_schema(db):
     storage_schema.reserve_aliases(db)
 
 
-def ensure_schema(db, *, seed_legacy=True):
+def ensure_schema(db, *, seed_legacy=True, versioned=False):
     db.execute(
         """
         CREATE TABLE IF NOT EXISTS projects (
@@ -205,7 +199,8 @@ def ensure_schema(db, *, seed_legacy=True):
         )
         """
     )
-    db.execute(OWNER_GRANTS_SCHEMA)
+    if not versioned:
+        owner_grants.install(db)
     ring1.ensure_schema(db)
     columns = tasks_storage.table_columns(db, "tasks")
     if "project_prefix" not in columns:

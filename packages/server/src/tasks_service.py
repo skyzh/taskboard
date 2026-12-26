@@ -117,7 +117,7 @@ from taskboard_client.connection import exact_person_id
 from taskboard_client.wake_text import INBOX_BATCH_GUIDANCE
 from taskboard_server.login import BrowserLogin, external_issuer
 from taskboard_server.migrations.ask_rechecks import RECHECK_TABLES
-from taskboard_server.migrations import admin_grants, assignee_watches, attachment_storage as attachment_schema, browser_push as push_schema, checklist, notification_preferences, publishing_instructions, review_receipts, rollout_storage
+from taskboard_server.migrations import admin_grants, owner_grants, assignee_watches, attachment_storage as attachment_schema, browser_push as push_schema, checklist, notification_preferences, publishing_instructions, review_receipts, rollout_storage
 from taskboard_server.migrations.decision_reminders import DECISION_REMINDER_SCHEMA
 from taskboard_server.migrations.merge_queue import CREATE_QUEUE
 from taskboard_server.migrations.source_storage import INTAKE_ERRORS
@@ -373,7 +373,6 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         projects.bootstrap(db, initial_project, required=require_initial)
         tasks_recurring.ensure_project_binding(db)
         projects.ensure_alias_schema(db)
-        db.execute(projects.OWNER_GRANTS_SCHEMA)
         ring1.ensure_schema(db)
         local_dri.ensure_schema(db)
         pinned = db.execute("SELECT value FROM board_settings WHERE key = 'raft_server_id'").fetchone()
@@ -914,6 +913,7 @@ def create_app(
             connection.execute(statement)
         connection.execute(INTAKE_ERRORS)
         prepare_ledger(connection, None, None, oidc_issuer=issuer)
+        owner_grants.install(connection)
         admin_grants.install(connection)
         publishing_instructions.install(connection)
         review_receipts.install(connection)
