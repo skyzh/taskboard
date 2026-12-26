@@ -1506,13 +1506,13 @@ def replay_wait_link_compatibility(test, board, restart, engine):
     with test.assertRaisesRegex(ValueError, "started_event_id"):
         restart(schema_startup="validate-only")
     test.assertEqual(snapshot(), legacy)
-    prepare = tasks_service.prepare_attention_dependents
+    prepare = tasks_service.ledger.upgrade_completion_parks
 
     def interrupt(db):
         prepare(db)
         raise RuntimeError("Interrupted wait repair")
 
-    with patch.object(tasks_service, "prepare_attention_dependents", interrupt):
+    with patch.object(tasks_service.ledger, "upgrade_completion_parks", interrupt):
         with test.assertRaisesRegex(RuntimeError, "Interrupted wait repair"):
             restart()
     test.assertEqual(snapshot(), legacy)
@@ -1612,6 +1612,11 @@ def replay_attention_migration(test, board, restart, engine):
     with engine.begin() as connection:
         for ddl in (ATTENTION_SCHEMA, rollout_storage.CREATE):
             connection.exec_driver_sql(postgres_ddl(ddl) if engine.dialect.name == "postgresql" else ddl)
+    with test.assertRaisesRegex(ValueError, "Missing attention_fyi_revisions"):
+        migrate(engine, apply=True)
+    # This known empty fixture lost its private history table too.
+    with engine.begin() as connection:
+        migrations.fyi_history.install(connection)
     test.assertEqual(migrate(engine, apply=True)["applied_revision"], revision)
     restart(schema_startup="auto")
     with engine.begin() as connection:

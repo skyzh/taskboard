@@ -265,7 +265,6 @@ def prepare(database, url, server_id, *, marketplace=False, oidc_issuer=None, in
 
     def finish_sqlite(db):
         # SQLite receipt inventory explicitly uses the index installed by revision 0011.
-        prepare_attention_dependents(db)
         goal_review_receipts.upgrade(db)
         if not legacy_preview:
             ledger.upgrade_completion_parks(db)
@@ -276,11 +275,6 @@ def prepare(database, url, server_id, *, marketplace=False, oidc_issuer=None, in
         prepare_ledger, url=url, server_id=server_id, marketplace=marketplace, oidc_issuer=oidc_issuer,
         initial_project=initial_project, require_initial=require_initial, legacy_preview=legacy_preview, timing=timing,
     ), timing=timing, finish=finish_sqlite, verify=verify, explicit_upgrade=explicit_upgrade, attachments=attachments, push_enabled=push_enabled)
-
-
-def prepare_attention_dependents(db):
-    # These foreign keys need the table installed by revision 0018.
-    db.execute(tasks_fyi.SCHEMA)
 
 
 def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, initial_project=None,
@@ -345,7 +339,6 @@ def prepare_postgres(dsn, url, server_id, *, oidc_issuer=None, initial_project=N
                      attachments=False, push_enabled=False):
     def finish_postgres(connection):
         db = tasks_storage.Postgres(connection=connection)
-        prepare_attention_dependents(db)
         ledger.upgrade_completion_parks(db)
         if finish is not None:
             return finish(connection)
@@ -941,7 +934,7 @@ def create_app(
         connection.execute(ATTENTION_SCHEMA)
         connection.execute(ATTENTION_WAIT_SCHEMA)
         connection.execute(rollout_storage.CREATE)
-        prepare_attention_dependents(connection)
+        connection.execute(tasks_fyi.SCHEMA)
         if attachment_storage is not None:
             attachment_schema.install(connection)
         if browser_push_config is not None:
