@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { activityHeadline, activityResult, reportTaskCue, ticketActivityCopy, withoutRepeatedTitle } from './workCopy.js'
+import { activityHeadline, activityResult, peerReturn, reportTaskCue, ticketActivityCopy, withoutRepeatedTitle } from './workCopy.js'
 
 test('Reports leads with the explicit next step and keeps the wait condition', () => {
   const title = 'Verify the import checklist'
@@ -82,4 +82,20 @@ test('Long and multiline decisions keep the headline compact and the optional de
       choice: 'Other', result: '', details,
     })
   }
+})
+
+test('only the generated Ready acknowledgment uses the visible incoming peer link', () => {
+  const task = { state: 'ready', action: 'update', context: { peer_ask_ticket: 'T-9' },
+    note: 'Peer result acknowledged in T-9. Continue the original work.' }
+  const link = { kind: 'peer_request', direction: 'incoming', target: { key: 'T-9' } }
+  assert.deepEqual(peerReturn(task, [link]), { reference: 'T-9' })
+  for (const links of [[], [{ ...link, direction: 'outgoing' }], [{ ...link, target: null }],
+    [{ ...link, kind: 'related' }], [{ ...link, target: { key: 'T-8' } }]]) {
+    assert.deepEqual(peerReturn(task, links), { reference: null })
+  }
+  for (const change of [{ state: 'parked' }, { action: 'resume' }, { action: 'transfer' },
+    { context: {} }, { context: { peer_ask_ticket: 'T-8' } }, { note: 'Verify the export.' }]) {
+    assert.equal(peerReturn({ ...task, ...change }, [link]), null)
+  }
+  assert.equal(peerReturn(null), null)
 })
