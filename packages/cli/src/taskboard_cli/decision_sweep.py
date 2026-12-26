@@ -51,7 +51,7 @@ def save_progress(path, previous, state):
             raise ValueError("Decision sweep progress changed during the read. Retry with the current file.")
 
 
-def sweep(board, context, args):
+def sweep(board, context, args, *, emit=None):
     if not 1 <= args.limit <= 100:
         raise ValueError("Use a page size from 1 to 100.")
     if args.progress_file and args.before is not None:
@@ -63,7 +63,10 @@ def sweep(board, context, args):
     before = previous["next_cursor"] if previous else args.before
     reviewed = previous["reviewed"] if previous else 0
     if previous and previous["complete"]:
-        return {"items": [], "next_cursor": None, "reviewed": reviewed, "complete": True}
+        result = {"items": [], "next_cursor": None, "reviewed": reviewed, "complete": True}
+        if emit:
+            emit(result)
+        return result
 
     # The signed decision filter already includes answers. Querying answers
     # separately would duplicate them and split the ordering across two cursors.
@@ -84,6 +87,9 @@ def sweep(board, context, args):
     if cursor is not None and (not items or cursor_id(cursor) != upper):
         raise ValueError("Decision sweep cursor does not match the last event.")
     progress = {"next_cursor": cursor, "reviewed": reviewed + len(items), "complete": cursor is None}
+    result = {"items": items, **progress}
+    if emit:
+        emit(result)
     if path:
         save_progress(path, previous, {"scope": scope, **progress})
-    return {"items": items, **progress}
+    return result

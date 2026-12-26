@@ -1890,7 +1890,11 @@ def run_shared_action(board, args, context, *, local_dri=None):
             params["before"] = args.before
         return json.dumps(board.invoke("my-ready-wake-history", params), ensure_ascii=False)
     if command == "decision-sweep":
-        return json.dumps(decision_sweep.sweep(board, context, args), ensure_ascii=False)
+        def emit(page):
+            print(json.dumps(page, ensure_ascii=False), flush=True)
+
+        decision_sweep.sweep(board, context, args, emit=emit)
+        return None
     if command == "search-results":
         params = {"q": args.query, "project": args.project, "scope": args.scope, "type": args.type,
                   "limit": args.limit, "before": args.before, "ticket": args.ticket,

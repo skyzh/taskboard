@@ -80,3 +80,16 @@ class DecisionSweepTest(TestCase):
             with self.assertRaises(ValueError):
                 sweep(board, self.context, self.resume)
             self.assertEqual(self.path.read_bytes(), saved)
+
+    def test_broken_output_does_not_consume_a_page(self):
+        command = [*self.args, "--progress-file", str(self.path)]
+        with patch.dict("os.environ", {}, clear=True), patch(
+            "taskboard_cli.shared.SharedBoard.invoke", side_effect=[self.context, self.first] * 2,
+        ):
+            with redirect_stdout(StringIO()) as broken, patch.object(broken, "flush", side_effect=BrokenPipeError):
+                self.assertEqual(main(command), 1)
+            self.assertFalse(self.path.exists())
+            with redirect_stdout(StringIO()) as output:
+                self.assertEqual(main(command), 0)
+            self.assertEqual(json.loads(output.getvalue())["items"], [self.answer])
+            self.assertEqual(json.loads(self.path.read_text())["reviewed"], 1)
