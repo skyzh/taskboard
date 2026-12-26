@@ -258,7 +258,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "save-ask-policy": ("POST", "limit weights labels", ""),
             "adjust-ask": ("POST", "id request_id expected_revision kind", "priority effort"),
             "raise-attention": ("POST", "id reason",
-                                "audience recipient recipient_name request_key intent options selection_mode priority "
+                                "check_evidence audience recipient recipient_name request_key intent options selection_mode priority "
                                 "effort needed_by time_zone tags unblocks url label force_text force force_reason"),
             "cancel-attention": ("POST", "id request_id", ""),
             "my-sent-requests": ("GET", "id", "before limit include_answered include_fyi_history"),

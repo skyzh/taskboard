@@ -223,7 +223,53 @@ class ResponseEvidenceTest(fixtures.BackendTestCase):
             error = self.finish(ticket, "close", status=409, **supplied)
             self.assertEqual(error["code"], "DONE_EVIDENCE_REQUIRED")
             self.assertIn(missing, error["error"])
+            self.assertNotIn(next(iter(supplied)), error["error"])
         self.finish(ticket, "close", **EVIDENCE)
+
+    def test_request_evidence_is_optional_and_never_blocks_or_changes_a_retry(self):
+        ticket = self.create("Export")
+        request = {"id": ticket, "intent": "ask", "recipient": self.human_id, "request_key": "missing",
+                   "reason": "Which export?", "selection_mode": "single", "options": '["CSV","JSON"]'}
+        original = self.action(self.owner, "raise-attention", request)
+        self.assertNotIn("evidence_advisory", original)
+        retry = self.action(self.owner, "raise-attention", {**request, "check_evidence": "true"})
+        self.assertEqual(original["id"], retry["id"])
+        self.assertIn("No evidence link", retry["evidence_advisory"])
+        self.action(self.owner, "raise-attention", {**request, "check_evidence": "invalid"}, status=400)
+        cli = self.create("Send the decision")
+        code, out, err = self.board.shared_cli(self.owner, "raise-attention", cli, "Check the CSV.",
+                                               "--on", self.human_id, "--intent", "fyi", "--check-evidence")
+        self.assertEqual(code, 0, err)
+        self.assertIn("No evidence link", out)
+
+    def test_evidence_checks_do_not_disclose_target_or_membership_details(self):
+        with closing(self.board.connect()) as db, write(db):
+            projects.register(db, "LAB", "Other project", self.owner_id)
+        target = self.action(self.owner, "create-task", {
+            "title": "Other instructions", "step": "Read it.", "project": "LAB",
+        })["key"]
+        base = fixtures.ORIGIN + fixtures.BASE
+        url = f"{base}/tickets/{target}"
+        event = self.action(self.owner, "task", query_string={"id": target})["task"]["event_id"]
+
+        def send(url):
+            return self.action(self.owner, "raise-attention", {
+                "id": self.create("Check a source"), "intent": "fyi",
+                "recipient": self.human_id, "reason": "Check the CSV.", "check_evidence": True,
+                "url": url, "label": "Private example",
+            })
+
+        self.assertNotIn("evidence_advisory", send(url))
+        self.assertNotIn("evidence_advisory", send(f"{base}/activity/events/{event}"))
+        with closing(self.board.connect()) as db, write(db):
+            db.execute("INSERT INTO project_dri_removals (project, principal, preview, receipt) VALUES (?, ?, ?, ?)",
+                       ("LAB", self.human_id, "{}", "{}"))
+        hidden = send(url)["evidence_advisory"]
+        self.assertEqual(hidden, send(f"{base}/activity/events/{event}")["evidence_advisory"])
+        self.assertEqual(hidden, send("https://example.invalid/private")["evidence_advisory"])
+        self.assertEqual(hidden, send(f"{base}/tickets/T-99999")["evidence_advisory"])
+        for text in ("LAB", "Private example", "Other instructions", self.human_id, url):
+            self.assertNotIn(text, hidden)
 
     def test_default_allows_unacknowledged_responses_without_evidence(self):
         for transition in ("done", "close"):

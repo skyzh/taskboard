@@ -200,6 +200,8 @@ def arguments(argv=None):
     reminder.set_defaults(note="Update the task reminder.")
 
     attention = commands.add_parser("raise-attention", help="Send a Team Ask or Question, or a Person Question or FYI.")
+    attention.add_argument("--check-evidence", action="store_true",
+                           help="Include sender-only guidance about missing or unverified evidence in the receipt.")
     add_request_tags(attention)
     add_ask_metadata(attention)
     resolve_ask = commands.add_parser("resolve-ask", help="Answer a Team ask or nonblocking Question from its ticket.")
