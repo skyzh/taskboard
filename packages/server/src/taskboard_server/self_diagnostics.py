@@ -5,19 +5,22 @@ import json
 from types import SimpleNamespace
 
 import tasks_agent_delivery as delivery
+import tasks_app_wake_activity as activity
+import tasks_ask_policy as ask_policy
 import tasks_core as ledger
 import tasks_profiles as profiles
 import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_runtime_observations as runtime
-from tasks_storage import row_lock
+from tasks_storage import insert_id, row_lock
 
 PREFIX = "self-diagnostics:"
 LIMITS = {"daily_limit": 100, "open_limit": 100, "ready_minutes": 1440, "in_progress_minutes": 1440}
 
 
 def defaults(project):
-    return dict(enabled=False, agent_scope="all", selected_agents=[], destination_project=project, investigator=None,
+    return dict(enabled=False, resume_investigations=False, agent_scope="all", selected_agents=[],
+                destination_project=project, investigator=None,
                 daily_limit=3, open_limit=1, ready_minutes=10, in_progress_minutes=30)
 
 
@@ -40,6 +43,8 @@ def validate(data):
     agents = data.get("selected_agents", [])
     if not isinstance(agents, list) or any(not isinstance(a, str) or not a.strip() for a in agents):
         raise ValueError("Supply a list of agent keys.")
+    if type(data.get("resume_investigations", False)) is not bool:
+        raise ValueError("Choose whether to resume investigations.")
     if type(data.get("enabled")) is not bool:
         raise ValueError("Choose whether to enable self-diagnostics.")
     for key, maximum in LIMITS.items():
@@ -145,14 +150,17 @@ def escalate(db, case, project, at):
     return True
 
 
-def withdraw_recovered(db, source, task, case, at):
+def withdraw_recovered(db, source, task, case, at, cfg, now, roster):
     """Only the original unanswered escalation may return to its investigator."""
-    if (case["events"] or "stats" in case or task["state"] != "human_review"
+    resume = bool(case["events"])
+    if resume and not cfg.get("resume_investigations"):
+        return False
+    if ("stats" in case or task["state"] != "human_review"
             or task["current_action"] != "assign-human" or task["note"] != ESCALATION
             or case.get("escalation", task["event_id"]) != task["event_id"]
             or not ring1.visible(db, task["project_prefix"], task["dri"])):
         return False
-    if "escalation" not in case and not db.execute("""
+    if not resume and "escalation" not in case and not db.execute("""
         SELECT 1 FROM events WHERE task_id = ? AND id > ? AND action = 'log'
           AND actor = 'Taskboard' AND note LIKE 'Pickup confirmed for %' AND NOT backfill
     """, (task["id"], case["event"])).fetchone():
@@ -169,10 +177,40 @@ def withdraw_recovered(db, source, task, case, at):
     """, (task["id"], case["event"], source, task["event_id"])).fetchone()
     if not request:
         return False
+    context = {"request_event_id": task["event_id"],
+               "decision_reason": "All affected Ready tickets have started."}
+    if resume:
+        agent, project, recipient = task["dri"], task["project_prefix"], task["waiting_on"]
+        person = profiles.get(db, agent)
+        if (not person or person["kind"] != "agent"
+                or (project == projects.DEFAULT and roster is not None
+                    and person["subject"] not in projects.writer_roster(db, roster))
+                or agent != cfg["investigator"] or project != cfg["destination_project"]
+                or ring1.dri_removed(db, project, agent)
+                or recipient not in projects.owner_keys(db, project)
+                or not ring1.visible(db, project, recipient)
+                or ask_policy.pending_on_ticket(db, task, recipient, replacing_decision=task["event_id"])):
+            return False
+        # A healthy sender alone says nothing about the investigator's availability.
+        since = max(datetime.fromisoformat(task["at"]), now - timedelta(minutes=cfg["ready_minutes"]))
+        if not activity.recent_signed_work(db, agent, since, now):
+            return False
+        status = delivery.status(db, {"agent_id": agent}, can_edit=False, now=now)
+        if status["delivery"]["state"] != "enabled" or (status.get("recovery") or {}).get("paused"):
+            return False
+        # Both scheduler paths and replies share the board writer transaction.
+        question = {"choices": ["No further help needed", "I can check delivery"],
+                    ask_policy.PROJECT_FIELD: project}
+        context["decision_reason"] = "The investigator is available again. The question is optional."
+        context["following_request_id"] = insert_id(db, """
+            INSERT INTO attention_requests (task_id, sender, recipient, reason, links, raised_at, intent, question)
+            VALUES (?, 'Taskboard', ?, ?, '[]', ?, 'ask', ?)
+        """, (task["id"], recipient,
+              "The investigator is available again. Can you still help check delivery or recommend reassignment?",
+              at, json.dumps(question)))
     ledger.record(db, task["id"], "withdraw-decision", "Taskboard", "ready",
                   "Check the cause of the delay and verify delivery recovery.", None, [],
-                  {"request_event_id": task["event_id"],
-                   "decision_reason": "All affected Ready tickets have started."}, at=at)
+                  context, at=at)
     return True
 
 
@@ -269,7 +307,7 @@ def scan(db, source, saved, at, touched, *, enrollments=None, roster=None):
             touched.add(actual)
         if record_pickups(db, source, task, case, at):
             touched.add(actual)
-        if withdraw_recovered(db, source, task, case, at):
+        if withdraw_recovered(db, source, task, case, at, cfg, now, roster):
             touched.add(actual)
         if (task["state"] == "ready" and task["event_id"] == case["event"]
                 and now - datetime.fromisoformat(task["at"]) >= timedelta(minutes=cfg["ready_minutes"])

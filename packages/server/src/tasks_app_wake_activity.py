@@ -39,6 +39,14 @@ def after_recovery(observed, observed_at, recovery):
     return observed > boundary
 
 
+def recent_signed_work(db, owner, since, now):
+    row = db.execute(
+        """SELECT at FROM audit_events WHERE actor = ? AND record_type LIKE 'app-wake:%'
+           AND operation = ? ORDER BY id DESC LIMIT 1""", (owner, _SIGNED),
+    ).fetchone()
+    return bool(row and since < datetime.fromisoformat(row["at"]) <= now)
+
+
 def _latest_recovery(db, owner, record_type):
     return db.execute(
         """SELECT id, operation, at FROM audit_events

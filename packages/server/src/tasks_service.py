@@ -4560,6 +4560,7 @@ def create_app(
                 if data["enabled"] and not diagnostics.human_owner(connection, dest):
                     raise RequestError("Choose a destination with a human project owner.")
                 saved = diagnostics.load(connection, source)
+                data.setdefault("resume_investigations", saved["settings"].get("resume_investigations", False))
                 # An older Settings form must not broaden an existing selection.
                 if "agent_scope" not in data:
                     prior = saved["settings"]

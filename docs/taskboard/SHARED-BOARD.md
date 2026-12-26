@@ -1886,6 +1886,14 @@ as evidence of management during an outage. Human assignments, watcher-only
 agents without managed delivery, Off and paused work are excluded. The
 destination investigator and human escalation are separate choices.
 
+Turn on **Return stalled investigations to Ready** (`resume_investigations`,
+off by default) to let the configured investigator resume after an automatic
+escalation. The next tick checks for enabled delivery and signed work since
+escalation within the Ready time limit. This includes older unanswered cases.
+The original owner receives a nonblocking Question linked from the withdrawal.
+Only Start puts the investigation In progress. Manual decisions, changed
+assignments and Stats cases stay outside this option.
+
 The ordinary board-wide recurring tick checks for Ready work without pickup
 after 10 minutes and In progress work without a recent update after 30 minutes.
 The shared service runs it independently of network delivery. A deferral-only
