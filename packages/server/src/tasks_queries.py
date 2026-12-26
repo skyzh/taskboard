@@ -6174,9 +6174,10 @@ class BoardQueries:
             from taskboard_server import unified_inbox
             snapshot = capacity.snapshot(self.db, owner)
             # Continue legacy per-source cursors on their original streams. A
-            # dated Ask requires a single ordering across Decisions and requests.
+            # dated Ask or extended urgency needs one order across Decisions and requests.
             if isinstance(decision_before, tuple) or (
-                not before and any(map(unified_inbox.has_schedule, snapshot["rows"].values()))
+                not before and any(unified_inbox.has_schedule(row) or row["priority"] not in ledger.PRIORITIES
+                                   for row in snapshot["rows"].values())
             ):
                 ranked = unified_inbox.listing(
                     self, owner, state="open", category=None, project=project, now=ledger.timestamp(),
@@ -6222,11 +6223,16 @@ class BoardQueries:
         if ranked:
             items = [unified_inbox.summary_item(row) for row in ranked["items"]]
         elif snapshot:
+            urgency_cache = {}
             for item in items:
                 if ask := snapshot["rows"].get(item["id"]):
                     item.update(unified_inbox.ask_fields(ask))
                     if ask["edited"]:
                         item.update(detail=ask["reason"], edited=True)
+                elif item.get("intent") == "ask" and item["requester"] != "Taskboard":
+                    # Older personal requests without choices can predate capacity tracking.
+                    prefix, _ = projects.identifier(item["ticket"])
+                    item.update(capacity.urgency(self.db, prefix, item["effective_priority"], cache=urgency_cache))
         items.extend(
             {
                 "id": f"review:{item['id']}", "kind": "review",
@@ -6340,6 +6346,7 @@ class BoardQueries:
             self.db, list({key for row in rows for key in (row["recipient"], row["resolved_by"]) if key}), self.base,
         )
         result = []
+        urgency_cache = {}
         items = self.attention_rows(rows)
         capacity.correct_prompts(self.db, "request", (
             item for row, item in zip(rows, items, strict=True) if viewer in (row["sender"], row["recipient"])
@@ -6348,6 +6355,8 @@ class BoardQueries:
             if item.get("rollout_check"):
                 continue
             if item.get("audience") == "team":
+                item.update(capacity.urgency(self.db, item["project"], item.get("priority") or row["ticket_priority"],
+                                             cache=urgency_cache))
                 result.append({**item, "assigned_to_viewer": False,
                                "can_resolve": team_can_resolve and row["handled_at"] is None and row["canceled_at"] is None})
                 continue
@@ -6389,6 +6398,7 @@ class BoardQueries:
             f"""
             SELECT original.id, original.at AS raised_at, original.note AS reason, original.context AS question,
                    original.waiting_on AS recipient, 'decision' AS intent, NULL AS blocked_id,
+                   {capacity.historical_priority("decision", "original", "context")} AS final_priority,
                    answer.id AS answer_event_id, answer.at AS handled_at, answer.note AS answer,
                    answer.context AS answer_context
             FROM events AS original
@@ -6443,8 +6453,9 @@ class BoardQueries:
                     item.update({key: question[key] for key in ("selection_mode", "selected_choices") if key in question})
                     if row["answer"] is not None and question.get("choices"):
                         item.update(choices=question["choices"], answer_choice=question.get("choice"))
-                    if ledger.ASK_PRIORITY_FIELD in question:
-                        item["priority"] = question[ledger.ASK_PRIORITY_FIELD]
+                    priority = row["final_priority"] if row["intent"] == "decision" else question.get(ledger.ASK_PRIORITY_FIELD)
+                    if priority:
+                        item["priority"] = priority
                 if row["intent"] == "fyi":
                     item.update(revision=fyi_revisions.get(row["id"], 0), links=self.links(json.loads(row["links"])),
                                 remind_on=row["remind_on"], handled_at=row["handled_at"], canceled_at=row["canceled_at"],
@@ -6461,6 +6472,11 @@ class BoardQueries:
         if include_answered and not isinstance(before, int) and result["next_cursor"] is not None:
             result["next_cursor"] = json.dumps(sent_order(rows[limit - 1]))
         project = projects.row_project(task)
+        urgency_cache = {}
+        for item in result["items"]:
+            if item["intent"] in ("ask", "decision", "request"):
+                item.update(capacity.urgency(self.db, project, item.get("priority") or task["priority"],
+                                             cache=urgency_cache))
         settings = workflow_settings.effective(self.db, project)
         count, ticket = self.ask_summary(sender, task_id, settings, ledger.timestamp())
         result["ask_count"] = count

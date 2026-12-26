@@ -36,6 +36,7 @@ PEER_ASK_TRANSITIONS = ("create", "result", "acknowledge", "cancel", "correct-re
 
 
 PRIORITIES = ("high", "normal", "low")
+ASK_PRIORITIES = ("low", "modest", "normal", "elevated", "high", "critical")
 
 
 DEFAULT_PRIORITY = "normal"

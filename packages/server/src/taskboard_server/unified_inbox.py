@@ -27,7 +27,7 @@ WATCHED_DEFERRALS = """
 SOURCES = ("decision", "request", "watched")
 TYPES = ("question", "fyi", "watched")
 STATES = ("open", "deferred", "history")
-PRIORITY_RANKS = {name: rank for rank, name in enumerate(reversed(ledger.PRIORITIES))}
+PRIORITY_RANKS = {name: rank for rank, name in enumerate(capacity.PRIORITIES)}
 PRIORITY_RANK_SQL = (
     "CASE WHEN category = 'question' THEN CASE COALESCE(ask_priority, ticket_priority) "
     + " ".join(f"WHEN '{name}' THEN {rank}" for name, rank in PRIORITY_RANKS.items())
@@ -98,8 +98,11 @@ def has_schedule(row):
     return row["needed_by"] is not None or row["revision"] > 0
 
 
+ASK_FIELDS = ("effort", "points", "needed_by", "time_zone", "overdue", *capacity.URGENCY_FIELDS)
+
+
 def ask_fields(row):
-    fields = {name: row[name] for name in ("effort", "points", "needed_by", "time_zone", "overdue")}
+    fields = {name: row[name] for name in ASK_FIELDS}
     # Legacy Asks can inherit priority from the task. Expose the effort without
     # turning inherited priority into an explicit sender choice.
     if has_schedule(row):
@@ -120,8 +123,7 @@ def summary_item(row):
         "requester": item[sender], "requester_profile": item[sender + "_profile"],
         **({} if decision else {"intent": item["intent"]}),
         **({"has_choices": True} if not decision and item.get("choices") else {}),
-        **{key: row[key] for key in ("tags", "priority", "effective_priority", "effort", "points",
-                                       "needed_by", "time_zone", "overdue") if key in row},
+        **{key: row[key] for key in ("tags", "priority", "effective_priority", *ASK_FIELDS) if key in row},
     }
 
 
@@ -129,10 +131,12 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
                 track_deadline, prioritized, include_team, agents, sort, agent_options, dri_group, tag, snapshot, summary):
     current, bindings = board.current_visible_tasks()
     scope, scope_args = board.project_visibility(active_only=summary and project is None)
+    request_priority = f"json_extract(request.question, '$.{ledger.ASK_PRIORITY_FIELD}')"
     if state == "history":
+        request_priority = capacity.historical_priority("request", "request", "question")
         decisions = f"""
             SELECT answer.at, 'decision', original.id, original.task_id, 'question', NULL, answer.at,
-                   json_extract(original.context, '$.{ledger.ASK_PRIORITY_FIELD}'), visible.priority,
+                   {capacity.historical_priority("decision", "original", "context")}, visible.priority,
                    original.actor, original.at, visible.project_prefix, json_extract(original.context, '$.tags')
             FROM visible JOIN events AS original ON original.task_id = visible.id
             JOIN events AS answer ON answer.task_id = original.task_id AND answer.action = 'decide'
@@ -293,7 +297,7 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
             SELECT {request_at}, 'request', request.id, visible.id,
                    CASE WHEN request.intent = 'fyi' THEN 'fyi' ELSE 'question' END,
                    request.remind_on, COALESCE(request.handled_at, request.canceled_at),
-                   json_extract(request.question, '$.{ledger.ASK_PRIORITY_FIELD}'), visible.priority,
+                   {request_priority}, visible.priority,
                    request.sender, request.raised_at, visible.project_prefix, {tags_column}
             FROM attention_requests AS request JOIN visible ON visible.id = request.task_id
             WHERE {audience} AND ({requests})
@@ -383,6 +387,7 @@ def listing(board, recipient, *, state, category, project, now, before, limit, a
     requesters = (board.decision_requesters(row["id"] for row in rows if row["source"] == "decision")
                   if state != "history" else {})
     items = []
+    urgency_cache = {}
     clock = (pacific_day(now), now)
     for row in rows:
         source, number = row["source"], row["id"]
@@ -409,16 +414,18 @@ def listing(board, recipient, *, state, category, project, now, before, limit, a
             date = row["remind_on"]
             row_state = "deferred" if date is not None and not reminder_due(date, clock) else "open"
         priority_fields = {}
-        if row["category"] == "question" and (state != "history" or sort):
-            priority_fields = {
-                "priority": row["ask_priority"],
-                "effective_priority": row["ask_priority"] or row["ticket_priority"],
-            }
-            if snapshot and (ask := snapshot["rows"].get(f"{source}:{number}")):
+        if row["category"] == "question":
+            effective = row["ask_priority"] or row["ticket_priority"]
+            if state != "history" or sort:
+                priority_fields.update(priority=row["ask_priority"], effective_priority=effective)
+            ask = snapshot and snapshot["rows"].get(f"{source}:{number}")
+            if ask:
                 priority_fields.update(ask_fields(ask))
                 if ask["edited"]:
                     item["note" if source == "decision" else "reason"] = ask["reason"]
                     item["edited"] = True
+            elif not item.get("rollout_check") and (source == "request" or state == "history"):
+                priority_fields.update(capacity.urgency(board.db, row["sender_project"], effective, cache=urgency_cache))
         tags = json.loads(row["request_tags"]) if row["request_tags"] else []
         items.append({
             **({"tags": tags} if tags else {}),

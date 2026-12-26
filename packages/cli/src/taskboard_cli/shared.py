@@ -1359,9 +1359,11 @@ def run_shared_action(board, args, context, *, local_dri=None):
         result = board.invoke(command, {"id": task_ref(args.id), recipient: args.on, "effort": args.effort})
         return json.dumps({**result, "advisory": ask_capacity_message(result, preview=True)}, ensure_ascii=False)
     if command == "ask-policy":
-        return json.dumps(board.invoke(command), ensure_ascii=False)
+        result = board.invoke(command, {"project": args.project}) if args.project else board.invoke(command)
+        return json.dumps(result, ensure_ascii=False)
     if command == "save-ask-policy":
-        params = {"limit": args.limit, "weights": args.weights, "labels": args.labels}
+        params = ({"project": args.project, "urgency_levels": args.urgency_levels} if args.project else
+                  {"limit": args.limit, "weights": args.weights, "labels": args.labels})
         return json.dumps(board.invoke(command, params, write=True), ensure_ascii=False)
     if command == "adjust-ask":
         params = {"id": task_ref(args.id), "request_id": args.request_id, "kind": args.kind,

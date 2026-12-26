@@ -93,6 +93,12 @@ class AskCapacityTest(fixture.BackendTestCase):
                 }).json
                 closed = next(item for item in history["items"] if item["key"] == row["key"])
                 self.assertEqual(closed["receipt"]["status"], "answered")
+                sent_row, = self.action(self.owner, "my-sent-requests", query_string={
+                    "id": ticket, "include_answered": "true",
+                })["items"]
+                for record in (closed, sent_row):
+                    self.assertEqual((record["urgency_level"], record["urgency_scale"], record["urgency_label"]),
+                                     (5, 6, "Urgent"))
                 saved = self.board.call(self.receiver, "/api/v1/notifications/ask-history").json["items"]
                 receipt = next(item for item in saved if item["ticket"] == ticket)
                 self.assertEqual((receipt["question"], receipt["outcome"]), (edit["prompt"], "Wait"))

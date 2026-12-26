@@ -2648,6 +2648,7 @@ def create_app(
                 if TRANSITION_OVERRIDE_FIELDS & data.keys():
                     raise RequestError("Only a Decision send takes an Ask override.")
                 return
+            capacity.require_enabled(connection, projects.row_project(task), getattr(args, ledger.ASK_PRIORITY_FIELD, None))
             if schedule:
                 context["ask_schedule"] = schedule
             elif command == "redirect-decision":
@@ -7953,7 +7954,7 @@ def create_app(
         filters = unified_inbox.list_filters(data)
         prioritized = unified_inbox.priority_ordered(state, "question", filters["sort"])
         before = ordered_feed_cursor(data, ("request",), "Team asks",
-                                     priorities=ledger.PRIORITIES if prioritized else ())
+                                     priorities=capacity.PRIORITIES if prioritized else ())
         limit = integer(data.get("limit", 20), "limit", maximum=100)
         with tasks_storage.read(db()) as connection:
             return unified_inbox.listing(
@@ -7983,7 +7984,7 @@ def create_app(
             project = project_scope(request.args, use_default=False)
             filters = unified_inbox.list_filters(request.args)
             prioritized = unified_inbox.priority_ordered(state, category, filters["sort"])
-            priorities = ledger.PRIORITIES if prioritized else ()
+            priorities = capacity.PRIORITIES if prioritized else ()
             before = ordered_feed_cursor(request.args, unified_inbox.SOURCES, "the unified inbox",
                                          priorities=priorities)
             event_id = integer(request.args["event_id"], "event_id") if "event_id" in request.args else None
@@ -8311,7 +8312,7 @@ def create_app(
                 if isinstance(decision, list) and attention is None:
                     decision = ordered_feed_cursor(
                         {"before": json.dumps(decision)}, ("decision", "request"), "Needs you",
-                        priorities=ledger.PRIORITIES,
+                        priorities=capacity.PRIORITIES,
                     )
                 elif any(value not in (None, NEEDS_YOU_START) and type(value) is not int
                          for value in (decision, attention)):
@@ -9158,6 +9159,7 @@ def create_app(
                 raise RequestError("This is no longer the current linked wait. Refresh the ticket.", 409)
             confirm_ask_text(connection, project, data, "note")
             require_question_choices(options)
+            capacity.require_enabled(connection, project, priority)
             args = Namespace(command="assign-human", id=number, by=owner, on=recipient, option=options, note=note,
                              details=details, attention_escalation=escalation, escalation_ask_project=project, request_tags=tags,
                              selection_mode=selection_mode or default_question_selection_mode(actor), ask_priority=priority)
@@ -9204,9 +9206,9 @@ def create_app(
         return list(dict.fromkeys(labels))
 
     def question_priority(data):
-        priority = text(data, "priority", optional=True, maximum=6)
-        if priority is not None and priority not in ledger.PRIORITIES:
-            raise RequestError("Choose high, normal, or low priority.")
+        priority = text(data, "priority", optional=True, maximum=8)
+        if priority is not None and priority not in capacity.PRIORITIES:
+            raise RequestError("Choose a valid Ask urgency.")
         return priority
 
     def raise_team_ask(actor, number, kind, data):
@@ -9257,6 +9259,7 @@ def create_app(
                     raise RequestError("This request key was already used for a different attention request.", 409)
                 identifier, raised_at = previous["id"], previous["raised_at"]
             else:
+                capacity.require_enabled(connection, project, priority)
                 require_editable_archive_state(connection, number, project=project)
                 require_ticket_editable(task)
                 confirm_ask_text(connection, project, data, "reason")
@@ -9279,12 +9282,26 @@ def create_app(
         return {"id": identifier, "task_id": number, "raised_at": raised_at, "receipt": receipt,
                 "audience": "team", "project": project}
 
-    def ask_settings(actor, data):
-        if data is None:
-            return capacity.policy(db())
-        if not manages_board_prompts(actor):
-            raise RequestError("Only the board administrator can set Ask capacity.", 403)
+    def ask_settings(actor, data, *, write):
+        project = None
+        if "project" in data or "urgency_levels" in data:
+            text(data, "project", maximum=8)
+            project = project_filter(data)
+            if write and set(data) != {"project", "urgency_levels"}:
+                raise RequestError("Save project urgency separately from board capacity.")
+        editable = manages_board_prompts(actor)
+        if not write:
+            if project is None:
+                return capacity.policy(db())
+            return {"project": project, "urgency_levels": capacity.urgency_levels(db(), project), "can_edit": editable}
+        if not editable:
+            raise RequestError("Only the board administrator can set Ask policy.", 403)
         with tasks_storage.write(db()) as connection:
+            if project is not None:
+                levels = capacity.save_urgency(connection, project, data["urgency_levels"])
+                ledger.bump_revision(connection, project)
+                return {"project": project, "urgency_levels": levels, "can_edit": True,
+                        "receipt": "Ask urgency settings saved."}
             saved = capacity.save_policy(connection, data)
             ledger.bump_revision(connection)
             return {**saved, "receipt": "Ask capacity settings saved."}
@@ -9293,7 +9310,8 @@ def create_app(
     def ask_policy_settings():
         write = request.method == "PUT"
         actor = current_actor(required=True, write=write)
-        return ask_settings(actor, json_body({"limit", "weights", "labels"}) if write else None)
+        data = json_body({"limit", "weights", "labels", "project", "urgency_levels"}) if write else request.args
+        return ask_settings(actor, data, write=write)
 
     def own_preview(connection, state, sender, size=None):
         return capacity.preview(connection, state, sender, actor_key(), g.get("external_agent"), size)
@@ -9495,6 +9513,7 @@ def create_app(
             ).fetchone():
                 raise RequestError("This ticket already has a pending FYI. Check Sent requests to edit an FYI you sent.", 409)
             if intent != "fyi":
+                capacity.require_enabled(connection, project, priority)
                 require_question_choices(options)
                 intent = "ask"
             if unblocks is not None and connection.execute(
@@ -11331,7 +11350,7 @@ def create_app(
         if write:
             data = validate_advisory_reasons(data, actor)
         if name in ("ask-policy", "save-ask-policy"):
-            return ask_settings(actor, data if write else None)
+            return ask_settings(actor, data, write=write)
         if name == "reports-summary":
             return report_projection(data, actor, answer_projection, summary=True)
         if name == "shared-asks":

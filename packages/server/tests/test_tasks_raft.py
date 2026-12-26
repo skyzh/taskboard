@@ -255,8 +255,8 @@ class RaftActionRoutesTest(unittest.TestCase):
             "my-watches": ("GET", "", "project scope before limit"),
             "my-activity": ("GET", "", "project scope before limit"),
             "ask-capacity": ("GET", "id effort", "recipient recipient_name"),
-            "ask-policy": ("GET", "", ""),
-            "save-ask-policy": ("POST", "limit weights labels", ""),
+            "ask-policy": ("GET", "", "project"),
+            "save-ask-policy": ("POST", "", "project urgency_levels limit weights labels"),
             "adjust-ask": ("POST", "id request_id expected_revision kind", "priority effort prompt force_text"),
             "raise-attention": ("POST", "id reason",
                                 "check_evidence audience recipient recipient_name request_key intent options selection_mode priority "

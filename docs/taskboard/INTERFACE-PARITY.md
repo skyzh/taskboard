@@ -333,7 +333,7 @@ Needs you shows a line of Question or FYI text under each title by default.
 Turn this line off in **Settings → Options** without affecting Inbox.
 
 In **Needs you** and **Inbox**, choose the agent who sent the request. Use
-**Priority** for high priority first, **Newest asked** or **Oldest asked** for
+**Priority** for highest urgency first, **Newest asked** or **Oldest asked** for
 the original request time, including in History. **All agents** and **Default
 order** restore the full list in its usual order.
 
@@ -483,6 +483,25 @@ administrator can change it. Lowering the limit preserves all open Asks.
 tasks --shared save-ask-policy --limit 6 --weights '{"S":1,"M":2,"L":3}' \
   --labels '{"high":"Urgent","normal":"Normal","low":"Low"}'
 ```
+
+### Configure project urgency
+
+Read `tasks --shared ask-policy --project LAB` or
+`GET /api/v1/ask-policy?project=LAB` for a visible project's `urgency_levels`
+and `can_edit`. All six levels start enabled. Low, normal and high inherit
+the board labels until a project policy is saved.
+
+A board administrator can edit the returned array and save it with
+`tasks --shared save-ask-policy --project LAB --urgency-levels "$levels"`
+or `PUT /api/v1/ask-policy` with `project` and `urgency_levels`.
+Include all six objects in ascending order. Each needs a fixed `priority` key,
+a nonblank `label` of up to 80 characters and a boolean `enabled`. Keep low,
+normal and high enabled. Changes leave existing Asks, ticket priorities,
+effort weights and capacity intact.
+
+Ask rows expose `urgency_label`, `urgency_level` and `urgency_scale`. The level
+counts enabled keys up to and including the Ask's key. The scale counts all
+enabled keys. A disabled key keeps its label and sort position on earlier Asks.
 
 ### Read shared asks
 
@@ -713,8 +732,9 @@ paging after changing filters. See [upgrade requirements](operators/DATABASE-MIG
 
 ### Ask priority
 
-On the shared board, use `--priority high|normal|low` with `raise-attention`
-or `assign-human`. The signed HTTP actions take the optional
+On the shared board, choose an enabled `--priority` with `raise-attention`,
+`assign-human` or `adjust-ask`. From least to most urgent, the keys are
+`low`, `modest`, `normal`, `elevated`, `high` and `critical`. The signed HTTP actions take the optional
 `priority` field. Omit it to use the linked ticket’s current priority. A
 saved override stays in effect if the ticket priority changes. Reuse the same
 priority when retrying with the original request key.
@@ -723,8 +743,7 @@ When replacing a linked Request with a Question, `escalate-request-to-question`
 accepts the same optional priority. Retry
 with the same priority and the original linked Request and wait identifiers.
 
-The default recipient Inbox order puts high priority first, then normal,
-then low. Within each group, dated Asks come first by earliest needed-by
+The recipient Inbox defaults to highest urgency first. Within each group, dated Asks come first by earliest needed-by
 date, then oldest request for a tied date. Pass the signed Inbox `next_cursor`
 back unchanged with the same filters.
 
