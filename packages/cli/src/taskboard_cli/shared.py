@@ -19,7 +19,7 @@ from taskboard_client.merge_details import merge_details
 from taskboard_client.work import PEER_ASK
 
 from .ask_hook import COMMAND as ASK_CHECKER_COMMAND, check_ask
-from . import attachments
+from . import attachments, decision_sweep
 from .version import cli_context
 
 AGENT_PROMPT_LABELS = {
@@ -47,7 +47,7 @@ ADVANCES = {
 }
 READS = {"ask-capacity", "ask-policy",
          "context", "list", "next", "goals", "show", "workers", "reviews", "watched", "recurring-show", "recurring-list", "tagged",
-         "search", "search-results", "search-result", "pull-brain", "knowledge-areas", "knowledge-sweep", "knowledge-stage-review",
+         "decision-sweep", "search", "search-results", "search-result", "pull-brain", "knowledge-areas", "knowledge-sweep", "knowledge-stage-review",
          "readiness", "raft-channel-show", "wake-subscriptions", "field-guidance",
          "worker-check", "cue-pauses", "projects", "agent-usage", "api-usage", "project-access", "project-watcher-config",
          "project-extension-health", "reporting-lines", "reports-summary", "dependency-edges", "project-resources", "resource-history",
@@ -1889,6 +1889,8 @@ def run_shared_action(board, args, context, *, local_dri=None):
         if args.before is not None:
             params["before"] = args.before
         return json.dumps(board.invoke("my-ready-wake-history", params), ensure_ascii=False)
+    if command == "decision-sweep":
+        return json.dumps(decision_sweep.sweep(board, context, args), ensure_ascii=False)
     if command == "search-results":
         params = {"q": args.query, "project": args.project, "scope": args.scope, "type": args.type,
                   "limit": args.limit, "before": args.before, "ticket": args.ticket,

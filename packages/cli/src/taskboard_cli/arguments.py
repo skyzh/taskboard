@@ -743,6 +743,14 @@ def arguments(argv=None):
     search.add_argument("--limit", type=int, default=20, help="Maximum results on this page (1–100).")
     search.add_argument("--before", type=int, help="Cursor from the previous result page.")
 
+    sweep = commands.add_parser("decision-sweep", help="Read one page of project Decisions and answers as JSON.")
+    sweep.add_argument("--project", type=projects.prefix, required=True)
+    sweep_mode = sweep.add_mutually_exclusive_group(required=True)
+    sweep_mode.add_argument("--audit", action="store_true", help="Read without saving local progress.")
+    sweep_mode.add_argument("--progress-file", type=Path, help="Create or resume a private local progress file.")
+    sweep.add_argument("--before", type=nonblank, help="For --audit only, next_cursor from the previous page.")
+    sweep.add_argument("--limit", type=int, default=20, help="Maximum events on this page (1–100).")
+
     results = commands.add_parser("search-results", help="Write compact ticket, Activity and Knowledge matches as JSON.")
     results.add_argument("query", nargs="?", type=full_text, help="Literal search text. Optional with an Activity filter.")
     results.add_argument("--type", choices=("ticket", "activity", "knowledge"))

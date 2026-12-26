@@ -165,6 +165,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ### Downstream actions
 
+- **December 26 · Decision reviews.** After updating the CLI, use `tasks --shared decision-sweep --project T --audit` for one read-only page. Pass the returned cursor with `--before` for another. For an authorized run use `--progress-file PATH` instead of `--audit`. Keep the path private and use one reader per file. Each call advances one page before printing. Save the output, check the reviewed count and repeat until `complete` is true. A new file starts a new review.
+
 - **December 19, 18:00–24:00 UTC · Ticket creation retries.** Operators should [verify both readers and upgrade to 0025](operators/DATABASE-MIGRATIONS.md#ticket-creation-receipts) before clients use [request keys](INTERFACE-PARITY.md#retry-ordinary-ticket-creation). Repeat one signed creation with the same key and confirm a single ticket and notification. Existing unkeyed clients, saved settings and Goal schedules need no changes.
 
 - **December 19, 18:00–24:00 UTC · Inbox previews.** After updating the web app, open a pending Question or FYI from Inbox and check the current marker even if previews were previously off. [Needs you](INTERFACE-PARITY.md#send-a-needs-you-ask) shows previews by default. Its separate choice remains in Settings → Options.
