@@ -137,6 +137,18 @@ def answer_history(db, answer, *, before, limit):
     }
 
 
+def has_request_reference(row, event_id):
+    """Only a reply to an earlier request can have tracked corrections."""
+    if "context" not in row.keys():
+        return False
+    try:
+        context = json.loads(row["context"])
+    except (TypeError, ValueError):
+        return False
+    request_id = context.get("request_event_id") if isinstance(context, dict) else None
+    return type(request_id) is int and 0 < request_id < row[event_id]
+
+
 class AnswerProjection:
     """Use one exact answer generation throughout a typed response."""
 
@@ -157,8 +169,9 @@ class AnswerProjection:
 
     def answers(self, answer_ids, *, disclose=True):
         missing = answer_ids - self._loaded
-        self._answers.update(current_answers(self.db, missing))
-        self._loaded.update(missing)
+        if missing:
+            self._answers.update(current_answers(self.db, missing))
+            self._loaded.update(missing)
         if disclose:
             self.disclose_loaded(answer_ids)
         return {answer_id: self._answers[answer_id] for answer_id in answer_ids if answer_id in self._answers}
@@ -171,7 +184,8 @@ class AnswerProjection:
         )
 
     def _rows(self, rows, *, action, event_id, disclose):
-        answers = self.answers({row[event_id] for row in rows if row[action] == "decide"}, disclose=disclose)
+        candidates = {row[event_id] for row in rows if row[action] == "decide" and has_request_reference(row, event_id)}
+        answers = self.answers(candidates, disclose=disclose)
         result = []
         for row in rows:
             answer = answers.get(row[event_id]) if row[action] == "decide" else None

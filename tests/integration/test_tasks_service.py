@@ -19978,10 +19978,22 @@ class TasksServiceTest(BackendTestCase):
         runs = self.call(avery, "/api/v1/reports/workers", query_string={"owner": avery_id, "scope": "all"}).json["items"]
         self.assertEqual([f"W-{row['id']}" for row in runs], [private_run, course_run, project_run, project_run])
 
+        self.call(reader, "/api/v1/stats/counts?project=LAB", status=404)
         for client, project, hour, day in ((reader, "T", 1, 2), (reader, None, 2, 3), (avery, None, 3, 4)):
             scope = {"project": project} if project else {}
             for period, expected in (("hour", hour), ("day", day)):
-                stats = self.call(client, "/api/v1/stats", query_string={**scope, "period": period}).json
+                filters = {**scope, "period": period}
+                with patch("tasks_stats.datetime", wraps=datetime) as clock:
+                    clock.now.return_value = now + timedelta(seconds=1)
+                    stats = self.call(client, "/api/v1/stats", query_string=filters).json
+                    counts = self.call(client, "/api/v1/stats/counts", query_string=filters).json
+                self.assertEqual(counts, {
+                    **{key: stats[key] for key in ("period", "project", "from", "to", "recorded_subagent_launches")},
+                    # PostgreSQL SUM(bigint) in full Stats yields a decimal string for other_events.
+                    "activity": {key: int(stats["activity"][key]) for key in (
+                        "events", "completions", "tasknote_events", "task_count", "agent_count", "other_events",
+                    )},
+                })
                 self.assertEqual(stats["recorded_subagent_launches"], expected)
                 # Repeated receipts, linked reviews and private projects must not inflate hours.
                 children = stats["runtime_metrics"]["subagents"]

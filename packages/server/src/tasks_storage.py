@@ -427,6 +427,34 @@ def moved_review_source(db):
     return "events" if isinstance(db, Postgres) else "events INDEXED BY events_goal_occurrence"
 
 
+def _event_index(db, name):
+    return db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'index' AND tbl_name = 'events' AND name = ?", (name,)
+    ).fetchone() is not None
+
+
+def goal_assessment_source(db, alias):
+    # Older read-only ledgers may predate the partial indexes in revision 0015.
+    source = f"events AS {alias}"
+    if isinstance(db, Postgres) or not _metadata(db, "events_goal_assessment", _event_index):
+        return source
+    return source + " INDEXED BY events_goal_assessment"
+
+
+def goal_review_filter(db):
+    # SQLite otherwise visits every log on each anchor. A legacy receipt
+    # can also have a completed run, so match IDs once before ranking.
+    if isinstance(db, Postgres) or not _metadata(db, "events_goal_occurrence", _event_index):
+        return "TRUE"
+    return """events.id IN (
+        SELECT id FROM events INDEXED BY events_goal_occurrence
+        WHERE task_id = anchor.id AND action = 'log' AND json_extract(context, '$.goal_occurrence') IS NOT NULL
+        UNION ALL
+        SELECT completed_event_id FROM goal_outcome_runs
+        WHERE goal_id = subject.goal_id AND completed_at IS NOT NULL
+    )"""
+
+
 def schedule_review_source(db, placeholders):
     """Return the candidate CTEs, event source and selected ticket IDs."""
     if isinstance(db, Postgres):

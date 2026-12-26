@@ -26,6 +26,69 @@ class WaitingOnQueueTest(BackendTestCase):
         ledger.record(db, number, "wait", self.owner_id, "waiting", "Review pending.", dependency, [])
         return number
 
+    def test_board_and_named_owner_lists_match_all_visible_pages(self):
+        with closing(self.board.connect()) as db, tasks_storage.write(db):
+            projects.register(db, "LAB", "Shared", self.peer_id)
+            projects.register(db, "HIDDEN", "Restricted", self.peer_id)
+            ring1.mark_private(db, "HIDDEN", [self.peer_id])
+            for i in range(48):
+                owner = (self.owner_id, self.peer_id, "", self.peer_id)[i % 4]
+                self.wait(db, owner, "Fixture host", project="T" if i % 3 else "LAB")
+                if i % 5 == 0:
+                    self.wait(db, owner, "Hidden detail", "HIDDEN")
+            ledger.create_task_record(db, SimpleNamespace(
+                title="Other state", dri=self.peer_id, project="T", brief="", by=self.owner_id, step="Read.",
+            ), [])
+
+        for flags, scope, expected in (
+            (["--board"], {"scope": "all"}, 48),
+            (["--owner", "@blake"], {"scope": "all", "dri": self.peer_id}, 24),
+            (["--board", "--project", "T"], {"project": "T"}, 32),
+            (["--owner", self.peer_id, "--project", "LAB"], {"project": "LAB", "dri": self.peer_id}, 8),
+            (["--unassigned"], {"scope": "all", "unassigned": "true"}, 12),
+        ):
+            with self.subTest(flags=flags):
+                query = {**scope, "state": "waiting", "limit": 7}
+                keys = []
+                while True:
+                    page = self.board.call(self.owner, "/api/v1/tasks", query_string=query).json
+                    keys.extend(item["key"] for item in page["items"])
+                    if page["next_cursor"] is None:
+                        break
+                    query["before"] = page["next_cursor"]
+                self.assertEqual(len(set(keys)), expected)
+                actions = []
+                code, output, error = self.board.shared_cli(self.owner, "list", "--status", "waiting", *flags, actions=actions)
+                self.assertEqual((code, error), (0, ""))
+                listed = [line.split(" · ")[0] for line in output.splitlines() if line.endswith(" · Review fixture")]
+                self.assertEqual(listed, keys)
+                self.assertEqual(len(listed), expected)
+                self.assertNotIn("Hidden detail", output)
+                self.assertNotIn("HIDDEN-", output)
+                self.assertNotIn("Other state", output)
+                if "--unassigned" not in flags:
+                    self.assertEqual(actions.count("board-tasks"), (expected + 19) // 20)
+                    self.assertIn("All owners and unassigned" if "--board" in flags else "Owner ", output.splitlines()[0])
+        self.board.action(self.owner, "board-tasks", query_string={"state": "waiting", "project": "HIDDEN"}, status=404)
+        self.board.action(self.owner, "board-tasks", status=400)
+
+    def test_board_ready_pages_follow_board_priority_order(self):
+        with closing(self.board.connect()) as db, tasks_storage.write(db):
+            for i in range(42):
+                number = ledger.create_task_record(db, SimpleNamespace(
+                    title="Queued work", dri=self.peer_id if i % 2 else "", project="T",
+                    brief="", by=self.owner_id, step="Review the sample.",
+                ), [])
+                db.execute("UPDATE tasks SET priority = ? WHERE id = ?", (("low", "normal", "high")[i % 3], number))
+        visible = self.board.call(self.owner, "/api/v1/tasks", query_string={
+            "state": "ready", "order": "priority", "scope": "all", "limit": 100,
+        }).json["items"]
+        code, output, error = self.board.shared_cli(self.owner, "list", "--status", "ready", "--board")
+        self.assertEqual((code, error), (0, ""))
+        listed = [line.split(" · ")[0] for line in output.splitlines() if line.endswith(" · Queued work")]
+        self.assertEqual(listed, [row["key"] for row in visible])
+        self.assertEqual(len(set(listed)), 42)
+
     def test_signed_list_fetches_only_one_page_for_last_of_101_recipients(self):
         with closing(self.board.connect()) as db, tasks_storage.write(db):
             projects.register(db, "LAB", "Private fixture", self.peer_id)

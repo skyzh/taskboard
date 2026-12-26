@@ -1201,7 +1201,7 @@ def team_dri_command(board, args):
         label = NEXT_LABELS.get(work["kind"], "Start Ready work")
         reference = f"{work['key']} · {work['run']}" if work["kind"] == "review" else work["key"]
         return f"{label}\n{reference} · {work['title']}\n{task_url(url, work)}"
-    if args.unassigned or args.waiting_on is not None:
+    if args.board or args.owner or args.unassigned or args.waiting_on is not None:
         raise ValueError("A Team DRI token lists its own assigned tickets. Use --status to filter them.")
     if args.status:
         filters["state"] = args.status
@@ -2021,11 +2021,22 @@ def run_shared_action(board, args, context, *, local_dri=None):
     if args.status == "ready":
         filters["order"] = "priority"
     listing = "unassigned-tasks" if args.unassigned else "my-queue"
+    if args.board or args.owner:
+        listing = "board-tasks"
+        if args.owner:
+            filters["dri"] = board.person(args.owner, None, project=filters.get("project"))
     if args.waiting_on is not None:
         filters["waiting_on"] = args.waiting_on
     tasks = list(board.pages(listing, filters))
-    if tasks:
+    if tasks or listing == "board-tasks":
         output = "\n".join(line for task in tasks for line in task_lines(task, url))
+        if listing == "board-tasks":
+            scope = f"Owner {args.owner}" if args.owner else "Board · All owners and unassigned"
+            project = filters.get("project") or "All visible active projects"
+            header = f"{scope} · {project} · {ledger.STATES[args.status]} · {len(tasks)} matching"
+            if not tasks:
+                return with_guidance(header, "Check the selected state, project and owner.")
+            output = header + "\n" + output
         return with_guidance(output, prompts.get("list", "Open a ticket to read its current step and evidence."))
     if args.unassigned:
         return with_guidance("No matching unassigned tasks.", prompts.get(

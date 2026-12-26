@@ -356,7 +356,7 @@ def visible_by_keys(db, keys, base):
     if missing:
         found = _visible_by_keys(db, missing, base)
         cache.update((key, found.get(key)) for key in missing)
-    return {key: cache[key].copy() for key in keys if cache[key] is not None}
+    return {key: VisibleProfile(cache[key]) for key in keys if cache[key] is not None}
 
 
 def _visible_by_keys(db, keys, base):
@@ -393,3 +393,26 @@ def _visible_by_keys(db, keys, base):
             display["avatar_url"] = f"{base}/api/v1/assignee-avatar/{row['subject']}/{row['avatar_digest']}"
         published[key] = display
     return published
+
+
+class VisibleProfile(dict):
+    """Distinguish server-projected people from similarly shaped ticket metadata."""
+
+
+def with_profile_directory(result):
+    """Pack only profiles actually included in the authorized response."""
+    directory = {}
+
+    def pack(value):
+        if isinstance(value, VisibleProfile):
+            key = value["id"]
+            if directory.setdefault(key, value) == value:
+                return key
+            return value
+        if isinstance(value, dict):
+            return {key: pack(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [pack(item) for item in value]
+        return value
+
+    return {**pack(result), "profiles": directory}

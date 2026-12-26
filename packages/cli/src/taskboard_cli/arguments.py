@@ -800,11 +800,14 @@ def arguments(argv=None):
     access.add_argument("--principal", type=nonblank, help="Exact verified principal ID for a grant or revocation.")
     overview = commands.add_parser(
         "list",
-        help="List tasks in your signed-in queue.",
-        description="List tasks in your signed-in queue. Use --unassigned to see tasks that need an owner.",
+        help="List your tasks or choose board, owner or unassigned work.",
+        description="Default to your signed-in queue. With --status, use --board for all visible owners "
+                    "and unassigned tickets or --owner for one person. All matching pages are included.",
     )
     overview.add_argument("--status", choices=STATES)
     assignee = overview.add_mutually_exclusive_group()
+    assignee.add_argument("--board", action="store_true", help="Include all visible owners and unassigned tickets.")
+    assignee.add_argument("--owner", type=nonblank, help="Filter by exact owner handle, name or stable ID.")
     assignee.add_argument("--dri", type=nonblank, help="Confirm your own identity.")
     assignee.add_argument("--unassigned", action="store_true", help="Show tasks that need an owner.")
     overview.add_argument("--waiting-on", type=nonblank, help="Filter the listed tasks by who they are waiting on.")
@@ -1263,6 +1266,8 @@ def arguments(argv=None):
         add_advisory_confirmation(commands.choices[name], "--force-text",
                                   "Confirm saving text longer than the project's recommendation.")
     args = parser.parse_args(argv)
+    if args.command == "list" and (args.board or args.owner) and not args.status:
+        parser.error("Choose one --status when listing the board or a named owner.")
     if args.command == "link-reference" and args.watch and (
         args.release_condition or args.release_action or args.contains_change
     ):

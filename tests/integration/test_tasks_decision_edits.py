@@ -137,6 +137,29 @@ class DecisionBackendTest(fixtures.BackendTestCase):
 
 
 class DecisionEditsTest(DecisionBackendTest):
+    def test_only_replies_to_decisions_load_corrections(self):
+        fixture = self.decision_fixture()
+        key = fixture.decision()
+        fixture.edit(key, 1)
+        with closing(fixture.connect()) as db, patch.object(answers, "current_answers", wraps=answers.current_answers) as load:
+            rows = list(ledger.activity(db, key[1]))
+            unrelated = [
+                {"id": 100 + i, "action": "decide", "context": context}
+                for i, context in enumerate((
+                    "{", "[]", "{}", '{"other":1}', '{"request_event_id":null}', '{"request_event_id":[]}',
+                    '{"request_event_id":true}', '{"request_event_id":0}', '{"request_event_id":999}',
+                ))
+            ]
+            unrelated.append({"id": 200, "action": "log", "context": json.dumps({"request_event_id": key[2]})})
+            projection = answers.AnswerProjection(db)
+            self.assertEqual(projection.events(unrelated), unrelated)
+            load.assert_not_called()
+            answer = projection.events(rows + unrelated)[0]
+            self.assertEqual((answer["note"], json.loads(answer["context"])["choice"]), ("Corrected HTTP answer.", "JSON"))
+            self.assertEqual(projection.task(ledger.get_task(db, key[1]))["note"], answer["note"])
+            load.assert_called_once_with(db, {key[3]})
+            self.assertEqual(projection.generations, {key[3]: 2})
+
     def test_exact_orderings(self):
         if self.postgres_dsn:
             # Native writer transactions require the service's writer bootstrap.
@@ -356,6 +379,7 @@ def replay_http_answer_feeds(test, fixture):
         ("/api/v1/activity", {"action": "decide", "limit": 1}, "id", ""),
         ("/api/v1/outcomes", {"order": "newest", "limit": 1}, "id", ""),
         ("/api/v1/raft/my-queue", {"limit": 1}, "event_id", "JSON · "),
+        ("/api/v1/raft/board-tasks", {"state": "ready", "limit": 1}, "event_id", "JSON · "),
     )
     for path, query, id_field, prefix in fetches:
         with test.subTest(path=path):

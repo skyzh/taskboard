@@ -225,6 +225,28 @@ To turn off future cues for Project T, remove the subscription and check the sav
 
 Both commands should show `Wake subscriptions · T · None`.
 
+## List tickets by state and owner
+
+`./tasks --shared list --status waiting` reads your own queue. Choose one
+of these scopes for other work. Each command follows every matching page.
+
+```sh
+./tasks --shared list --status waiting --board
+./tasks --shared list --status waiting --owner @alex --project T
+./tasks --shared list --status waiting --unassigned
+```
+
+`--board` includes assigned and unassigned tickets in visible active projects.
+`--owner` accepts an exact handle, name or stable ID. Use the ID when names
+are ambiguous. `--unassigned` shows only tickets without an owner. Use
+`--project` to narrow the results. `--dri` still verifies your own identity.
+Local DRIs default to their bound project. Team DRI tokens can list only
+their own assignments.
+
+The signed `board-tasks` read takes one `state`, optional owner ID `dri`, and
+either `scope=all` or a `project` prefix. For another page, pass
+`next_cursor` as `before` with the same filters until the cursor is null.
+
 ## Set up a Waiting and Parked review
 
 When onboarding a DRI, verify that a daily review covers their Waiting and Parked queue. Reuse an existing review or set up one with a clear owner, next run, and wake. Follow the [queue review guide](../../skills/taskboard-setup/references/waiting-and-parked.md) for the signed commands and evidence checks. Preserve saved reminders and Waiting links.
