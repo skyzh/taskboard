@@ -4196,15 +4196,11 @@ class BoardQueries:
         ))"""
         return f"({decision} OR {peer} OR {attention})", (viewer, viewer, viewer, *reminder_clock(pacific_day(ledger.timestamp())))
 
-    def summary_report_candidates(self, current, project, owners, current_work, watch_args, viewer):
-        actionable, action_args = self.summary_actionable(viewer)
+    def summary_rank_sql(self, actionable, owners_sql, current_work):
         ready_peer = self.ready_peer_work("current", "state", "dri")
         priority = ledger.PRIORITY_ORDER_SQL.replace("tasks.priority", "current.priority")
         timestamp = ledger.event_time_sql
-        marks = ", ".join("?" for _ in owners)
-        return self.db.execute(
-            f"""WITH current AS ({current}),
-                    work AS (
+        return f"""work AS (
                         SELECT current.*, {actionable} AS actionable,
                                CASE WHEN state = 'in_progress' THEN 0 WHEN {ready_peer} THEN 1 ELSE 2 END AS bucket,
                                {priority} AS priority_rank,
@@ -4212,7 +4208,7 @@ class BoardQueries:
                                    SELECT {timestamp('progress.at')} FROM events AS progress
                                    WHERE progress.id = ({owner_progress.event_sql(self.db, 'current')})
                                ), '')) AS meaningful_at
-                        FROM current WHERE dri IN ({marks}) AND ({current_work})
+                        FROM current WHERE dri IN ({owners_sql}) AND ({current_work})
                     ), ranked AS (
                         SELECT work.*,
                                ROW_NUMBER() OVER (
@@ -4224,9 +4220,49 @@ class BoardQueries:
                                ) AS action_rank
                         FROM work
                     )
-                SELECT * FROM ranked WHERE bucket_rank <= ? OR (actionable AND action_rank = 1)""",
+                SELECT * FROM ranked WHERE bucket_rank <= ? OR (actionable AND action_rank = 1)"""
+
+    def summary_report_candidates(self, current, project, owners, current_work, watch_args, viewer):
+        actionable, action_args = self.summary_actionable(viewer)
+        marks = ", ".join("?" for _ in owners)
+        ranked = self.summary_rank_sql(actionable, marks, current_work)
+        return self.db.execute(
+            f"WITH current AS ({current}),\n                    {ranked}",
             (project, *action_args, *owners, *watch_args, self.report_preview_limit),
         ).fetchall()
+
+    def fits_public_summary(self, names, view, summary_view, before, limit, hide_requests,
+                            personal_owner, owner, watcher, viewer):
+        return (
+            tasks_storage.share_summary_previews(self.db) and self.public_reader and self.principal is None
+            and view == summary_view == "active" and before is None and limit is not None
+            and not hide_requests and personal_owner is None and owner is None and watcher is None
+            and viewer is None and self.report_preview_limit == 3 and len(names) <= limit
+        )
+
+    def roster_summary_rows(self, statement, page, parameters, ready_peer):
+        # Reuse the materialized current rows for previews. Keep owners with no preview.
+        ranked = self.summary_rank_sql(
+            "FALSE", "SELECT dri FROM page_rows WHERE task_count > 0", f"state = 'in_progress' OR {ready_peer}",
+        )
+        cursor = self.db.execute(
+            f"""{statement}, page_rows AS MATERIALIZED ({page}), previews AS (WITH {ranked})
+                SELECT page_rows.*, NULL AS preview_start, previews.* FROM page_rows
+                LEFT JOIN previews ON previews.dri = page_rows.dri ORDER BY page_rows.dri""",
+            (*parameters, self.report_preview_limit),
+        )
+        # Both halves contain dri. Split by position before mapping either half by name.
+        columns = [column[0] for column in cursor.description]
+        split = columns.index("preview_start")
+        rows, previews = [], {}
+        for item in cursor:
+            person = item["dri"]
+            if person not in previews:
+                rows.append(dict(zip(columns[:split], item[:split])))
+                previews[person] = []
+            if item[split + 1] is not None:
+                previews[person].append(dict(zip(columns[split + 1:], item[split + 1:])))
+        return rows, previews
 
     @staticmethod
     def summary_ranked_rows(rows, tasks):
@@ -4584,11 +4620,16 @@ class BoardQueries:
             activity_args = (human_cutoff,)
             if view == "active":
                 view_filter += " AND summary_activity_recent"
+        # Only Project T has a resolved roster bounding every owner before ranking.
+        share_current = roster and self.fits_public_summary(
+            names, view, summary_view, before, limit, hide_requests, personal_owner, owner, watcher, viewer,
+        )
         rollup_current = f"current AS ({current})"
         if summary_view == "active" and not watcher and tasks_storage.narrow_rollup(self.db, view):
-            # Task hydration still reads the full rows for the selected owners.
+            # A shared preview needs complete task rows. Other reads hydrate selected owners later.
+            columns = "*" if share_current else "id, dri, state, display_state, at, context, waiting_on, project_prefix"
             rollup_current = f"""current AS MATERIALIZED (
-                SELECT id, dri, state, display_state, at, context, waiting_on, project_prefix
+                SELECT {columns}
                 FROM ({current}){tasks_storage.active_rollup_filter(self.db)}
             )"""
         if timing is not None:
@@ -4666,15 +4707,20 @@ class BoardQueries:
                      SELECT summary.*, ({rank}) || dri AS cursor {activity_fields}
                      FROM summary {activity_join}
                  )
-            SELECT * FROM ordered WHERE {order} > ?{view_filter}{owner_filter}{roster_filter}
+            """
+        page_sql = f"""SELECT * FROM ordered WHERE {order} > ?{view_filter}{owner_filter}{roster_filter}
             ORDER BY {order} {paging}
             """
         parameters = (project, project, *watch_args, *watch_args, *summary_args, *owner_args, *recent_args, *goal_args,
                       *rank_args, *activity_args, before or "", *filter_args, *owner_filter_args, *roster_args,
                       *paging_args)
-        rows = tasks_storage.summary_rows(
-            self.db, statement, parameters, prepare=summary_view == "active" and not watcher and not roster,
-        )
+        previews = None
+        if share_current:
+            rows, previews = self.roster_summary_rows(statement, page_sql, parameters, ready_peer)
+        else:
+            rows = tasks_storage.summary_rows(
+                self.db, statement + page_sql, parameters, prepare=summary_view == "active" and not watcher and not roster,
+            )
         if timing is not None:
             timing.add("owner", started)
 
@@ -4724,9 +4770,12 @@ class BoardQueries:
                     preview_work = f"(state = 'in_progress' OR {ready_peer})"
                 if timing is not None:
                     started = timing.begin()
-                candidates = self.summary_report_candidates(
-                    current, project, active_people, preview_work, watch_args, viewer,
-                )
+                if previews is None:
+                    candidates = self.summary_report_candidates(
+                        current, project, active_people, preview_work, watch_args, viewer,
+                    )
+                else:
+                    candidates = [item for person in active_people for item in previews[person]]
                 if timing is not None:
                     timing.add("rank", started)
                 tasks = self.report_task_rows(candidates, answer_projection=answer_projection, disclose_answers=False,
