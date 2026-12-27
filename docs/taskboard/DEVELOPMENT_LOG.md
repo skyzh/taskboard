@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 27, 00:00–06:00 UTC · Stats.** Ticket flow now finds each ticket’s first creation event once per query. This avoids repeated scans on SQLite 3.46.1 when the action index was created last. Sparse windows can cost a few milliseconds more. Verify day and week timings after rollout. No schema or settings changes.
+
 - **December 27, 00:00–06:00 UTC · Inbox delivery.** The sender checks which ticket states a recipient owns before reading those queues. Disposable tests showed lower CPU on quiet boards and a small extra cost when every state was present. Compare delivery timing, CPU and duplicate receipts under normal traffic after rollout. The one-minute safety check, permission checks and settings are unchanged.
 
 - **December 26, 18:00–24:00 UTC · Ask capacity.** The meter shows used points and the limit. Show more and Show less remember each viewer’s choice in this browser separately by project and list. Check Reports and Inbox with over-capacity Asks, reload and try both controls by keyboard. If storage is blocked the controls still work until reload. No server or scoring changes.

@@ -631,7 +631,7 @@ def ticket_flow(db, scope, context, bounds, first, width, count, totals, by_owne
     closed = closure_sql(context)
     rows = db.execute(
         f"""
-        WITH selected AS ({selection}), recent AS (
+        WITH selected AS ({selection}), first_adds AS ({FIRST_ADDS}), recent AS (
             SELECT events.id, task_id, action FROM events JOIN selected ON selected.id = events.task_id
             WHERE at >= ? AND at < ? AND (action IN ('add', 'done') OR {closed})
         ), completions AS (
@@ -649,9 +649,8 @@ def ticket_flow(db, scope, context, bounds, first, width, count, totals, by_owne
                     WHEN action = 'transfer' THEN 'reopen' ELSE action END AS stage
         FROM relevant JOIN events ON events.id = relevant.id JOIN selected ON selected.id = events.task_id
         LEFT JOIN board_principals owner ON owner.ledger_key = selected.dri
-        WHERE action <> 'add' OR events.id = (
-            SELECT MIN(original.id) FROM events original WHERE original.task_id = events.task_id AND original.action = 'add'
-        )
+        -- Compute first adds once. A correlated MIN can rescan every add per ticket.
+        WHERE action <> 'add' OR events.id IN (SELECT id FROM first_adds)
         ORDER BY selected.id, events.id
         """, (*params, *bounds),
     )
