@@ -223,6 +223,7 @@ class OIDCTest(unittest.TestCase):
         visitor = self.app.test_client()
         self.assertEqual(self.call(visitor, "/api/v1/session").json,
                          {"actor": None, "sign_in_available": True, "sign_in_provider": "oidc"})
+        self.assertNotIn("viewer_revision", self.call(visitor, "/api/v1/session?revision=true").json)
         self.call(visitor, "/healthz")
         for path in ("/api/v1/overview", "/api/v1/tasks", "/api/v1/stats", "/api/v1/revision",
                      "/api/v1/reports", "/api/v1/assignees", "/api/v1/notifications/inbox",
@@ -234,6 +235,8 @@ class OIDCTest(unittest.TestCase):
         self.provider.subject = "fixture-one"
         self.sign_in(visitor)
         self.assertEqual((self.actor(visitor)["id"], self.actor(visitor)["name"]), (self.one, "Same Name"))
+        self.assertEqual(self.call(visitor, "/api/v1/session?revision=true").json["viewer_revision"],
+                         self.call(visitor, "/api/v1/revision?viewer=true").json["viewer_revision"])
         self.call(visitor, "/api/v1/tasks")
         self.call(visitor, "/api/v1/raft/context", 404)
         self.provider.subject = "fixture-two"

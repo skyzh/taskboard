@@ -425,7 +425,9 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const requestedReportsProject = reportsParams?.get('project')
   const requestedAssigneeView = reportsParams?.get('view')
   const hideReportRequests = reportsParams?.get('hide_requests') === 'true'
-  const sessionResource = useResource('/session')
+  const [sessionPath] = useState(() => !preview && (reportsParams || taskAnchor === 'stats')
+    ? '/session?revision=true' : '/session')
+  const sessionResource = useResource(sessionPath)
   const canWatch = ['human', 'agent'].includes(sessionResource.data?.actor?.kind)
   const legacyGoalActivity = requestedAssigneeView === 'goal-activity'
   const askPreview = usePersonalOption('needs-you-ask-preview', sessionResource.data?.actor?.id, true)
@@ -469,6 +471,8 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const [waitingLabel, setWaitingLabel] = useState('')
   const [appliedQueueLink, setAppliedQueueLink] = useState(null)
   const [revision, setRevision] = useState(0)
+  const [initialConfirmed, setInitialConfirmed] = useState(false)
+  const contentRevision = initialConfirmed && revision === 1 ? 0 : revision
   const [connection, setConnection] = useState({ stale: false })
   const syncState = useBoardUpdateState(connection)
   const revisionWatcher = useRef(null)
@@ -789,7 +793,13 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   useEffect(() => watchFrontendBuild(setUpdateAvailable, { interval: fastRefresh ? 5_000 : 60_000 }), [fastRefresh])
   useEffect(() => {
     if ((!hasSession && !sessionUnavailable) || preview) return
-    const watcher = watchBoardRevision(refresh, updateConnection, {
+    const watcher = watchBoardRevision(confirmed => {
+      // Stats and Team start after the session snapshot. Earlier reads such as
+      // the project directory still need their first confirmation.
+      if (confirmed) setInitialConfirmed(true)
+      refresh()
+    }, updateConnection, {
+      sessionRevision: sessionResource.data?.viewer_revision,
       interval: refreshInterval,
       websocket: fastRefresh && websocket,
     })
@@ -798,7 +808,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
       revisionWatcher.current = null
       watcher.stop()
     }
-  }, [hasSession, sessionUnavailable, preview, refresh, updateConnection, websocket, fastRefresh, refreshInterval])
+  }, [hasSession, sessionUnavailable, sessionResource.data?.viewer_revision, preview, refresh, updateConnection, websocket, fastRefresh, refreshInterval])
   function retryBoard() {
     if (sessionUnavailable) sessionResource.retry()
     revisionWatcher.current?.retry()
@@ -811,7 +821,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
     ? queryPath('/assignee', { owner, ...projectFilters(projectRead) }) : null, revision)
   const statsProject = scope === 'all' ? undefined : scope
   const statsResource = useStatsResource(view === 'stats' && !projectUnavailable && !scopePending
-    ? queryPath('/stats', { period: statsPeriod, project: statsProject, readings: 'summary' }) : null, revision)
+    ? queryPath('/stats', { period: statsPeriod, project: statsProject, readings: 'summary' }) : null, contentRevision, sessionResource.pending)
   const assignee = assigneeResource.data
   const assigneeSection = params.get('section')
   const assigneeSections = assignee ? assigneeReportSections(assignee, {
@@ -1084,7 +1094,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
                 status={reportsParams.get('status')} sort={reportsParams.get('sort')} detailContext={taskContext} signedIn={verified && !preview}
                 onFilter={href => writeFilterFragment(href.slice(1), false)} />
               : <>
-                <Reports showAskPreview={showAskPreview} previewLimit={previewLimit} navigation={activeChild === 'summary' ? reportNav : null} team={reportPage} onAccessBlocked={setReportsBlocked} onOtherRequests={setOtherRequests} sharedRequests={showRequests ? sharedRequests : undefined} revision={revision} project={projectsPending ? undefined : project}
+                <Reports showAskPreview={showAskPreview} previewLimit={previewLimit} navigation={activeChild === 'summary' ? reportNav : null} team={reportPage} onAccessBlocked={setReportsBlocked} onOtherRequests={setOtherRequests} sharedRequests={showRequests ? sharedRequests : undefined} revision={contentRevision} project={projectsPending ? undefined : project}
                 assigneeView={assigneeView}
                 onAssigneeViewChange={value => writeFilterFragment(
                   reportFragment(allProjectRead ? 'all' : project, value, requestedReportsProject ? null : defaultProject, hideReportRequests),

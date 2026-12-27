@@ -67,7 +67,8 @@ export async function request(path, { signal, cache, body, method = body ? 'POST
       if (error.code === 'TEXT_LENGTH_CONFIRMATION_REQUIRED' && Number.isSafeInteger(data.limit) && data.limit > 0) {
         error.limit = data.limit
       }
-      if (!mutation && isBackendError(error) && (!localErrorCode || error.code !== localErrorCode) && path !== '/revision' && path !== '/frontend-build') {
+      if (!mutation && isBackendError(error) && (!localErrorCode || error.code !== localErrorCode)
+        && path.split('?')[0] !== '/revision' && path !== '/frontend-build') {
         boardReads.dispatchEvent(new Event('backend-error'))
       }
       throw error
@@ -159,7 +160,7 @@ export function revisionInterval(reportTab, fastRefresh) {
   return ['summary', 'team-overview', 'home'].includes(reportTab) ? 10_000 : 60_000
 }
 
-export function watchBoardRevision(onChange, onStatus, { websocket = false, interval = 5_000 } = {}) {
+export function watchBoardRevision(onChange, onStatus, { websocket = false, interval = 5_000, sessionRevision } = {}) {
   let previous
   let confirmedAt = -Infinity
   let unavailable = false
@@ -170,10 +171,14 @@ export function watchBoardRevision(onChange, onStatus, { websocket = false, inte
   let foreground = false
   let lastPoll = -Infinity
 
-  function observed(revision, source, refresh = false) {
+  function observed(revision, source, refresh = false, viewerRevision) {
     if (typeof revision !== 'string') throw new Error('The server did not return a revision.')
     if (source === 'socket' && backendUnavailable) return
-    if (previous !== revision || unavailable || refresh) onChange()
+    if (previous !== revision || unavailable || refresh) {
+      const confirmed = previous === undefined && !unavailable && !refresh &&
+        Boolean(sessionRevision) && sessionRevision === viewerRevision
+      onChange(confirmed)
+    }
     if (backendUnavailable || refresh) boardReads.dispatchEvent(new Event('recover'))
     previous = revision
     unavailable = false
@@ -191,9 +196,10 @@ export function watchBoardRevision(onChange, onStatus, { websocket = false, inte
     lastPoll = Date.now()
     onStatus?.({ checking: true })
     try {
-      const { revision } = await request('/revision', { signal: controller.signal })
+      const path = previous === undefined && sessionRevision ? '/revision?viewer=true' : '/revision'
+      const { revision, viewer_revision } = await request(path, { signal: controller.signal })
       if (controller.signal.aborted) return
-      observed(revision, 'poll', refresh)
+      observed(revision, 'poll', refresh, viewer_revision)
     } catch (error) {
       if (!controller.signal.aborted) {
         unavailable = true

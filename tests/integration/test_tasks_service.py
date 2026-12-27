@@ -302,6 +302,23 @@ class TasksServiceTest(BackendTestCase):
         with closing(self.connect()) as db, write(db):
             return record(db, resolve(db, ticket), "wait", owner, "waiting", note, recipient, [])
 
+    def test_session_revision_is_opt_in_and_bound_to_the_reader(self):
+        app = self.app(portal_reader=True)
+        owner, _ = self.login(app, "Avery")
+        other, _ = self.login(app, "Blake")
+        public = app.test_client()
+        tokens = set()
+        for reader in (owner, other, public):
+            self.assertNotIn("viewer_revision", self.call(reader, "/api/v1/session").json)
+            first = self.call(reader, "/api/v1/session?revision=true").json["viewer_revision"]
+            check = self.call(reader, "/api/v1/revision?viewer=true").json
+            self.assertEqual(check.pop("viewer_revision"), first)
+            self.assertEqual(check, self.call(reader, "/api/v1/revision").json)
+            tokens.add(first)
+        self.assertEqual(len(tokens), 3)
+        self.action(owner, "create-task", {"title": "New event", "step": "Check the board."})
+        self.assertNotIn(self.call(public, "/api/v1/revision?viewer=true").json["viewer_revision"], tokens)
+
     def test_signed_activity_deletion_keeps_chronology_workflow_and_exact_retry(self):
         self.replay_activity_deletion(self.app(portal_reader=True), self.connect)
 

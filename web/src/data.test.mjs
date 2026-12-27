@@ -16,6 +16,33 @@ test('signs out through the mounted same-origin POST and requires confirmation',
   assert.equal(statuses.length, 0)
 })
 
+test('only a matching first poll confirms reads started after the session', async t => {
+  const saved = { document: globalThis.document, fetch: globalThis.fetch, window: globalThis.window }
+  t.after(() => Object.assign(globalThis, saved))
+  let tick
+  globalThis.document = { visibilityState: 'visible', hasFocus: () => true, addEventListener() {}, removeEventListener() {} }
+  globalThis.window = { setInterval(callback) { tick = callback; return 1 }, clearInterval() {}, addEventListener() {}, removeEventListener() {} }
+  for (const token of ['same', 'changed', undefined, null]) {
+    const confirmations = []
+    let polls = 0
+    globalThis.fetch = async path => {
+      polls++
+      assert.equal(path, polls === 1 || (token === null && polls === 2) ? './api/v1/revision?viewer=true' : './api/v1/revision')
+      if (token === null && polls === 1) throw new Error('offline')
+      return Response.json({ revision: String(polls), viewer_revision: polls === 1 ? token : 'same' })
+    }
+    const watcher = watchBoardRevision(match => confirmations.push(match), undefined, { sessionRevision: 'same' })
+    try {
+      await new Promise(setImmediate)
+      await tick()
+      await watcher.retry()
+      assert.deepEqual(confirmations, token === null ? [false, false] : [token === 'same', false, false])
+    } finally {
+      watcher.stop()
+    }
+  }
+})
+
 test('keeps the previous board while disconnected and refreshes on recovery', async () => {
   const host = { document: globalThis.document, fetch: globalThis.fetch, window: globalThis.window }
   let tick

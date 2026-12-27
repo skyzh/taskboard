@@ -12,6 +12,8 @@ Update this log at each development handoff with the verified result, any open i
 
 - **December 26, 18:00–24:00 UTC · Ask and FYI rows.** Reports → Needs you and Compact Inbox show the ticket title first and the question or FYI in muted text below. Each fits one line. Personal Ask and Decision tags appear with the request metadata. Open the request to read the full text. Check a mixed queue on phone and desktop, including urgent FYIs when the service supplies urgency. Only Asks consume capacity. No frontend settings change is required.
 
+- **December 26, 18:00–24:00 UTC · Stats and Team startup.** Open either page for one project or All and check that unchanged data loads once. A change between sign-in and the first poll still refreshes the view. The browser requests an optional reader-specific revision. Existing clients and saved settings need no changes.
+
 - **December 26, 12:00–18:00 UTC · Project creation grants.** Service migrations install the grants table after the principal records on SQLite and PostgreSQL. Tests cover interrupted upgrades, retries and snapshot imports. If expected grants are missing, stop before writable startup, upgrade or import and [verify the source](operators/DATABASE-MIGRATIONS.md#verify-project-creation-grants). Creating an empty table cannot restore lost permissions.
 
 - **December 26, 12:00–18:00 UTC · Goal Review receipts.** SQLite and PostgreSQL now install the receipt table during service migration. Focused checks cover rollback, signed retries and importing older Reviews. If the table is missing but the upgrade marker remains, stop before writable startup or import and [verify the ledger](operators/DATABASE-MIGRATIONS.md#verify-older-goal-reviews). Recreating the table can leave earlier links missing.
