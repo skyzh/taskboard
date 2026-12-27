@@ -17,6 +17,8 @@ PROJECT = "goal_outcomes_project"
 COMPLETION = "goal_outcome_runs_completion"
 NOTICE = "notification_log_recipient"
 WAKE = "wake_log_recipient"
+READY_MATCH = "inbox_wake_members_ready_match"
+GOAL_MATCH = "inbox_wake_members_goal_match"
 HISTORY = "inbox_wake_members_recipient_history"
 RECEIPT = "inbox_wake_members_receipt"
 STAGE = "knowledge_stage_source"
@@ -31,7 +33,7 @@ SCOPE = "reports_presence_project"
 PUBLICATION = "knowledge_publication_order"
 INDEXES = (
     PUBLICATION, EXPIRY, SCOPE, PROVIDER, GOAL_WATCH, PROJECT, COMPLETION, NOTICE, WAKE, STAGE, RECURRING,
-    MAINTENANCE, ALIAS, FIFO, RECEIPT, HISTORY,
+    MAINTENANCE, ALIAS, FIFO, RECEIPT, HISTORY, READY_MATCH, GOAL_MATCH,
 )
 
 
@@ -100,6 +102,10 @@ class GoalIndexTest(fixture.BackendTestCase):
 
     def test_recipient_indexes_are_preserved_or_installed_only_on_upgrade(self):
         self.check_upgrade((NOTICE, WAKE), "(recipient, source_event_id DESC)")
+
+    def test_ready_and_goal_matching_indexes(self):
+        self.check_upgrade((READY_MATCH,), "(recipient, source_event_id, cue_kind)")
+        self.check_upgrade((GOAL_MATCH,), "(recipient, task_id, cue_key)")
 
     def test_recipient_history_lookup(self):
         keys = "(recipient, project, observed_at, id)"
@@ -248,6 +254,10 @@ class GoalIndexTest(fixture.BackendTestCase):
             (RECEIPT, "inbox_wake_members (receipt_ref, recipient, source_event_id DESC)"),
             (RECEIPT, "inbox_wake_members (receipt_ref, recipient, source_event_id) WHERE source_event_id IS NOT NULL"),
             (RECEIPT, "events (id)"),
+            (READY_MATCH, "tasks (id)"),
+            (READY_MATCH, "inbox_wake_members (source_event_id, recipient, cue_kind)"),
+            (GOAL_MATCH, "tasks (id)"),
+            (GOAL_MATCH, "inbox_wake_members (recipient, task_id, cue_key) WHERE task_id > 0"),
             (HISTORY, "events (id)"),
             (HISTORY, "inbox_wake_members (project, recipient, observed_at, id)"),
             (HISTORY, "inbox_wake_members (recipient, project, observed_at, id) WHERE project IS NOT NULL"),
