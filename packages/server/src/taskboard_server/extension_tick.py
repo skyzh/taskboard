@@ -50,6 +50,10 @@ def main(*, after_refresh=None):
                 budget = ScheduledReadBudget(db, token=token)
                 report = refresh(db, GitHubReader(transport=budget.send, token=token), configured,
                                  release_source=args.active_release, board_url=url, require_reads=budget.require, report_coverage=True)
+                coverage = report["merge_coverage"]
+                report["merge_discovery_warning"] = (
+                    "stale" if coverage["stale"] else "unknown_age" if coverage["unknown_age"] else None
+                )
                 if after_refresh and not report["errors"] and not report.get("deferred"):
                     report["main_ci"] = after_refresh(db, configured, budget, url)
     except (OSError, RuntimeError, ValueError) as error:

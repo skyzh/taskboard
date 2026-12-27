@@ -70,6 +70,14 @@ Monitor the scheduled JSON report's `merge_coverage` even on successful
 passes. It counts unresolved links, never-checked links and links stale for
 at least one hour. `oldest_seconds` measures time since the last successful
 check or the first recorded link. `unknown_age` counts missing timestamps.
+When coverage is available, `merge_discovery_warning` is `stale` if any
+unresolved source has gone at least an hour without a successful
+check, `unknown_age` if only missing
+timestamps warrant attention, and `null` otherwise. Check both counts in
+`merge_coverage` when they coexist. This warning describes polling gaps.
+It cannot establish that a merge was missed. The separate `merge_audit`
+checks merges observed during the pass. These diagnostics leave the exit code unchanged.
+
 A growing backlog calls for investigation. A recorded merge alone does
 not prove that an eligible watcher received it.
 
