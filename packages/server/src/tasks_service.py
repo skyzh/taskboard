@@ -361,7 +361,6 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         db.execute("UPDATE taskboard_writer SET schema_version = 1 WHERE id = 1")
     else:
         ledger.ensure_record_kind(db)
-        db.execute(watches.GOAL_WATCH_SCHEMA)
         historical_activity.ensure_schema(db, versioned=True)
         db.execute(activity_deletions.SCHEMA)
         profiles.ensure_principals(db, versioned=True)
@@ -919,6 +918,7 @@ def create_app(
         review_receipts.install(connection)
         connection.execute(ticket_fields.SCHEMA)
         connection.execute(watches.TICKET_TABLE)
+        connection.execute(watches.GOAL_WATCH_SCHEMA)
         connection.execute(watches.REFERENCE_SCHEMA)
         connection.execute(watches.LINK_EXCLUSIONS_SCHEMA)
         connection.execute(workers.SCHEMA[0])

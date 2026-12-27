@@ -32,7 +32,8 @@ from taskboard_server.migrations.merge_queue import (
 from taskboard_server.migrations.settings import bootstrap_settings, require_settings
 from tasks_api_usage import TABLE as API_USAGE_TABLE
 from tasks_recurring import RETIREMENT_SCHEMA
-from tasks_storage import Postgres, PostgresUnavailable, SCHEMA_REVISION_TABLE, open_sqlite, postgres_disconnected
+from tasks_storage import Postgres, PostgresUnavailable, SCHEMA_REVISION_TABLE, open_sqlite, postgres_ddl, postgres_disconnected
+from watches import GOAL_WATCH_SCHEMA
 
 
 PROFILE_BASELINE = "0001_profiles_baseline"
@@ -1271,6 +1272,10 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
                 admin_grants.install(connection.connection.driver_connection)
                 publishing_instructions.install(connection.connection.driver_connection)
                 review_receipts.install(connection.connection.driver_connection)
+            # Goal subscriptions first shipped independently of revision stamps.
+            # Keep service bootstrap empty on first use, before the watcher index.
+            connection.exec_driver_sql(postgres_ddl(GOAL_WATCH_SCHEMA) if connection.dialect.name == "postgresql"
+                                       else GOAL_WATCH_SCHEMA)
             if install_fields:
                 field_receipts.install(connection)
             reference_storage.install(connection, fresh=new, add_icon=add_icon)

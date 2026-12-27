@@ -2314,8 +2314,7 @@ def ensure_schema(db, *, seed_legacy_project=True, versioned=False):
         db.execute(sql)
     if not versioned:
         workers.ensure_runtime_schema(db)
-    db.execute(watches.GOAL_WATCH_SCHEMA)
-    if not versioned:
+        db.execute(watches.GOAL_WATCH_SCHEMA)
         watches.ensure_local_ticket_columns(db)
         if "icon" not in tasks_storage.table_columns(db, "task_references"):
             db.execute("ALTER TABLE task_references ADD COLUMN icon TEXT")

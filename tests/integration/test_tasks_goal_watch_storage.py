@@ -2,6 +2,9 @@
 
 from contextlib import closing
 
+from unittest.mock import patch
+
+from taskboard_server import migrate
 import tasks_core as ledger
 from tasks_projects import resolve
 from tasks_storage import write
@@ -55,6 +58,25 @@ class GoalWatchStorageTest(fixture.BackendTestCase):
             self.assertTrue(watches.set_watch_mode(db, task, viewer_id, watches.INBOX_ONLY, scope="goal"))
             self.assertEqual(tuple(db.execute("SELECT * FROM task_watches").fetchone()), legacy_watch)
             self.assertEqual(tuple(db.execute("SELECT * FROM watched_fyi_receipts").fetchone()), legacy_ack)
+
+    def test_goal_watch_install_rolls_back_with_its_index(self):
+        board = self.board
+        board.app()
+        with closing(board.connect()) as db, write(db):
+            db.execute("DROP TABLE goal_watches")
+        install = migrate.install_ledger_indexes
+
+        def fail(connection, statements):
+            install(connection, statements)
+            self.assertEqual(migrate.missing_ledger_indexes(connection), [])
+            raise RuntimeError("after Goal watch installation")
+
+        with patch.object(migrate, "install_ledger_indexes", fail), self.assertRaisesRegex(RuntimeError, "after Goal"):
+            board.app(schema_operation="upgrade")
+        with closing(board.connect()) as db:
+            self.assertFalse(watches.has_table(db, "goal_watches"))
+        board.app()
+        board.app(schema_operation="check")
 
     def test_goal_modes_reset_only_the_cursor_for_a_reenabled_destination(self):
         board = self.board

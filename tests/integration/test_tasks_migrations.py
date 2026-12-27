@@ -2390,6 +2390,7 @@ class VersionedProfileMigrationTest(unittest.TestCase):
                 tasks_core.ensure_schema(db, versioned=versioned)
                 self.assertEqual(bool(db.execute("PRAGMA table_info(recurring_review_retirements)").fetchall()), not versioned)
                 self.assertEqual(bool(db.execute("PRAGMA table_info(task_tags)").fetchall()), not versioned)
+                self.assertEqual(bool(db.execute("PRAGMA table_info(goal_watches)").fetchall()), not versioned)
                 self.assertEqual(bool(db.execute("PRAGMA table_info(project_maintenance)").fetchall()), not versioned)
                 names = {row["name"] for row in db.execute("PRAGMA index_list(events)")}
                 self.assertEqual("events_backfill_key" in names, not versioned)
