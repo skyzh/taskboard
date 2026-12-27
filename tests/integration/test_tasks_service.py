@@ -529,17 +529,78 @@ class TasksServiceTest(BackendTestCase):
             with patch.object(runtime, "project_agents", wraps=runtime.project_agents) as lookup:
                 data = self.call(client, url).get_json()
                 self.assertEqual(lookup.call_count, expected)
-                return data["runtime_timeline"]["agents"], data["reporter_health"]["reporters"]
+                # Interval endpoints follow the clock independently on each request.
+                return ([row["id"] for row in data["runtime_timeline"]["agents"]],
+                        [(row["id"], row["freshness"]) for row in data["reporter_health"]["reporters"]])
 
-        expected = 2 if self.postgres_dsn else 1
-        self.assertEqual(read(public, path, expected), ([], []))
+        self.assertEqual(read(public, path, 1), ([], []))
         signed, owner = self.login(app, "Avery")
-        agents, reporters = read(public, path, expected)
-        self.assertEqual([row["id"] for row in agents], [owner])
-        self.assertEqual([(row["id"], row["freshness"]) for row in reporters], [(owner, "no_samples")])
+        expected = ([owner], [(owner, "no_samples")])
+        self.assertEqual(read(public, path, 1), expected)
         read(signed, path, 2)
         read(public, path.replace("day", "hour"), 2)
         read(public, path.replace("&readings=summary", ""), 2)
+
+        if self.postgres_dsn:
+            # Exercise the route with real transaction settings, including safe but
+            # unsupported modes. Only the service's normal snapshot may opt in.
+            @contextmanager
+            def read_in_mode(db):
+                with db.connection.transaction():
+                    db.execute("SET TRANSACTION ISOLATION LEVEL " + mode)
+                    yield db
+
+            for mode, calls in (
+                ("REPEATABLE READ READ ONLY", 1),
+                ("READ COMMITTED READ ONLY", 2),
+                ("READ COMMITTED READ WRITE", 2),
+                ("REPEATABLE READ READ WRITE", 2),
+                ("SERIALIZABLE READ ONLY", 2),
+            ):
+                with self.subTest(mode=mode), patch.object(Postgres, "read", read_in_mode):
+                    self.assertEqual(read(public, path, calls), expected)
+
+    def test_stats_roster_expires_after_grant_revocation_between_reads(self):
+        import tasks_runtime_observations as runtime
+        from tasks_storage import reuse_stats_agents
+
+        pool = None
+        if self.postgres_dsn:
+            from taskboard_server.postgres_runtime import PostgresRuntime
+
+            pool = PostgresRuntime(self.postgres_dsn)
+            self.addCleanup(pool.close)
+        subject = self.provider.people["Avery"]["sub"]
+        app = self.app(portal_reader=True, runtime_enrollments={"T": {subject}}, postgres_runtime=pool)
+        public = app.test_client()
+        _, owner = self.login(app, "Avery")
+
+        def roster():
+            data = self.call(public, "/api/v1/stats?project=T&period=day&readings=summary").get_json()
+            return ([row["id"] for row in data["runtime_timeline"]["agents"]],
+                    [row["id"] for row in data["reporter_health"]["reporters"]])
+
+        with closing(self.connect()) as db:
+            self.assertFalse(reuse_stats_agents(db))
+            if self.postgres_dsn:
+                with db.connection.transaction():
+                    self.assertFalse(reuse_stats_agents(db))
+            else:
+                db.execute("PRAGMA journal_mode=WAL")
+            self.assertEqual(roster(), ([], []))
+            with write(db):
+                db.execute("INSERT INTO project_owner_grants(project, principal) VALUES ('T', ?)", (owner,))
+
+            health = runtime.reporter_health
+
+            def revoke_before_health(*args, **kwargs):
+                with write(db):
+                    db.execute("DELETE FROM project_owner_grants WHERE project = 'T' AND principal = ?", (owner,))
+                return health(*args, **kwargs)
+
+            with patch.object(runtime, "reporter_health", revoke_before_health):
+                self.assertEqual(roster(), ([owner], [owner]))
+            self.assertEqual(roster(), ([], []))
 
     def test_runtime_pilot_uses_signed_project_scoped_observations(self):
         self.replay_runtime_pilot(self.app, self.connect)
