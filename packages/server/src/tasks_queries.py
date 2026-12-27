@@ -2,7 +2,6 @@
 
 import json
 import re
-import sqlite3
 from collections import deque
 from contextlib import closing, nullcontext
 from datetime import datetime, timedelta, timezone
@@ -4235,7 +4234,7 @@ class BoardQueries:
     def fits_public_summary(self, names, view, summary_view, before, limit, hide_requests,
                             personal_owner, owner, watcher, viewer):
         return (
-            isinstance(self.db, sqlite3.Connection) and self.public_reader and self.principal is None
+            tasks_storage.share_summary_previews(self.db) and self.public_reader and self.principal is None
             and view == summary_view == "active" and before is None and limit is not None
             and not hide_requests and personal_owner is None and owner is None and watcher is None
             and viewer is None and self.report_preview_limit == 3 and len(names) <= limit

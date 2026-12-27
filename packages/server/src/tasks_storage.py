@@ -573,6 +573,10 @@ def summary_human_activity_sql(db):
     """
 
 
+def share_summary_previews(db):
+    return isinstance(db, sqlite3.Connection)
+
+
 def summary_rows(db, statement, parameters, *, prepare):
     if prepare and isinstance(db, Postgres) and getattr(db, "release", None) is not None:
         return db.prepared_read(statement, parameters)
