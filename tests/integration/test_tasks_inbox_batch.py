@@ -35,6 +35,8 @@ import test_tasks_service as service
 
 class InboxBatchTest(service.BackendTestCase):
     sqlite_only = {
+        "test_wake_counters_leave_shared_reads_and_cold_delivery_unchanged":
+            "Compares two native sender runs with independent SQLite boards and journals.",
         "test_no_board_presence_on_empty_full_and_skipped_polls_then_cold_wake":
             "Runs a file-backed SQLite sender against its locked journal.",
         "test_scope_resumes_after_marker_removal_without_ledger_change":
@@ -630,6 +632,64 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertEqual(samples, [(80, False), (90, False), (100, False), (110, False), (110, True)])
         self.assertEqual(len(self.wire), 1)
         self.assertGreater(counts.snapshot()["events"]["skips"], 0)
+
+    def test_wake_counters_leave_shared_reads_and_cold_delivery_unchanged(self):
+        def replay(fixture, counts):
+            origin = fixture.now = int(fixture.now // 60) * 60
+            clock = lambda: fixture.now
+            server = fixture.identity.server_id
+            enrollment = Enrollment(fixture.identity.subject, fixture.scope.project, fixture.state,
+                                    "fixture-client", None, True, True, board_wide=True, app_delivery="wake")
+            schedule = SenderSchedule(10, clock=clock, wall=clock, counts=counts)
+            presence = operator.BoardPresence(server, "sender", "fixture", counts=counts, clock=clock)
+            reads, posts = [], []
+            stop = Mock()
+            stop.is_set.side_effect = lambda: fixture.now >= origin + 120
+
+            def fetch(route, key):
+                reads.append((route, fixture.now - origin))
+                return {"runtimeContext": {"agentId": "sender", "serverId": server},
+                        "agents": [{"name": name, "id": subject, "status": "active",
+                                    "activity": "online", "activityDetail": "Idle"}
+                                   for name, subject in ((managed.RECIPIENT, fixture.identity.subject),
+                                                         ("Other", "other"))]}
+
+            def advance(seconds):
+                end = fixture.now + seconds
+                # Another scope refreshes the board after the empty scan at 60.
+                if fixture.now - origin in (60, 70):
+                    presence.read("Other", "other")
+                if fixture.now < origin + 75 <= end:
+                    fixture.now = origin + 75
+                    fixture.create()
+                fixture.now = end
+
+            def transport(request):
+                if request.full_url.endswith("/agent-events"):
+                    posts.append((fixture.now - origin, json.loads(request.data)["delivery"]))
+                return fixture.provider(request)
+
+            stop.wait.side_effect = advance
+            with (patch("taskboard_server.sender_presence._get", side_effect=fetch),
+                  patch("taskboard_server.managed_ready_service.monotonic", clock),
+                  patch("taskboard_server.managed_ready_service.ManagedReadySender",
+                        side_effect=lambda *args, **kw: ManagedReadySender(*args, **kw, clock=clock))):
+                _run_scope(fixture.ledger, server, "fixture", enrollment, stop, Mock(), transport,
+                           "fixture-secret", lambda: "a" * 40, schedule=schedule, presence=presence)
+            return reads, posts
+
+        baseline = replay(self.fixture, None)
+        self.assertEqual(baseline, ([("server", t) for t in (60, 70, 80, 90, 100, 110, 110)], [(110, "wake")]))
+        measured = self.SenderFixture(None)
+        self.addCleanup(measured.doCleanups)
+        measured.setUp()
+        measured.baseline(sampled=True)
+        counts = SchedulerCounts()
+        self.assertEqual(replay(measured, counts), baseline)
+        events = counts.snapshot()["events"]
+        self.assertEqual(events["wake_cold"], 1)
+        self.assertEqual(events["wake_eligible"], 1)
+        self.assertEqual(events["wake_potential_seconds"], 20)
 
     def test_unchanged_ready_samples_presence_until_eligible_then_reselects(self):
         fixture = self.fixture

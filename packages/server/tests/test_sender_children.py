@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -15,6 +16,66 @@ from taskboard_server.managed_ready import SampledIdleGate
 
 
 class SenderChildrenTest(TestCase):
+    def test_coverage_counts_only_actual_snapshots_and_one_outcome_per_episode(self):
+        counts = SchedulerCounts()
+        now = 0
+        board = api.BoardPresence("server", "sender", "fixture", counts, clock=lambda: now)
+        tracker = board.track("Owner", "expected")
+        row = {"name": "Owner", "status": "active", "activity": "online", "activityDetail": "Idle"}
+        response = {"runtimeContext": {"serverId": "server", "agentId": "sender"}, "agents": [row]}
+        with patch.object(api, "_get", return_value=response) as get:
+            # A different scope fetches the board. Never probe profiles to fill missing IDs.
+            for now, subject in ((0, None), (10, "other"), (20, "expected"), (40, "expected")):
+                row["id"] = subject
+                board.read("peer", "peer")
+            now = 44
+            board.read("peer", "peer")
+            self.assertEqual(get.call_count, 4)
+            tracker.begin()
+            tracker.begin()
+            tracker.finish(True)
+            tracker.finish(True)
+            self.assertEqual(counts.events["wake_potential_seconds"], 0)
+            now = 45
+            tracker.begin()  # Expired cached observation.
+            tracker.finish(True)
+            now = 50
+            board.read("peer", "peer")
+            tracker.begin()
+            row["activityDetail"] = "Busy"
+            self.assertEqual(board.read("Owner", "expected", fresh=True), "unknown")
+            tracker.finish(False)
+            self.assertEqual(get.call_count, 6)
+        self.assertEqual(counts.snapshot()["events"], {
+            "presence_reads": 6, "wake_observations": 3, "wake_unusable": 3,
+            "wake_invalidations": 2, "wake_cold": 3, "wake_eligible": 1,
+            "wake_potential_seconds": 0, "wake_veto": 1, "wake_unknown": 1,
+        })
+
+    def test_coverage_reset_during_fetch_discards_inflight_observation(self):
+        counts = SchedulerCounts()
+        now = 0
+        board = api.BoardPresence("server", "sender", "fixture", counts, clock=lambda: now)
+        tracker = board.track("Owner", "expected")
+        started, release = Event(), Event()
+
+        def fetch(*args):
+            started.set()
+            self.assertTrue(release.wait(5))
+            return {"owner": ("idle", "expected")}
+
+        tracker.begin()
+        with patch.object(board, "_snapshot", side_effect=fetch), ThreadPoolExecutor(1) as pool:
+            result = pool.submit(board.read, "Owner", "expected")
+            self.assertTrue(started.wait(5))
+            now = 1
+            tracker.reset()
+            release.set()
+            self.assertEqual(result.result(), "idle")
+        tracker.begin()
+        tracker.finish(True)
+        self.assertEqual(counts.snapshot()["events"], {"wake_cold": 2, "wake_unknown": 2})
+
     def test_one_board_request_for_simultaneous_demand_and_fresh_final(self):
         counts = SchedulerCounts()
         now = 0

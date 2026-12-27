@@ -518,7 +518,11 @@ class InboxBatchDelivery:
                 self.scan = {"at": datetime.fromtimestamp(now, timezone.utc).isoformat(),
                              "empty": True, "attempts": []}
                 return "idle", None
-        eligible = direct or self.sender.idle_gate.eligible(first_sample=lane == "recovery")
+        gate = self.sender.idle_gate
+        cold = initial is not None and lane is None and gate.last_sample is None
+        eligible = direct or gate.eligible(first_sample=lane == "recovery")
+        if cold and gate.coverage is not None:
+            gate.coverage.begin()
         # Give newly quiet work its own send even while a prior recovery
         # awaits reconciliation. Preserve the exact previously submitted row.
         if journal is not None and lane == "recovery" and self.sender.recovery_profile is not None:
@@ -632,6 +636,8 @@ class InboxBatchDelivery:
             nonlocal final_presence, submitted_at
             eligible = direct or (sender.idle_gate.eligible(final=True, status="online") if online
                                   else sender.idle_gate.eligible(final=True, first_sample=lane == "recovery"))
+            if not direct and sender.idle_gate.coverage is not None:
+                sender.idle_gate.coverage.finish(eligible)
             if not eligible or (ticket_only and not online and sender.idle_gate.status != "idle"):
                 raise _IdleGateClosed
             if not direct:

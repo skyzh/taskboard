@@ -88,7 +88,7 @@ def _verify_raft_server(server_id, server_slug, *, counts=None):
     return BoardPresence.open(server_id, server_slug, counts)
 
 
-def _recipient_status(db, identity, *, allow_online=False, presence):
+def _recipient_status(db, identity, *, allow_online=False, presence, measure=False):
     principal = for_identity(db, identity)
     handle = principal["username"] if principal else ""
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", handle):
@@ -98,6 +98,8 @@ def _recipient_status(db, identity, *, allow_online=False, presence):
     def read_status(*, fresh=False):
         return presence.read(handle, identity.subject, fresh=fresh, allow_online=allow_online)
 
+    if measure:
+        read_status.coverage = presence.track(handle, identity.subject)
     return read_status
 
 
