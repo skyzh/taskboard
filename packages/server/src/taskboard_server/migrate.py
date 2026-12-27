@@ -33,6 +33,7 @@ from taskboard_server.migrations.settings import bootstrap_settings, require_set
 from tasks_api_usage import TABLE as API_USAGE_TABLE
 from tasks_recurring import RETIREMENT_SCHEMA
 from tasks_storage import Postgres, PostgresUnavailable, SCHEMA_REVISION_TABLE, open_sqlite, postgres_ddl, postgres_disconnected
+from tasks_wake_subscriptions import SCHEMA as WAKE_SUBSCRIPTIONS
 from watches import GOAL_WATCH_SCHEMA
 
 
@@ -218,6 +219,43 @@ def sqlite_engine(path, *, initialize=False, readonly=False):
 
 def postgres_engine(dsn):
     return create_engine("postgresql+psycopg://", creator=lambda: Postgres.connect(dsn), poolclass=NullPool)
+
+
+def missing_wake_subscriptions(connection):
+    catalog = inspect(connection)
+    table = "wake_subscriptions"
+    if not catalog.has_table(table):
+        # Either marker proves prior changes, but neither can restore a cutoff or
+        # distinguish opt-in from opt-out. With neither, loss looks like first use.
+        if catalog.has_table("audit_events") and connection.exec_driver_sql(
+            "SELECT 1 FROM audit_events WHERE operation = 'set-wake-subscription' "
+            "OR record_type = 'wake_subscription' LIMIT 1"
+        ).first():
+            raise ValueError("Missing wake_subscriptions with recorded changes. Restore verified preferences.")
+        return True
+    fields = ["project", "owner", "event_type"]
+    columns = catalog.get_columns(table)
+    references = {
+        (tuple(key["constrained_columns"]), key["referred_table"], tuple(key["referred_columns"]))
+        for key in catalog.get_foreign_keys(table)
+    }
+    # ON CONFLICT DO NOTHING would silently drop a second opt-in under extra uniqueness.
+    if connection.dialect.name == "sqlite":
+        # SQLAlchemy skips SQLite indexes on expressions such as lower(owner).
+        indexes = connection.exec_driver_sql("PRAGMA main.index_list(wake_subscriptions)")
+        extra_unique = any(row[2] and row[3] != "pk" for row in indexes)
+    else:
+        extra_unique = catalog.get_unique_constraints(table) or any(
+            index["unique"] for index in catalog.get_indexes(table)
+        )
+    if ([column["name"] for column in columns] != fields
+            or any(column["nullable"] or not isinstance(column["type"], Text) for column in columns)
+            or catalog.get_pk_constraint(table)["constrained_columns"] != fields
+            or extra_unique
+            or references != {(("project",), "projects", ("prefix",)),
+                              (("owner",), "board_principals", ("ledger_key",))}):
+        raise ValueError("Incompatible wake_subscriptions. Verify the original preferences and conflict cutoffs.")
+    return False
 
 
 def require_goal_watch_columns(connection):
@@ -1156,6 +1194,7 @@ def revision_report(connection, *, upgrade_preflight=False, exhaustive=True):
     checklist.layout(connection, allow_legacy=upgrade_preflight)
     worker_runs.layout(connection, allow_legacy=upgrade_preflight)
     notification_preferences.require(connection)
+    missing_wake_subscriptions(connection)
     rollout_storage.require(connection)
     config, recorded = migration_receipt(connection)
     source_storage.require(connection)
@@ -1189,6 +1228,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
             enable_sqlite_wal(connection, explicit_upgrade=explicit_upgrade)
         prepare_connection(connection, timing=timing)
         require_goal_watch_columns(connection)
+        install_subscriptions = missing_wake_subscriptions(connection)
         ticket_fields = ticket_watches.layout(connection, allow_missing=True)
         install_assignees = not assignee_watches.present(connection)
         push_width = browser_push.layout(connection.connection.driver_connection)
@@ -1272,6 +1312,8 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
                 admin_grants.install(connection.connection.driver_connection)
                 publishing_instructions.install(connection.connection.driver_connection)
                 review_receipts.install(connection.connection.driver_connection)
+            if install_subscriptions:
+                connection.exec_driver_sql(WAKE_SUBSCRIPTIONS)
             # Goal subscriptions first shipped independently of revision stamps.
             # Keep service bootstrap empty on first use, before the watcher index.
             connection.exec_driver_sql(postgres_ddl(GOAL_WATCH_SCHEMA) if connection.dialect.name == "postgresql"
