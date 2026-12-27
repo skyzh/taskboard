@@ -35,6 +35,10 @@ import test_tasks_service as service
 
 class InboxBatchTest(service.BackendTestCase):
     sqlite_only = {
+        "test_pending_goal_counts_first_idle":
+            "Compares two SQLite sender journals after a lost Goal reply.",
+        "test_pending_goal_counts_first_veto_despite_later_acceptance":
+            "Compares two SQLite sender journals across final veto and retry.",
         "test_wake_counters_leave_shared_reads_and_cold_delivery_unchanged":
             "Compares two native sender runs with independent SQLite boards and journals.",
         "test_no_board_presence_on_empty_full_and_skipped_polls_then_cold_wake":
@@ -1586,7 +1590,7 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertEqual(member["key"], f"in_progress:{event}")
         self.assertEqual(len(fixture.provider.accepted), 2)
 
-    def test_direct_upgrade_reconciles_pending_single_goal_under_its_original_key(self):
+    def pending_single_goal(self):
         self.origin = datetime(2030, 4, 1, 16, tzinfo=timezone.utc).timestamp()
         self.restart()
         fixture = self.fixture
@@ -1608,6 +1612,11 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertEqual(self.poll(30, goals=True, batches=False), ("retry", cue))
         self.restart()
         fixture.provider.on_event = original
+        return cue
+
+    def test_direct_upgrade_reconciles_pending_single_goal_under_its_original_key(self):
+        fixture = self.fixture
+        cue = self.pending_single_goal()
         for offset in (40, 50, 60):
             self.assertEqual(self.poll(offset, goals=True), ("awaiting_idle", cue))
         self.assertEqual(self.poll(70, goals=True), ("accepted", cue))
@@ -1617,6 +1626,61 @@ class InboxBatchTest(service.BackendTestCase):
         with closing(fixture.service.connect()) as db:
             receipt = goal_receipt(db, fixture.owner, cue)
             self.assertEqual((receipt["acceptance"], receipt["attempts"]), ("accepted", 2))
+
+    def check_pending_goal_coverage(self, veto):
+        from taskboard_server.managed_ready_service import _delivery_gate
+
+        def replay(case, counts):
+            cue = case.pending_single_goal()
+            fixture = case.fixture
+            server = fixture.identity.server_id
+            reads = []
+
+            def clock():
+                return fixture.now - case.origin
+
+            def fetch(route, key):
+                reads.append((route, clock()))
+                busy = veto and clock() == 70 and reads.count(("server", 70)) == 2
+                return {"runtimeContext": {"serverId": server, "agentId": "sender"},
+                        "agents": [{"name": managed.RECIPIENT, "id": fixture.identity.subject,
+                                    "status": "active", "activity": "online",
+                                    "activityDetail": "Busy" if busy else "Idle"}]}
+
+            presence = operator.BoardPresence(server, "sender", "fixture", counts, clock=clock)
+            enrollment = Enrollment(fixture.identity.subject, fixture.scope.project, fixture.state,
+                                    "fixture-client", None, True, True, board_wide=True, app_delivery="wake")
+            end = 110 if veto else 70
+            with (patch("taskboard_server.sender_presence._get", side_effect=fetch),
+                  patch("taskboard_server.managed_ready_service.monotonic", clock),
+                  closing(fixture.service.connect()) as db):
+                case.gate = _delivery_gate(db, fixture.identity, enrollment, presence)
+                for offset in range(40, end, 10):
+                    self.assertEqual(case.poll(offset, goals=True, app_delivery="wake"), ("awaiting_idle", cue))
+                    self.assertEqual(len(case.wire), 1)
+                self.assertEqual(case.poll(end, goals=True, app_delivery="wake"), ("accepted", cue))
+            self.assertEqual(case.wire, [case.wire[0]] * 2)
+            self.assertEqual(len(fixture.provider.accepted), 1)
+            return reads
+
+        baseline = replay(self, None)
+        expected = [40, 50, 60, 70, 70] + ([80, 90, 100, 110, 110] if veto else [])
+        self.assertEqual(baseline, [("server", t) for t in expected])
+        measured = InboxBatchTest()
+        self.addCleanup(measured.doCleanups)
+        measured.setUp()
+        counts = SchedulerCounts()
+        self.assertEqual(replay(measured, counts), baseline)
+        self.assertEqual(counts.events["wake_cold"], 1)
+        self.assertEqual(counts.events["wake_unknown"], 0)
+        self.assertEqual(counts.events["wake_veto"], int(veto))
+        self.assertEqual(counts.events["wake_eligible"], int(not veto))
+
+    def test_pending_goal_counts_first_idle(self):
+        self.check_pending_goal_coverage(False)
+
+    def test_pending_goal_counts_first_veto_despite_later_acceptance(self):
+        self.check_pending_goal_coverage(True)
 
     def test_ready_band_crossing_preserves_order_through_preflight_and_restart(self):
         fixture = self.fixture

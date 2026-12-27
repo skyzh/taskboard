@@ -89,6 +89,13 @@ class SampledIdleGate:
         self.last_sample = None
 
     def eligible(self, *, final=False, status="idle", first_sample=False):
+        eligible = self._eligible(final, status, first_sample)
+        if final and self.coverage is not None:
+            # Both batched wakes and pending singleton goals use this verdict.
+            self.coverage.finish(eligible)
+        return eligible
+
+    def _eligible(self, final, status, first_sample):
         now = self.clock()
         if final or first_sample or self.last_sample is None or now - self.last_sample >= _DELAY:
             try:

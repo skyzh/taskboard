@@ -636,8 +636,6 @@ class InboxBatchDelivery:
             nonlocal final_presence, submitted_at
             eligible = direct or (sender.idle_gate.eligible(final=True, status="online") if online
                                   else sender.idle_gate.eligible(final=True, first_sample=lane == "recovery"))
-            if not direct and sender.idle_gate.coverage is not None:
-                sender.idle_gate.coverage.finish(eligible)
             if not eligible or (ticket_only and not online and sender.idle_gate.status != "idle"):
                 raise _IdleGateClosed
             if not direct:
