@@ -17,6 +17,7 @@ PROJECT = "goal_outcomes_project"
 COMPLETION = "goal_outcome_runs_completion"
 NOTICE = "notification_log_recipient"
 WAKE = "wake_log_recipient"
+RECEIPT = "inbox_wake_members_receipt"
 STAGE = "knowledge_stage_source"
 RECURRING = "knowledge_recurring_stage_source"
 MAINTENANCE = "knowledge_maintenance_dri"
@@ -29,7 +30,7 @@ SCOPE = "reports_presence_project"
 PUBLICATION = "knowledge_publication_order"
 INDEXES = (
     PUBLICATION, EXPIRY, SCOPE, PROVIDER, GOAL_WATCH, PROJECT, COMPLETION, NOTICE, WAKE, STAGE, RECURRING,
-    MAINTENANCE, ALIAS, FIFO,
+    MAINTENANCE, ALIAS, FIFO, RECEIPT,
 )
 
 
@@ -98,6 +99,20 @@ class GoalIndexTest(fixture.BackendTestCase):
 
     def test_recipient_indexes_are_preserved_or_installed_only_on_upgrade(self):
         self.check_upgrade((NOTICE, WAKE), "(recipient, source_event_id DESC)")
+
+    def test_receipt_lookup_accepts_released_sql_and_repairs_absence(self):
+        self.change(f"DROP INDEX {RECEIPT}", f"""CREATE INDEX IF NOT EXISTS {RECEIPT}
+       ON inbox_wake_members (receipt_ref, recipient, source_event_id)""")
+        with patch.object(migrate, "install_ledger_indexes") as install:
+            self.start(schema_operation="upgrade")
+            install.assert_not_called()
+        self.change(f"DROP INDEX {RECEIPT}")
+        with self.assertRaisesRegex(ValueError, RECEIPT):
+            self.start(schema_startup="validate-only")
+        self.assertNotIn(RECEIPT, self.definitions())
+        self.start()
+        self.check_upgrade((RECEIPT,), "(receipt_ref, recipient, source_event_id)")
+        self.check_unique_conflict(RECEIPT, "inbox_wake_members (receipt_ref, recipient, source_event_id)")
 
     def test_knowledge_source_indexes_are_preserved_or_installed_only_on_upgrade(self):
         self.check_upgrade((STAGE, RECURRING), "(source_id)")
@@ -223,6 +238,10 @@ class GoalIndexTest(fixture.BackendTestCase):
             (RECURRING, "knowledge_recurring_stages (entry_id, source_id)"),
             (STAGE, "knowledge_recurring_stages (source_id)"),
             (RECURRING, "knowledge_recurring_stages (source_id DESC)"),
+            (RECEIPT, "inbox_wake_members (recipient, receipt_ref, source_event_id)"),
+            (RECEIPT, "inbox_wake_members (receipt_ref, recipient, source_event_id DESC)"),
+            (RECEIPT, "inbox_wake_members (receipt_ref, recipient, source_event_id) WHERE source_event_id IS NOT NULL"),
+            (RECEIPT, "events (id)"),
             (NOTICE, "notification_log (recipient, source_event_id ASC)"),
             (WAKE, "wake_log (recipient, source_event_id ASC)"),
             (NOTICE, "notification_log (source_event_id DESC, recipient)"),

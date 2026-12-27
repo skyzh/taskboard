@@ -63,6 +63,13 @@ def validate_connection(connection, required, *, public_url, server_id, issuer, 
     # An older ledger can lack the whole table, not just its lookup index.
     if "goal_watches" in required and "goal_watches" not in present:
         raise ValueError(f"Taskboard schema is missing goal_watches. {UPGRADE}")
+    # A lookup can be rebuilt, but installing it cannot recover private receipts.
+    history = "inbox_wake_members"
+    if history in required:
+        if history not in present:
+            raise ValueError("Taskboard schema is missing inbox_wake_members. Verify delivery history before continuing.")
+        if missing := required[history] - present[history]:
+            raise ValueError(f"Taskboard schema is missing {history}.{min(missing)}. Verify delivery history before continuing.")
     _, report = revision_report(connection, upgrade_preflight=upgrade_preflight, exhaustive=exhaustive)
     for table, columns in sorted(required.items()):
         if upgrade_preflight and table in ("browser_push_subscriptions", "browser_push_receipts"):

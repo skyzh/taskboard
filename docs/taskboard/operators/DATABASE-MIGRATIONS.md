@@ -56,6 +56,18 @@ If a name is already used by a conflicting object, inspect the named
 definition and resolve the discrepancy before retrying. The migration
 will not drop or replace it.
 
+## Check Inbox delivery history
+
+The nonunique `inbox_wake_members_receipt` index on `inbox_wake_members`
+uses `(receipt_ref, recipient, source_event_id)` in that order. If only the
+index is missing, run a schema upgrade before validate-only startup.
+Automatic startup also rebuilds it. Snapshot import builds the index on
+the destination and leaves the source unchanged. If its name is in use
+by another definition, preserve the ledger and inspect the conflict.
+If the table itself is missing, stop and verify delivery history against a
+backup before starting the service or upgrading. Both paths can create
+an empty table. Rebuilding an index cannot restore missing delivery records.
+
 ## Preserve imported reviews
 
 Keep `goal_recurring_review_imports` with the original recurring runs, events

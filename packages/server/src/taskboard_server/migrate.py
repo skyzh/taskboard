@@ -670,6 +670,7 @@ LEDGER_INDEXES = (
     ("goal_outcomes_project", "goal_outcomes", "(project, goal_id)", ""),
     ("goal_outcome_runs_completion", "goal_outcome_runs", "(completed_event_id)", "completed_event_id IS NOT NULL"),
     ("notification_log_recipient", "notification_log", "(recipient, source_event_id DESC)", ""),
+    ("inbox_wake_members_receipt", "inbox_wake_members", "(receipt_ref, recipient, source_event_id)", ""),
     ("wake_log_recipient", "wake_log", "(recipient, source_event_id DESC)", ""),
     ("knowledge_stage_source", "knowledge_stages", "(source_id)", ""),
     ("knowledge_recurring_stage_source", "knowledge_recurring_stages", "(source_id)", ""),
@@ -698,11 +699,15 @@ def missing_ledger_indexes(connection, *, allow_missing=False):
                       if sqlite else "SELECT to_regclass(:name)")
             if connection.execute(text(lookup), {"name": name}).scalar() is None:
                 if not allow_missing:
+                    if table == "inbox_wake_members":
+                        if not inspect(connection).has_table(table):
+                            raise ValueError("Taskboard schema is missing inbox_wake_members. Verify delivery history before continuing.")
+                        raise ValueError(f"Missing {name}. Verify the member table and delivery history before rebuilding the index.")
                     raise ValueError(f"Missing {name}. Run a schema upgrade.")
                 missing.append(statement)
                 continue
         elif sqlite:
-            # The released completion index includes a line break before WHERE.
+            # Released definitions may wrap before ON or WHERE.
             if checklist.tokens(actual.lower()) == checklist.tokens(statement.lower()):
                 continue
         elif actual == f"btree {keys}" + (f" WHERE ({predicate})" if predicate else ""):
