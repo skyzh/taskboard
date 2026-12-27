@@ -4,7 +4,7 @@ from contextlib import closing
 from unittest.mock import patch
 
 import test_tasks_service as fixture
-from taskboard_server.unified_inbox import WATCHED_DEFERRALS
+from taskboard_server.unified_inbox import WATCHED_DEFERRALS, save_reminder
 from tasks_storage import write
 from tasks_storage_import import import_snapshot
 
@@ -80,6 +80,18 @@ class ReminderWritesTest(fixture.BackendTestCase):
             self.put(date=value)
             self.assertEqual(self.revisions(), after)
             self.dates(value)
+
+    def test_unrelated_database_error_propagates(self):
+        if self.postgres_dsn:
+            from psycopg.errors import UndefinedTable as MissingTable
+        else:
+            from sqlite3 import OperationalError as MissingTable
+        before = self.revisions()
+        with closing(self.board.connect()) as db, self.assertRaises(MissingTable), write(db):
+            db.execute("DROP TABLE watched_notification_deferrals")
+            save_reminder(db, "Sam", 1, "2100-01-01")
+        self.assertEqual(self.revisions(), before)
+        self.dates("2099-01-01")
 
     def test_restrictive_constraint(self):
         with closing(self.board.connect()) as db, write(db):

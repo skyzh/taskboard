@@ -2,7 +2,6 @@
 
 from datetime import date, datetime
 import json
-import sqlite3
 
 import tasks_activity_deletions as activity_deletions
 import tasks_capacity as capacity
@@ -10,6 +9,7 @@ import tasks_core as ledger
 import tasks_fyi
 import tasks_projects as projects
 import tasks_profiles as profiles
+from tasks_storage import is_integrity_error
 from .migrations.watched_deferrals import WATCHED_DEFERRALS as WATCHED_DEFERRALS
 from .request_fields import RequestError, text
 from tasks_queries import (
@@ -496,7 +496,7 @@ def save_reminder(connection, recipient, event_id, day):
                    WHERE watched_notification_deferrals.remind_on <> excluded.remind_on""", (*key, day),
             )
     except Exception as error:
-        if isinstance(error, sqlite3.IntegrityError) or (getattr(error, "sqlstate", None) or "")[:2] == "23":
+        if is_integrity_error(error):
             raise RequestError(failure, 409) from None
         raise
     rows = connection.execute(

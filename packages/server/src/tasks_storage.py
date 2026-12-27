@@ -493,6 +493,11 @@ def binary_collation(db):
     return '"C"' if isinstance(db, Postgres) else "BINARY"
 
 
+def is_integrity_error(error):
+    """Recognize SQLite integrity failures and PostgreSQL SQLSTATE class 23."""
+    return isinstance(error, sqlite3.IntegrityError) or (getattr(error, "sqlstate", None) or "").startswith("23")
+
+
 def violates_constraint(error, name):
     return (getattr(getattr(error, "diag", None), "constraint_name", None) == name
             or (isinstance(error, sqlite3.IntegrityError) and name in str(error)))
