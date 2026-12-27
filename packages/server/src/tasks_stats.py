@@ -549,19 +549,28 @@ def concurrent_run_spans(runs):
     return peak, spans
 
 
+def measured_working(interval):
+    """Return True for work, False for measured inactivity and None without evidence."""
+    if not interval["readings"] or interval.get("directory_activity"):
+        return None
+    activity = interval.get("raft_activity") or interval["state"]
+    if activity in ("working", "thinking"):
+        return True
+    if activity in ("idle", "offline") or (
+        activity == "online" and (interval.get("raft_status") or "").endswith(": Idle")
+    ):
+        return False
+    return None
+
+
 def sample_spans(intervals, first, end):
     """Use exact, ordered timeline intervals before chart bucketing."""
     active = []
     covered = 0
     cursor = first
     for interval in intervals:
-        if not interval["readings"] or interval.get("directory_activity"):
-            continue
-        activity = interval.get("raft_activity") or interval["state"]
-        working = activity in ("working", "thinking")
-        if not working and activity not in ("idle", "offline") and not (
-            activity == "online" and (interval.get("raft_status") or "").endswith(": Idle")
-        ):
+        working = measured_working(interval)
+        if working is None:
             continue
         low, high = (ledger_seconds(interval[key]) for key in ("start_at", "end_at"))
         if low is None or high is None:
@@ -624,8 +633,8 @@ def measured_overlap(spans, intervals):
         return None, 0
     covered = working = index = 0
     for interval in intervals:
-        activity = interval.get("raft_activity") or interval["state"]
-        if not interval["readings"] or activity == "unknown":
+        is_working = measured_working(interval)
+        if is_working is None:
             continue
         start, end = (ledger_seconds(interval[name]) for name in ("start_at", "end_at"))
         while index < len(spans) and spans[index][1] <= start:
@@ -634,7 +643,7 @@ def measured_overlap(spans, intervals):
             low, high = spans[index]
             overlap = min(end, high) - max(start, low)
             covered += overlap
-            if activity in ("working", "thinking"):
+            if is_working:
                 working += overlap
             if high > end:
                 break
