@@ -9,6 +9,7 @@ from math import ceil
 from statistics import median
 import json
 
+import tasks_activity_deletions as activity_deletions
 from tasks_ask_policy import ASK_REQUEST
 import tasks_profiles as profiles
 import tasks_projects as projects
@@ -810,9 +811,10 @@ def snapshot(db, period, now=None, *, base="", watcher_task=None, project=None, 
     measurements = None if watcher_task is None else db.execute(
         f"""
         WITH selected AS ({selection})
-        SELECT json_extract({context}, '$.watcher_measurements')
+        SELECT json_extract({context}, '$.watcher_measurements'), events.id, events.at
         FROM events JOIN selected ON selected.id = events.task_id
         WHERE task_id = ? AND action = 'log' AND json_type({context}, '$.watcher_measurements') = 'object'
+          AND {activity_deletions.visible_sql(db)}
         ORDER BY events.id DESC LIMIT 1
         """, (*params, watcher_task),
     ).fetchone()
@@ -821,7 +823,10 @@ def snapshot(db, period, now=None, *, base="", watcher_task=None, project=None, 
         "ticket_flow": flow, "peer_requests": peer_timings(db, scope, context, bounds, first, end),
         "activity": activity_counts(db, bounds, base, scope, context, bucket_starts, principal), "worker_hours": workers,
         **({"human_attention": human_attention(db, scope, bounds)} if include_human_attention else {}),
-        **({"watcher_measurements": json.loads(measurements[0])} if measurements else {}),
+        **({
+            "watcher_measurements": json.loads(measurements[0]),
+            "watcher_source": {"event_id": measurements[1], "published_at": measurements[2]},
+        } if measurements else {}),
         "buckets": [
             {"from": utc_text(first + index * width), "to": utc_text(first + (index + 1) * width),
              "dris": active[index], "workers": worker_counts[index], **trend[index]}

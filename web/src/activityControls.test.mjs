@@ -1441,6 +1441,15 @@ test('Stats shows watcher coverage, leaves missing baseline values blank, and di
     } },
   }
   const markup = renderToStaticMarkup(React.createElement(Stats))
+  assert.match(markup, /Historical comparison/)
+  assert.match(markup, /Publication date unavailable/)
+  fixture.resources['/stats?period=day&readings=summary'].data.watcher_source = {
+    event_id: 7269, published_at: '2026-11-22T10:10:06Z',
+  }
+  const dated = renderToStaticMarkup(React.createElement(Stats))
+  assert.match(dated, /Published .*event-7269-log.*2026-11-22T10:10:06Z/)
+  assert.match(dated, /Observation dates are incomplete/)
+  assert.match(dated, /separate from totals for the selected period/)
   assert.match(markup, /<th scope="col">Bounded baseline<\/th><th scope="col">Repeat watcher<\/th>/)
   assert.match(markup, /<th scope="row">Observed runs<\/th><td>5<\/td><td>2<\/td>/)
   assert.match(markup, /<th scope="row">Runs with a Ready count<\/th><td>0<\/td><td>2<\/td>/)
