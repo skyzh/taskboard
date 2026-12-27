@@ -517,6 +517,30 @@ class TasksServiceTest(BackendTestCase):
             count = connection.execute("SELECT COUNT(*) FROM events WHERE task_id = ? AND backfill", (1,)).fetchone()[0]
             self.assertEqual(count, 2)
 
+    def test_stats_visible_agents_are_scoped_to_one_public_day_summary(self):
+        import tasks_runtime_observations as runtime
+
+        subject = self.provider.people["Avery"]["sub"]
+        app = self.app(portal_reader=True, runtime_enrollments={"T": {subject}}, project_roster={subject: "Avery"})
+        public = app.test_client()
+        path = "/api/v1/stats?project=T&period=day&readings=summary"
+
+        def read(client, url, expected):
+            with patch.object(runtime, "project_agents", wraps=runtime.project_agents) as lookup:
+                data = self.call(client, url).get_json()
+                self.assertEqual(lookup.call_count, expected)
+                return data["runtime_timeline"]["agents"], data["reporter_health"]["reporters"]
+
+        expected = 2 if self.postgres_dsn else 1
+        self.assertEqual(read(public, path, expected), ([], []))
+        signed, owner = self.login(app, "Avery")
+        agents, reporters = read(public, path, expected)
+        self.assertEqual([row["id"] for row in agents], [owner])
+        self.assertEqual([(row["id"], row["freshness"]) for row in reporters], [(owner, "no_samples")])
+        read(signed, path, 2)
+        read(public, path.replace("day", "hour"), 2)
+        read(public, path.replace("&readings=summary", ""), 2)
+
     def test_runtime_pilot_uses_signed_project_scoped_observations(self):
         self.replay_runtime_pilot(self.app, self.connect)
 
