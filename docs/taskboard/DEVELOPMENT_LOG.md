@@ -4,9 +4,9 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
-- **December 26, 18:00–24:00 UTC · Ready watcher pilot.** Stats readers can follow the publication date to the historical comparison in Activity. Switch between hour, day and week to verify that the publication stays the same. The [pilot data](READY-CHECKPOINT.md) remains separate from live totals. Deploy the service and web app together. No data, settings or client migration is required.
-
 - **December 26, 18:00–24:00 UTC · Ticket questions.** Recipients can see tags, urgency, effort and due dates above open questions. Update the service and web app together, then compare the same Ask in Inbox, Reports and ticket detail. Existing replies, permissions and settings need no migration.
+
+- **December 26, 18:00–24:00 UTC · Ready watcher pilot.** Stats readers can follow the publication date to the historical comparison in Activity. Switch between hour, day and week to verify that the publication stays the same. The [pilot data](READY-CHECKPOINT.md) remains separate from live totals. Deploy the service and web app together. No data, settings or client migration is required.
 
 - **December 26, 18:00–24:00 UTC · Project owners.** SQLite and PostgreSQL service migrations now install storage for additional project owners. If owner history is missing, stop before startup, upgrade or snapshot import and verify the original ledger. An empty table cannot prove that all grants survived. Existing project owners and permissions need no changes.
 
