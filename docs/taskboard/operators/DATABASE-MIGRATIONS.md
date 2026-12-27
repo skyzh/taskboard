@@ -23,6 +23,26 @@ table or the recognized default row and rolls back other contents. Normal
 startup rejects this destination. The SQLite source must still have a valid
 `board_settings` table. Import verifies it before opening the destination.
 
+## Check watched reminder storage
+
+For an existing `watched_notification_deferrals` table, keep the stock columns,
+foreign keys and primary key on `(recipient, event_id)`. Constraint names can
+differ. SQLite accepts comments, quoted or unquoted BINARY collation and
+INTEGER or BIGINT event IDs. PostgreSQL uses bigint. Ordinary nonunique column
+indexes are supported. Redundant unique indexes must match the full primary
+key in order, sorting and comparison semantics. On PostgreSQL they must also
+be valid and immediate with the same operator classes. PostgreSQL unique
+indexes with extra `INCLUDE` columns can fail validation even when those
+columns do not change uniqueness.
+
+Checks, upgrades and SQLite snapshot import reject custom CHECK constraints,
+user triggers, partial or expression indexes, and incompatible uniqueness.
+Even harmless CHECK constraints and user triggers fail validation because
+the checker cannot prove that they preserve every valid date and UTC timestamp.
+Preserve the ledger and review unsupported definitions with the operator
+before upgrading. Do not drop reminder data or reset the revision. These
+checks do not change installation or recovery for missing tables.
+
 ## Check Goal indexes
 
 The schema check requires `goal_outcomes_project` on `(project, goal_id)`
