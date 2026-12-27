@@ -58,14 +58,20 @@ will not drop or replace it.
 
 ## Check Inbox delivery history
 
-The nonunique `inbox_wake_members_receipt` index on `inbox_wake_members`
-uses `(receipt_ref, recipient, source_event_id)` in that order. If only the
-index is missing, run a schema upgrade before validate-only startup.
-Automatic startup also rebuilds it. Snapshot import builds the index on
-the destination and leaves the source unchanged. If its name is in use
-by another definition, preserve the ledger and inspect the conflict.
+Ledger migrations own two nonunique indexes on `inbox_wake_members`.
+The receipt lookup `inbox_wake_members_receipt` uses
+`(receipt_ref, recipient, source_event_id)`. The history lookup
+`inbox_wake_members_recipient_history` uses
+`(recipient, project, observed_at, id)`. Keep each column order intact.
+
+If the table and delivery records are intact but either index is missing,
+run a schema upgrade before validate-only startup. Automatic startup also
+rebuilds missing indexes. Snapshot import builds both on the destination
+and leaves the source unchanged. If either name is in use by another
+definition, preserve the ledger and inspect the conflict.
+
 If the table itself is missing, stop and verify delivery history against a
-backup before starting the service or upgrading. Both paths can create
+backup before startup, upgrade or snapshot import. These paths can create
 an empty table. Rebuilding an index cannot restore missing delivery records.
 
 ## Preserve imported reviews

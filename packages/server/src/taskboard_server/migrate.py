@@ -671,6 +671,7 @@ LEDGER_INDEXES = (
     ("goal_outcome_runs_completion", "goal_outcome_runs", "(completed_event_id)", "completed_event_id IS NOT NULL"),
     ("notification_log_recipient", "notification_log", "(recipient, source_event_id DESC)", ""),
     ("inbox_wake_members_receipt", "inbox_wake_members", "(receipt_ref, recipient, source_event_id)", ""),
+    ("inbox_wake_members_recipient_history", "inbox_wake_members", "(recipient, project, observed_at, id)", ""),
     ("wake_log_recipient", "wake_log", "(recipient, source_event_id DESC)", ""),
     ("knowledge_stage_source", "knowledge_stages", "(source_id)", ""),
     ("knowledge_recurring_stage_source", "knowledge_recurring_stages", "(source_id)", ""),

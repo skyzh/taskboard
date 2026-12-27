@@ -28,8 +28,6 @@ SCHEMA = (
         presence_gate TEXT,
         presence_observed_at TEXT
     )""",
-    """CREATE INDEX IF NOT EXISTS inbox_wake_members_recipient_history
-       ON inbox_wake_members (recipient, project, observed_at, id)""",
     """CREATE INDEX IF NOT EXISTS inbox_wake_members_ready_match
        ON inbox_wake_members (recipient, source_event_id, cue_kind)""",
     """CREATE INDEX IF NOT EXISTS inbox_wake_members_goal_match
