@@ -61,18 +61,35 @@ def _metadata_sources(db, configured, *, limit):
             )
             ORDER BY COALESCE(status.attempted_at, ''), sources.id LIMIT 2""", args,
     ).fetchall()
+    # Keep CI waits ahead of both queues and out of their rotation clocks.
+    excluded = [row["id"] for row in priority]
+    omit = "AND sources.id NOT IN (" + ",".join("?" for _ in excluded) + ")" if excluded else ""
     routine = db.execute(
-        f"""SELECT sources.*
+        f"""SELECT sources.*, status.attempted_at AS last_full,
+                MAX(status.attempted_at) OVER () AS newest_full,
+                MAX(CASE WHEN status.checked_at > COALESCE(status.attempted_at, '')
+                         THEN status.checked_at END) OVER () AS newest_light
             FROM sources LEFT JOIN github_source_status AS status ON status.source_id = sources.id
             WHERE sources.kind = 'github' AND EXISTS (
                 SELECT 1 FROM task_sources JOIN tasks ON tasks.id = task_sources.task_id
                 WHERE task_sources.source_id = sources.id AND ({scope})
             )
-            ORDER BY COALESCE(status.attempted_at, ''), sources.id LIMIT ?""",
-        (*args, limit),
+            {omit}
+            -- Alternate the two FIFO queues. Missing attempts include metadata-only reads.
+            ORDER BY ROW_NUMBER() OVER (
+                PARTITION BY CASE WHEN COALESCE(status.attempted_at, '') = '' THEN 0 ELSE 1 END
+                ORDER BY COALESCE(status.attempted_at, ''), sources.id
+            ), COALESCE(status.attempted_at, ''), sources.id LIMIT ?""",
+        (*args, *excluded, max(2, limit)),
     ).fetchall()
-    chosen = {row["id"] for row in priority}
-    return (priority + [row for row in routine if row["id"] not in chosen])[:limit]
+    # A pass may exhaust its budget after one full read. Prefer the older
+    # queue head then, keeping both heads at the front for larger budgets.
+    if len(routine) >= 2 and not routine[0]["last_full"] and routine[1]["last_full"]:
+        first = routine[0]["id"]
+        linked = _time(_link_times(db, [first]).get(first))
+        if linked and routine[1]["last_full"] < linked:
+            routine[0], routine[1] = routine[1], routine[0]
+    return (priority + routine)[:limit]
 
 
 def _unresolved(db, configured):
@@ -88,7 +105,7 @@ def _unresolved(db, configured):
     if not filters:
         return []
     return db.execute(f"""
-        SELECT s.*, g.checked_at FROM sources s
+        SELECT s.*, g.checked_at, g.attempted_at FROM sources s
         LEFT JOIN github_source_status g ON g.source_id = s.id
         WHERE s.kind = 'github' AND g.merge_commit IS NULL AND COALESCE(g.state, '') <> 'closed'
           AND EXISTS (SELECT 1 FROM task_sources ts JOIN tasks ON tasks.id = ts.task_id
@@ -97,12 +114,7 @@ def _unresolved(db, configured):
     """, args).fetchall()
 
 
-def _coverage(db, configured):
-    rows = _unresolved(db, configured)
-    now = datetime.fromisoformat(ledger.timestamp())
-    # Link audits predate provider status. Older imported links may have
-    # no audit, so report unknown age separately instead of assuming freshness.
-    missing = [r["id"] for r in rows if not r["checked_at"]]
+def _link_times(db, missing):
     linked_at = {}
     for offset in range(0, len(missing), 400):
         ids = missing[offset:offset + 400]
@@ -112,9 +124,23 @@ def _coverage(db, configured):
               AND CAST(json_extract(e.context, '$.audit.source_id') AS TEXT) = CAST(ts.source_id AS TEXT)
             GROUP BY ts.source_id
         """, ids).fetchall())
+    return linked_at
+
+
+def _coverage(db, configured):
+    rows = _unresolved(db, configured)
+    now = datetime.fromisoformat(ledger.timestamp())
+    # Link audits predate provider status. Older imported links may have
+    # no audit, so report unknown age separately instead of assuming freshness.
+    missing = [r["id"] for r in rows if not r["attempted_at"] or not r["checked_at"]]
+    linked_at = _link_times(db, missing)
     ages = [max(0, int((now - datetime.fromisoformat(stamp)).total_seconds()))
             for r in rows if (stamp := _time(r["checked_at"] or linked_at.get(r["id"])))]
-    return {"unresolved": len(rows), "never_checked": sum(not r["checked_at"] for r in rows),
+    full_ages = [max(0, int((now - datetime.fromisoformat(stamp)).total_seconds()))
+                 for r in rows if (stamp := _time(r["attempted_at"] or linked_at.get(r["id"])))]
+    return {"never_attempted_full": sum(not r["attempted_at"] for r in rows),
+            "oldest_full_seconds": max(full_ages, default=None), "unknown_full_age": len(rows) - len(full_ages),
+            "unresolved": len(rows), "never_checked": sum(not r["checked_at"] for r in rows),
             "unknown_age": len(rows) - len(ages), "oldest_seconds": max(ages, default=None),
             "stale": sum(age >= extensions.STALE_AFTER.total_seconds() for age in ages)}
 
@@ -127,9 +153,26 @@ def _spare_pulls(db, configured, attempted, remaining):
     rows = [r for r in _unresolved(db, configured) if r["id"] not in attempted]
     new = [r for r in rows if not r["checked_at"]]
     open_pulls = [r for r in rows if r["checked_at"]]
-    split = max(limit // 2, limit - len(open_pulls))
+    # Under sustained arrivals, retain one quarter for older PRs, rounded up.
+    split = max(1, 3 * limit // 4, limit - len(open_pulls))
     first = new[:split]
     return first + open_pulls[:limit - len(first)]
+
+
+def _catch_up(db, configured, routine, priority):
+    if not routine:
+        return []
+    full = routine[0]["newest_full"]
+    if not full or (routine[0]["newest_light"] or "") >= full:
+        return []
+    # A new link missed a full pass with no later metadata-only check.
+    # Spend one pass catching up without changing the full-attempt cursor.
+    pulls = _spare_pulls(db, configured, priority, _SOURCE_READ_BUDGET)
+    if not pulls or pulls[0]["checked_at"]:
+        return []
+    first = pulls[0]["id"]
+    linked = _time(_link_times(db, [first]).get(first))
+    return pulls if linked and linked <= full else []
 
 
 def _deployment_candidates(db, project):
@@ -292,16 +335,19 @@ def refresh(db, reader, configured, *, release_source=None, board_url, require_r
                   if (value.get(extensions.STATUS) or value.get(extensions.EVENTS))
                   and watcher_identity.eligible(db, key, watcher_identity.key(key, extensions.EVENTS))}
     result = {"sources": 0, "activity": 0, "deployments": 0, "errors": []}
+    audit = [] if report_coverage else None
     try:
-        _refresh(db, reader, configured, release_source, board_url, require_reads, result)
+        _refresh(db, reader, configured, release_source, board_url, require_reads, result, audit)
     except RefreshDeferred as deferred:
         result["deferred"] = {"reason": deferred.reason, "retry_at": deferred.retry_at}
     if report_coverage:
         result["merge_coverage"] = _coverage(db, configured)
+        from taskboard_server.merge_audit import audit_observations
+        result["merge_audit"] = audit_observations(db, audit, board_url)
     return result
 
 
-def _refresh(db, reader, configured, release_source, board_url, require_reads, result):
+def _refresh(db, reader, configured, release_source, board_url, require_reads, result, audit=None):
     if not configured:
         return
     watcher_settings = {
@@ -332,9 +378,15 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
             candidates.append((queued, queued["project"], (queued,)))
     candidates.extend((source, None, overlapping.get(source["id"], ())) for source in routine)
     attempted = set()
+    priority = {row["id"] for row in routine if "newest_full" not in row.keys()}
+    light = [] if pending else _catch_up(db, configured, routine[len(priority):], priority)
+    if light:
+        candidates = candidates[:len(priority)] + [(row, None, ()) for row in light]
     metadata_only = False
     while candidates:
         source, project, cues = candidates.pop(0)
+        if light and source["id"] not in priority:
+            metadata_only = True
         attempted.add(source["id"])
         checked_at = ledger.timestamp()
         try:
@@ -371,7 +423,10 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
         if observation is None:
             if project is not None:
                 continue
-            if pending or metadata_only:
+            # Never replace a pending cue with an ordinary metadata read.
+            # Only spend the remainder after distinct cues have been visited.
+            queued_ids = {cue["id"] for cue in pending}
+            if metadata_only or len(queued_ids) != len(pending) or not queued_ids <= (attempted - {source["id"]}):
                 break
             # Preserve the next full cursor, even if its metadata fits now.
             attempted.remove(source["id"])
@@ -438,6 +493,11 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
             proofs.capture(db, source["id"], item, metadata, watched, current, scope)
             merged = observe_metadata(db, source, item, metadata, settings, checked_at,
                                       update_status=project is None, metadata_only=metadata_only)
+            if audit is not None and metadata and metadata.get("merged") is True:
+                from tasks_github import snapshot as merge_snapshot
+                _, commit, _ = merge_snapshot(item, metadata)
+                from taskboard_server.merge_audit import collect
+                collect(audit, source["id"], item, commit, project, settings)
             if metadata_only:
                 ledger.bump_revision(db)
                 result["sources"] += 1

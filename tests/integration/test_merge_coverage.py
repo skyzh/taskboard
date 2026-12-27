@@ -97,7 +97,8 @@ class MergeCoverageTest(fixtures.BackendTestCase):
             self.assertEqual(denied["merge_coverage"]["unknown_age"], 0)
             result = tick()
             self.assertFalse(result["errors"])
-            for number in (1618, 1619):
+            # Oldest unattempted plus oldest previous attempt, even with CI pagination.
+            for number in (1618, 1616):
                 self.assertIn(f"/repos/example/board/issues/{number}/timeline", reads)
             self.assertEqual(result["sources"], 8 if paginated else 10)
             self.assertEqual(len(reads), 30)
@@ -113,6 +114,6 @@ class MergeCoverageTest(fixtures.BackendTestCase):
             partial = tick(constrained)
             self.assertEqual(partial["deferred"]["reason"], "github_headroom_reserved")
             self.assertEqual(len(reads), 11)
-            self.assertTrue(any("/issues/1620/timeline" in r for r in reads))
+            self.assertTrue(any("/issues/1619/timeline" in r for r in reads))
             self.assertEqual(db.execute("SELECT COUNT(*) FROM extension_deliveries").fetchone()[0], 3)
             self.assertEqual(len(inbox()), 1)

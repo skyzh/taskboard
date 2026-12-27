@@ -67,7 +67,9 @@ def replay_github_webhook(test, fixture, app, open_board):
         test.assertEqual(db.execute("SELECT COUNT(*) FROM extension_deliveries").fetchone()[0], 0)
         test.assertEqual(db.execute("SELECT COUNT(*) FROM github_webhook_deliveries").fetchone()[0], 1)
 
-    previous_attempt = "2026-11-24T09:00:00Z"
+    # PR 5 was linked before the previous full check of PR 4.
+    from tasks_core import timestamp
+    previous_attempt = timestamp()
     with open_board() as db, write(db):
         shared_source = db.execute("SELECT id FROM sources WHERE target LIKE '%/pull/4'").fetchone()[0]
         save_status(db, shared_source, "open", previous_attempt)
