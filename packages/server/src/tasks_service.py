@@ -312,7 +312,6 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
     if not (marketplace or legacy_preview):
         decision_edits.ensure_schema(db)
     db.execute(NOTIFICATION_PREFERENCES)
-    db.execute(wake_subscriptions.SCHEMA)
     notification_log.ensure_schema(db)
     wake_members.ensure_schema(db)
     wake_plan_receipts.ensure_schema(db)
@@ -398,7 +397,6 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
             db.execute(statement)
         knowledge_records.ensure_schema(db)
         knowledge_records.migrate_records(db)
-        db.execute(wake_subscriptions.SCHEMA)
         peer_asks.refresh_generated_titles(db)
 
 
@@ -919,6 +917,7 @@ def create_app(
         connection.execute(ticket_fields.SCHEMA)
         connection.execute(watches.TICKET_TABLE)
         connection.execute(watches.GOAL_WATCH_SCHEMA)
+        connection.execute(wake_subscriptions.SCHEMA)
         connection.execute(watches.REFERENCE_SCHEMA)
         connection.execute(watches.LINK_EXCLUSIONS_SCHEMA)
         connection.execute(workers.SCHEMA[0])
