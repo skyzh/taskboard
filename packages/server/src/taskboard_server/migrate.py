@@ -1227,14 +1227,20 @@ def revision_report(connection, *, upgrade_preflight=False, exhaustive=True):
 
 
 @contextmanager
-def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import=False, explicit_upgrade=False,
+def migration(engine, *, member_schema=None, apply=False, prepare=None, timing=None, snapshot_import=False, explicit_upgrade=False,
               attachments=False, push_enabled=False):
     with timing.connection(engine) if timing is not None else engine.connect() as connection:
+        if member_schema is not None:
+            from taskboard_server import known_history
+            driver = connection.connection.driver_connection
+            original_members = known_history.require(driver, member_schema)
         # Check before persistent WAL changes and re-read after acquiring the ledger lock.
         assignee_watches.present(connection)
         if prepare is not None and connection.dialect.name == "sqlite":
             enable_sqlite_wal(connection, explicit_upgrade=explicit_upgrade)
         prepare_connection(connection, timing=timing)
+        if member_schema is not None:
+            known_history.need(known_history.require(driver, member_schema, locked=True) == original_members)
         reminder_layout.require(connection)
         require_goal_watch_columns(connection)
         install_subscriptions = missing_wake_subscriptions(connection)
@@ -1460,11 +1466,11 @@ def migrate_extension(engine, name, scripts, *, apply=False):
         return {**report, "applied_revision": target}
 
 
-def prepare_and_upgrade(engine, prepare, *, finish=None, verify=None, timing=None, snapshot_import=False,
+def prepare_and_upgrade(engine, prepare, *, member_schema=None, finish=None, verify=None, timing=None, snapshot_import=False,
                         fixed_server_import=False,
                         explicit_upgrade=False, attachments=False, push_enabled=False):
     try:
-        with migration(engine, apply=True, prepare=prepare, timing=timing,
+        with migration(engine, apply=True, prepare=prepare, timing=timing, member_schema=member_schema,
                        snapshot_import=snapshot_import, explicit_upgrade=explicit_upgrade,
                        attachments=attachments, push_enabled=push_enabled) as (connection, report):
             if snapshot_import and fixed_server_import:

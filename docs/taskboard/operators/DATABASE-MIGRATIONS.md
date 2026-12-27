@@ -6,6 +6,43 @@ operator upgrade. Fresh setup runs the revisions and records the target
 revision before accepting requests. Use `taskboard-migrate` from the target
 release to check or apply those revisions ahead of startup.
 
+## Require existing Inbox delivery history before service preparation
+
+For an existing single shared board whose operator has independently verified
+that `inbox_wake_members` belongs to this ledger, set
+`TASKS_REQUIRE_MEMBER_SCHEMA=main` for SQLite. For PostgreSQL use the exact
+expected schema name from the deployment inventory. Verify the database and
+search path independently. The name must equal `current_schema()` and the
+visible table must be in that schema. Empty or padded values are errors.
+
+Stop other writers and schema tools, including older servers, and retain
+exclusive control of the database, path and configuration throughout the
+operation. Use the same environment for `taskboard-migrate --config` (check
+and upgrade) and every `taskboard-serve --config` process (automatic and
+validate-only startup). Run check first. With the setting omitted, defaults
+stay unchanged and preparation can recreate a lost table empty. Leave it
+unset for verified fresh initialization or a verified predecessor that never
+installed this table.
+
+With the requirement set, startup inspects the selected board before opening
+persistent login sessions. An unavailable PostgreSQL database at this step
+requires a restart once connectivity returns. This early check does not make
+session storage and subsequent ledger preparation one transaction.
+
+The check requires an ordinary table with the expected base columns, key
+and references. Missing additive presence columns can still be upgraded.
+Custom layouts can fail. A matching table, even an empty replacement, does
+not establish identity or completeness. The guard cannot exclude other
+writers, protect a swapped file, or undo a journal mode change before a
+later refusal. It does not monitor running servers. Do not rely on it for
+snapshot import, restore, direct SQL, membership administration, extensions,
+Marketplace, local previews, bare migrations or older binaries.
+
+On refusal, keep writers stopped. Preserve the original and its journal,
+verify the selected ledger, schema, history and backups, and escalate for
+operator review. Do not unset the requirement to retry, fabricate a table,
+or assume rebuilding an index recovers missing deliveries.
+
 ## Before the first project lookup
 
 The migration coordinator installs `board_settings` on an empty database under
