@@ -12,7 +12,7 @@ from tasks_core import find_task, import_notification_on
 from tasks_notification_log import WAKE_SCHEMA
 import tasks_projects as projects
 import tasks_ring1 as ring1
-from tasks_storage import read, write
+from tasks_storage import has_table, read, write
 import tasks_wake_delivery_history as history
 import tasks_wake_members as members
 from tasks_wake_subscriptions import OWNED_READY
@@ -55,6 +55,42 @@ class WakeDeliveryHistoryTest(service.BackendTestCase):
     def page(self, *, project=None, recipient=None, viewer=None, limit=20, before=None):
         with closing(self.open_board()) as db, read(db):
             return history.listing(db, project, recipient, before=before, limit=limit, principal=viewer or self.owner)
+
+    def test_missing_history_is_not_reported_as_a_repairable_index(self):
+        first = self.add()
+        with closing(self.open_board()) as db, write(db):
+            self.batch(db, "taskboard-inbox-" + "a" * 64, first)
+            db.execute("DROP TABLE inbox_wake_members" + (" CASCADE" if self.postgres_dsn else ""))
+        for mode in ({"schema_startup": "validate-only"}, {"schema_operation": "check"},
+                     {"schema_operation": "check-upgrade"}):
+            with self.assertRaisesRegex(ValueError, r"missing inbox_wake_members\.") as failure:
+                self.fixture.app(**mode)
+            self.assertNotIn("upgrade", str(failure.exception).lower())
+            with closing(self.open_board()) as db:
+                self.assertFalse(has_table(db, "inbox_wake_members"))
+
+    def test_missing_member_column_precedes_index_repair(self):
+        with closing(self.open_board()) as db, write(db):
+            db.execute("DROP INDEX inbox_wake_members_receipt")
+            db.execute("ALTER TABLE inbox_wake_members RENAME COLUMN receipt_ref TO legacy_ref")
+        for mode in ({"schema_startup": "validate-only"}, {"schema_operation": "check"},
+                     {"schema_operation": "check-upgrade"}):
+            with self.assertRaisesRegex(ValueError, r"missing inbox_wake_members\.receipt_ref\.") as failure:
+                self.fixture.app(**mode)
+            self.assertNotIn("upgrade", str(failure.exception).lower())
+
+    def test_receipt_rebuild_preserves_delivery_history(self):
+        first, second = self.add(), self.add()
+        with closing(self.open_board()) as db, write(db):
+            self.batch(db, "taskboard-inbox-" + "a" * 64, first, second)
+            self.batch(db, "taskboard-inbox-" + "b" * 64, second, owner=self.other)
+        expected = [self.page(recipient=user)["items"] for user in (self.owner, self.other)]
+        self.assertEqual([len(rows[0]["members"]) for rows in expected], [2, 1])
+        with closing(self.open_board()) as db, write(db):
+            db.execute("DROP INDEX inbox_wake_members_receipt")
+        self.fixture.app(schema_operation="upgrade")
+        self.fixture.app(schema_startup="validate-only")
+        self.assertEqual([self.page(recipient=user)["items"] for user in (self.owner, self.other)], expected)
 
     def test_mixed_batch_projects_edits_and_recipient_filter(self):
         with closing(self.open_board()) as db, write(db):
