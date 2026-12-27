@@ -602,6 +602,59 @@ class TasksServiceTest(BackendTestCase):
                 self.assertEqual(roster(), ([owner], [owner]))
             self.assertEqual(roster(), ([], []))
 
+    def test_runtime_minute_reuse_respects_clipping_and_grant_changes(self):
+        import tasks_runtime_observations as runtime
+
+        names = ("Avery", "Blake", "Casey")
+        self.enterContext(patch.dict(self.provider.people))
+        self.provider.people["Casey"] = dict(
+            self.provider.people["Avery"], name="Casey", preferred_username="casey", sub=str(UUID(int=231)))
+        subjects = {self.provider.people[name]["sub"] for name in names}
+        app = self.app(portal_reader=True, runtime_enrollments={"T": subjects})
+        owners = [self.login(app, name)[1] for name in names]
+        base = datetime(2026, 12, 1, tzinfo=timezone.utc)
+
+        def at(seconds):
+            return base + timedelta(seconds=seconds)
+
+        def stamp(seconds):
+            return runtime.timestamp(at(seconds))
+
+        def chart(start, end):
+            with closing(self.connect()) as db, patch.object(runtime, "intervals", wraps=runtime.intervals) as build:
+                data = runtime.listing(db, "T", {}, principal=None, subjects=subjects, start=at(start),
+                                       end=at(end), now=at(36) + runtime.RETENTION)
+            self.assertEqual(data["observed_through"], stamp(130))
+            self.assertEqual({row["id"] for row in data["agents"]}, set(owners))
+            for row in data["agents"]:
+                spans = [(i["start_at"], i["end_at"], i["readings"]) for i in row["intervals"]]
+                expected = [(stamp(max(start, 36)), stamp(60), [stamp(45)]),
+                            (stamp(60), stamp(120), []), (stamp(120), stamp(end), [stamp(130)])]
+                if start < 36:
+                    expected.insert(0, (stamp(start), stamp(36), []))
+                self.assertEqual(spans, expected)
+            return build.call_args.kwargs
+
+        with closing(self.connect()) as db, write(db):
+            for owner in owners:
+                db.execute("INSERT INTO project_owner_grants(project, principal) VALUES ('T', ?)", (owner,))
+                for second in (45, 130):
+                    runtime.record_directory(db, "T", owner, stamp(second), str(second), "busy")
+
+        first = chart(30, 160)
+        second = chart(40, 165)
+        for key in ("bounds", "format_time"):
+            self.assertIsNot(first[key], second[key])
+            self.assertGreater(first[key].cache_info().hits, 0)
+            self.assertEqual(first[key].cache_info().maxsize, 1442)
+
+        # The same window now has too few visible samples to justify either cache.
+        with closing(self.connect()) as db, write(db):
+            db.execute("DELETE FROM project_owner_grants WHERE project = 'T' AND principal = ?", (owners.pop(),))
+        sparse = chart(30, 160)
+        self.assertIsNone(sparse["bounds"])
+        self.assertIs(sparse["format_time"], runtime.timestamp)
+
     def test_runtime_pilot_uses_signed_project_scoped_observations(self):
         self.replay_runtime_pilot(self.app, self.connect)
 
