@@ -4,7 +4,7 @@ from bisect import bisect_right
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from functools import lru_cache
-from itertools import groupby
+from itertools import chain, groupby, islice
 from math import ceil
 from statistics import median
 import json
@@ -368,33 +368,44 @@ def owner_group(row):
     return None, "People" if row["owner_kind"] == "human" else "Other or unassigned"
 
 
-def dri_intervals(db, bounds, first, end, scope, context, totals, by_owner):
+def interval_transitions(db, bounds, scope, context, replay=()):
     # Recover both seeds in one historical pass. An update can describe the
     # current state but cannot establish a Start for the concurrency chart.
     selection, params = scope
     boundary = f"(action IN ({BOUNDARY_ACTIONS}) OR {closure_sql(context)})"
-    rows = db.execute(
+    before, since = "at < ?", "at >= ?"
+    limits = (bounds[0], *bounds)
+    if replay:
+        markers = ", ".join("(?, ?)" for _ in replay)
+        selection = f"""
+            WITH cuts(ticket, first_id) AS (VALUES {markers})
+            SELECT scoped.*, cuts.first_id FROM ({selection}) AS scoped JOIN cuts ON cuts.ticket = scoped.id
+        """
+        params = (*[value for pair in replay for value in pair], *params)
+        before, since = "events.id < first_id AND at < ?", "events.id >= first_id"
+        limits = (bounds[1], bounds[1])
+    return db.execute(
         f"""
         WITH selected AS ({selection}), seed AS (
             SELECT MAX(CASE WHEN {boundary} THEN events.id END) AS active_id,
-                   MAX(events.id) AS state_id
+                   MAX(events.id) AS state_id, MAX(events.at) AS latest_at
             FROM events JOIN selected ON selected.id = events.task_id
-            WHERE {CURRENT_STATE_EVENT} AND at < ? GROUP BY task_id
+            WHERE {CURRENT_STATE_EVENT} AND {before} GROUP BY task_id
         ), recent AS (
             SELECT events.id, task_id FROM events JOIN selected ON selected.id = events.task_id
-            WHERE {CURRENT_STATE_EVENT} AND at >= ? AND at < ?
+            WHERE {CURRENT_STATE_EVENT} AND {since} AND at < ?
         ), relevant AS (
-            SELECT active_id AS id, 0 AS track_state FROM seed WHERE active_id <> state_id
+            SELECT active_id AS id, 0 AS track_state, NULL AS seed_at, 0 AS phase FROM seed WHERE active_id <> state_id
             -- A completed ticket without a transition in this window contributes
             -- neither an open interval nor a pause. Keep backdated transitions.
-            UNION ALL SELECT state_id, 1 FROM seed JOIN events ON events.id = seed.state_id
+            UNION ALL SELECT state_id, 1, latest_at, 0 FROM seed JOIN events ON events.id = seed.state_id
                 WHERE events.action <> 'done' OR COALESCE(events.state, '') <> 'done'
                    OR events.task_id IN (SELECT task_id FROM recent)
-            UNION ALL SELECT id, 1 FROM recent
+            UNION ALL SELECT id, 1, NULL, 1 FROM recent
         )
-        SELECT events.task_id, events.action, events.actor, events.at, events.id, events.state, track_state,
+        SELECT events.task_id, events.action, events.actor, events.at, events.id, events.state, track_state, seed_at,
                CASE WHEN {boundary} THEN 1 ELSE 0 END AS boundary,
-               selected.dri, owner.kind AS owner_kind, COALESCE(NULLIF(owner.name, ''), owner.username) AS owner_name,
+               tasks.dri, owner.kind AS owner_kind, COALESCE(NULLIF(owner.name, ''), owner.username) AS owner_name,
                CASE WHEN state = 'human_review'
                          AND CAST(json_extract({context}, '$.human_wait') AS TEXT) IN ('1', 'true')
                     THEN 'waiting' ELSE state END AS pause_state,
@@ -402,17 +413,51 @@ def dri_intervals(db, bounds, first, end, scope, context, totals, by_owner):
                          json_extract({context}, '$.wait_kind') IN ('automation', 'external', 'ticket-change', 'resource', 'feedback')
                          OR json_extract({context}, '$.blocked_by') IS NOT NULL) THEN NULL
                     ELSE person.kind END AS participant
-        FROM relevant JOIN events ON relevant.id = events.id JOIN selected ON selected.id = events.task_id
-        LEFT JOIN board_principals owner ON owner.ledger_key = selected.dri
+        FROM relevant JOIN events ON relevant.id = events.id JOIN tasks ON tasks.id = events.task_id
+        LEFT JOIN board_principals owner ON owner.ledger_key = tasks.dri
         LEFT JOIN board_principals person ON person.ledger_key =
             CASE WHEN state = 'parked' THEN events.actor ELSE events.waiting_on END
-        ORDER BY events.task_id, events.id
-        """, (*params, bounds[0], *bounds),
+        ORDER BY events.task_id, relevant.phase, events.id
+        """, (*params, *limits),
     )
-    for _, history in groupby(rows, key=lambda row: row["task_id"]):
+
+
+def interval_histories(db, bounds, scope, context):
+    def groups(replay=()):
+        rows = interval_transitions(db, bounds, scope, context, replay)
+        return groupby(rows, key=lambda row: row["task_id"])
+
+    # A later ledger ID with a pre-window timestamp displaced the real seed.
+    # Recover that seed by ID in bounded batches, retaining the original scope.
+    replay = []
+    for task_id, history in groups():
+        # SQL returns at most two seed rows before the in-window rows.
+        # Only this boundary can reverse ledger order. A replay partitions
+        # by ID instead, so each corrected group streams in ledger order.
+        prefix = list(islice(history, 3))
+        for prior, current in zip(prefix, prefix[1:]):
+            if current["id"] < prior["id"]:
+                replay.append((task_id, current["id"]))
+                break
+        else:
+            yield chain(prefix, history)
+        if len(replay) == 128:
+            for _, corrected in groups(replay):
+                yield corrected
+            replay.clear()
+    if replay:
+        for _, corrected in groups(replay):
+            yield corrected
+
+
+def dri_intervals(db, bounds, first, end, scope, context, totals, by_owner):
+    for history in interval_histories(db, bounds, scope, context):
         opened = pause = latest_at = None
         for event in history:
             at = ledger_seconds(event["at"])
+            # A carried pause can itself predate a previously recorded transition.
+            if event["seed_at"] is not None:
+                latest_at = ledger_seconds(event["seed_at"])
             # Ledger order is authoritative. A backdated state cannot begin a
             # measurable delay until timestamps catch up to the latest transition.
             if at is not None and (latest_at is None or at > latest_at):
