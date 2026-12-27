@@ -5976,7 +5976,8 @@ class BoardQueries:
         ]
 
     def mixed_inbox_work(self, owner, *, project, wake_at=None, delivery=False, pickup_at=None, ready_order_at=None,
-                         timed_asks=True, sender_order=False, legacy_ready_order=False, feedback_rechecks=True):
+                         timed_asks=True, sender_order=False, legacy_ready_order=False, feedback_rechecks=True,
+                         recovery_only=False):
         instant = pickup_at or wake_at or ledger.timestamp()
         today = pacific_day(instant)
         ordinary, continuations, wait_reviews = [], [], []
@@ -5990,7 +5991,10 @@ class BoardQueries:
             else:
                 ordinary.append(work)
         feedback_only = bool(ordinary and not sender_order)
-        asks = [] if feedback_only and not feedback_rechecks else self.requested_asks(
+        # Recovery consumes only Ready and in-progress items. Ask and wait-review
+        # fallback items are both discarded by that lane.
+        skip_asks = (recovery_only and delivery and sender_order) or (feedback_only and not feedback_rechecks)
+        asks = [] if skip_asks else self.requested_asks(
             owner, project=project, today=today, due_only=True, all_due=True, now=instant, timed=timed_asks,
             feedback_rechecks=feedback_rechecks, feedback_only=feedback_only,
         )

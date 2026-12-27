@@ -147,6 +147,7 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
     pending_goal = False
     recovered = None
     for item in inbox_wake_items(board, owner, project=None, wake_at=wake_at, sender_order=True,
+                                 recovery_only=lane == "recovery",
                                  ready_order_at=ready_order_at, legacy_ready_order=legacy_ready_order):
         if lane == "quiet" and item.kind == "in_progress":
             continue

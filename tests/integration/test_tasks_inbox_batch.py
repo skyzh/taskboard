@@ -493,6 +493,38 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertEqual([m["ticket"] for m in json.loads(self.history(key)["members"])], [visible["task"]])
         self.assertNotIn(hidden["task"], json.loads(self.wire[0])["summary"])
 
+    def test_recovery_omits_ask_reads_but_quiet_keeps_due_fallback(self):
+        fixture = self.fixture
+        self.origin = datetime(2030, 4, 1, 16, tzinfo=timezone.utc).timestamp()
+        fixture.now = self.origin
+        human, recipient = fixture.service.login(fixture.service.app(portal_reader=True), "Sam")
+        with patch("tasks_core.timestamp", return_value=self.stamp(-3600)):
+            ticket = fixture.create()["task"]
+            fixture.board.invoke("advance-task", {
+                "id": ticket, "transition": "park", "review_after": "2030-04-02", "note": "Check tomorrow.",
+            }, write=True)
+            ask = fixture.board.invoke("raise-attention", {
+                "id": ticket, "intent": "fyi", "recipient": recipient, "reason": "Check the format.",
+            }, write=True)
+            fixture.service.call(human, f"/api/v1/notifications/requests/{ask['id']}/reminder",
+                                 method="PUT", json={"date": "2030-04-01"})
+        with patch("tasks_core.timestamp", return_value=self.stamp(-300)):
+            ready = fixture.create()["task"]
+
+        def select(lane, offset=0):
+            with closing(fixture.service.connect()) as db, read(db):
+                items, *_ = inbox_batch.select_batch_members(
+                    db, "Fixture", fixture.owner, None, self.stamp(offset), lane=lane, direct=True,
+                    ready_recovery_age=300, allows_ready=lambda *_: True,
+                    observed=lambda kind, key: lane == "quiet" and kind == "ready",
+                )
+                return [(item.kind, item.ticket) for item in items]
+
+        with patch.object(inbox_batch.BoardQueries, "requested_asks", side_effect=AssertionError("unused Ask read")):
+            self.assertEqual(select("recovery", -1), [])
+            self.assertEqual(select("recovery"), [("ready", ready)])
+        self.assertEqual(select("quiet"), [("ask_recheck", ticket)])
+
     def test_recovery_reset_keeps_exact_ready_episode_across_restart(self):
         fixture = self.fixture
         self.origin = int(self.origin)
