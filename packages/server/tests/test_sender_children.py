@@ -16,6 +16,37 @@ from taskboard_server.managed_ready import SampledIdleGate
 
 
 class SenderChildrenTest(TestCase):
+    def test_population_and_identity_coverage_are_independent_of_idle(self):
+        counts = SchedulerCounts()
+        board = api.BoardPresence("server", "sender", "fixture", counts)
+        board.track("Former", "one")
+        board.track("Owner", "one").reset()
+        board.track("OWNER", "one")
+        board.track("Peer", "two")
+        self.assertEqual(counts.snapshot()["events"], {"wake_trackers": 2})
+        row = {"name": "Owner", "id": "one", "status": "active", "activity": "online",
+               "activityDetail": "Busy"}
+        other = dict(row, name="Peer")
+        del other["id"]
+        response = {"runtimeContext": {"serverId": "server", "agentId": "sender"}, "agents": [row, other]}
+        with patch.object(api, "_get", return_value=response) as get:
+            board.read("Owner", "one", fresh=True)
+            self.assertEqual(counts.events["wake_id_matches"], 1)
+            self.assertEqual(counts.events["wake_id_missing"], 1)
+            row["activityDetail"] = "Idle"
+            other["id"] = "wrong"
+            self.assertEqual(board.read("Owner", "one", fresh=True), "idle")
+            response["agents"] = [row, dict(row, name="OWNER")]
+            self.assertEqual(board.read("Owner", "one", fresh=True), "unknown")
+            get.side_effect = TimeoutError
+            board.read("Owner", "one", fresh=True)
+            self.assertEqual(get.call_count, 4)
+        self.assertEqual(counts.snapshot()["events"], {
+            "wake_trackers": 2, "presence_reads": 4, "presence_failures": 1,
+            "wake_id_matches": 2, "wake_id_missing": 1, "wake_observations": 1,
+            "wake_unusable": 7, "wake_invalidations": 1,
+        })
+
     def test_coverage_counts_only_actual_snapshots_and_one_outcome_per_episode(self):
         counts = SchedulerCounts()
         now = 0
@@ -47,6 +78,7 @@ class SenderChildrenTest(TestCase):
             tracker.finish(False)
             self.assertEqual(get.call_count, 6)
         self.assertEqual(counts.snapshot()["events"], {
+            "wake_trackers": 1, "wake_id_matches": 4, "wake_id_missing": 1,
             "presence_reads": 6, "wake_observations": 3, "wake_unusable": 3,
             "wake_invalidations": 2, "wake_cold": 3, "wake_eligible": 1,
             "wake_potential_seconds": 0, "wake_veto": 1, "wake_unknown": 1,
@@ -74,7 +106,7 @@ class SenderChildrenTest(TestCase):
             self.assertEqual(result.result(), "idle")
         tracker.begin()
         tracker.finish(True)
-        self.assertEqual(counts.snapshot()["events"], {"wake_cold": 2, "wake_unknown": 2})
+        self.assertEqual(counts.snapshot()["events"], {"wake_trackers": 1, "wake_cold": 2, "wake_unknown": 2})
 
     def test_one_board_request_for_simultaneous_demand_and_fresh_final(self):
         counts = SchedulerCounts()

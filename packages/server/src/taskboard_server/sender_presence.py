@@ -56,7 +56,9 @@ class BoardPresence:
     def track(self, handle, subject):
         with self.lock:
             tracker = WakeCoverage(self.counts, self.clock)
-            self.coverage[handle.casefold(), subject] = tracker
+            if subject not in self.coverage:
+                self.counts.add("wake_trackers")
+            self.coverage[subject] = handle.casefold(), tracker
             return tracker
 
     @classmethod
@@ -82,7 +84,11 @@ class BoardPresence:
                 continue
             name = row["name"].casefold()
             state = "unknown"
-            if name not in rows and row.get("status") == "active" and row.get("activity") == "online":
+            if name in rows:
+                # Ambiguous names are neither an ID match nor a missing ID.
+                rows[name] = "unknown", ""
+                continue
+            if row.get("status") == "active" and row.get("activity") == "online":
                 detail = row.get("activityDetail")
                 if detail == "Idle":
                     state = "idle"
@@ -106,7 +112,7 @@ class BoardPresence:
                 # Never reuse an observation for final authorization.
                 observed_at = self.clock()
                 self.until = observed_at + 5
-                for (name, recipient), tracker in self.coverage.items():
+                for recipient, (name, tracker) in self.coverage.items():
                     tracker.observe(started, observed_at, self.rows.get(name), recipient)
             state, observed = self.rows.get(handle.casefold(), ("unknown", None))
         if state == "unknown" or (state == "online" and not allow_online):
@@ -155,6 +161,11 @@ class WakeCoverage:
         with self.lock:
             if started < self.since:
                 return
+            if row is not None:
+                if row[1] is None:
+                    self.counts.add("wake_id_missing")
+                elif subject and row[1] == subject:
+                    self.counts.add("wake_id_matches")
             if not subject or row != ("idle", subject):
                 self.counts.add("wake_unusable")
                 self._invalidate()

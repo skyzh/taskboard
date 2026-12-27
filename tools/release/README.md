@@ -1210,9 +1210,24 @@ builds. The API sender starts no Raft child. Its optional counters record
 status file local because its scope rows identify recipients.
 
 The same opt-in totals measure overlap for ordinary board-wide wake delivery.
-Quiet Inbox, recovery and Online trials are excluded. Each scope counts an
-actual board fetch once, including fresh checks. Cache hits and profile
-fallbacks add no observations. `wake_observations` counts matching Idle rows
+Quiet Inbox, recovery and Online trials are excluded. Read `wake_trackers`
+as an absolute total after startup. It counts distinct enrolled subjects
+registered for ordinary wake measurement in this process, even before a fetch.
+Re-registration and gate resets do not increase it. Zero means no registered
+population. With a positive total, a zero change in `presence_reads` means
+the board was never fetched during the interval.
+
+For the same interval, add the changes in `wake_observations` and
+`wake_unusable` to count scope observations. Each tracked scope contributes
+once per fetch, including fresh checks, unless a reset invalidated the
+in-flight fetch. Cache hits and profile fallbacks add no observations.
+`wake_id_matches` counts explicit matches regardless of activity.
+`wake_id_missing` counts unique rows with an absent or null ID, including
+busy recipients. Subtract both from total scope observations for other
+unusable identity evidence such as mismatches, ambiguous or absent rows
+and failed reads. A zero denominator leaves identity coverage unknown.
+
+`wake_observations` counts matching Idle rows
 with an explicit enrolled ID. `wake_unusable` counts other rows or unavailable
 snapshots. `wake_invalidations` counts discarded runs of observations, including
 empty scans, pause changes, gate resets and gaps of at least 20 seconds.
