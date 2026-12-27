@@ -74,6 +74,7 @@ class SampledIdleGate:
 
     def __init__(self, read_status, *, clock=monotonic, include_boundary=False, online_after=None, board_presence=False):
         self.read_status = read_status
+        self.coverage = getattr(read_status, "coverage", None)
         self.board_presence = board_presence
         self.clock = clock
         self.include_boundary = include_boundary
@@ -81,11 +82,20 @@ class SampledIdleGate:
         self.reset()
 
     def reset(self):
+        if self.coverage is not None:
+            self.coverage.reset()
         self.status = None
         self.first_observed = None
         self.last_sample = None
 
     def eligible(self, *, final=False, status="idle", first_sample=False):
+        eligible = self._eligible(final, status, first_sample)
+        if final and self.coverage is not None:
+            # Both batched wakes and pending singleton goals use this verdict.
+            self.coverage.finish(eligible)
+        return eligible
+
+    def _eligible(self, final, status, first_sample):
         now = self.clock()
         if final or first_sample or self.last_sample is None or now - self.last_sample >= _DELAY:
             try:

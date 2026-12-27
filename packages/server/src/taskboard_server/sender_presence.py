@@ -51,6 +51,15 @@ class BoardPresence:
         self.lock = Lock()
         self.until = 0
         self.rows = {}
+        self.coverage = {}
+
+    def track(self, handle, subject):
+        with self.lock:
+            tracker = WakeCoverage(self.counts, self.clock)
+            if subject not in self.coverage:
+                self.counts.add("wake_trackers")
+            self.coverage[subject] = handle.casefold(), tracker
+            return tracker
 
     @classmethod
     def open(cls, server, slug, counts=None):
@@ -75,7 +84,11 @@ class BoardPresence:
                 continue
             name = row["name"].casefold()
             state = "unknown"
-            if name not in rows and row.get("status") == "active" and row.get("activity") == "online":
+            if name in rows:
+                # Ambiguous names are neither an ID match nor a missing ID.
+                rows[name] = "unknown", ""
+                continue
+            if row.get("status") == "active" and row.get("activity") == "online":
                 detail = row.get("activityDetail")
                 if detail == "Idle":
                     state = "idle"
@@ -87,6 +100,8 @@ class BoardPresence:
     def read(self, handle, subject, *, fresh=False, allow_online=False):
         with self.lock:
             if fresh or self.clock() >= self.until:
+                if self.coverage:
+                    started = self.clock()
                 try:
                     self.rows = self._snapshot()
                 except (OSError, ValueError, KeyError, TypeError):
@@ -95,7 +110,10 @@ class BoardPresence:
                         self.counts.add("presence_failures")
                 # Share ordinary observations within half the ten-second poll.
                 # Never reuse an observation for final authorization.
-                self.until = self.clock() + 5
+                observed_at = self.clock()
+                self.until = observed_at + 5
+                for recipient, (name, tracker) in self.coverage.items():
+                    tracker.observe(started, observed_at, self.rows.get(name), recipient)
             state, observed = self.rows.get(handle.casefold(), ("unknown", None))
         if state == "unknown" or (state == "online" and not allow_online):
             return "unknown"
@@ -114,3 +132,71 @@ class BoardPresence:
             except (OSError, ValueError, KeyError, TypeError):
                 return "unknown"
         return state if observed == subject else "unknown"
+
+
+class WakeCoverage:
+    """Process-local observation only. Never supplies a delivery decision."""
+
+    def __init__(self, counts, clock):
+        self.counts, self.clock = counts, clock
+        self.lock = Lock()
+        self.pending = False
+        self.first = self.last = self.lead = None
+        self.since = clock()
+
+    def _invalidate(self):
+        if self.first is not None:
+            self.counts.add("wake_invalidations")
+        self.first = self.last = self.lead = None
+
+    def reset(self):
+        with self.lock:
+            self.since = self.clock()
+            self._invalidate()
+            if self.pending:
+                self.counts.add("wake_unknown")
+                self.pending = False
+
+    def observe(self, started, at, row, subject):
+        with self.lock:
+            if started < self.since:
+                return
+            if row is not None:
+                if row[1] is None:
+                    self.counts.add("wake_id_missing")
+                elif subject and row[1] == subject:
+                    self.counts.add("wake_id_matches")
+            if not subject or row != ("idle", subject):
+                self.counts.add("wake_unusable")
+                self._invalidate()
+                return
+            if self.last is not None and at - self.last >= 20:
+                self._invalidate()
+            if self.first is None:
+                self.first = at
+            self.last = at
+            self.counts.add("wake_observations")
+
+    def begin(self):
+        with self.lock:
+            if self.pending:
+                return
+            self.pending = True
+            self.counts.add("wake_cold")
+            # A cache hit never extends observed time. Round down to whole polls.
+            if self.last is not None and self.clock() - self.last < 5:
+                self.lead = min(30, int((self.last - self.first) // 10) * 10)
+
+    def finish(self, eligible):
+        with self.lock:
+            if not self.pending:
+                return
+            self.pending = False
+            if not eligible:
+                self.counts.add("wake_veto")
+            elif self.lead is None:
+                self.counts.add("wake_unknown")
+            else:
+                self.counts.add("wake_eligible")
+                self.counts.add("wake_potential_seconds", self.lead)
+            self.lead = None

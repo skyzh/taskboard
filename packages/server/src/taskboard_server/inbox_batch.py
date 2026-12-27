@@ -518,7 +518,11 @@ class InboxBatchDelivery:
                 self.scan = {"at": datetime.fromtimestamp(now, timezone.utc).isoformat(),
                              "empty": True, "attempts": []}
                 return "idle", None
-        eligible = direct or self.sender.idle_gate.eligible(first_sample=lane == "recovery")
+        gate = self.sender.idle_gate
+        cold = initial is not None and lane is None and gate.last_sample is None
+        eligible = direct or gate.eligible(first_sample=lane == "recovery")
+        if cold and gate.coverage is not None:
+            gate.coverage.begin()
         # Give newly quiet work its own send even while a prior recovery
         # awaits reconciliation. Preserve the exact previously submitted row.
         if journal is not None and lane == "recovery" and self.sender.recovery_profile is not None:

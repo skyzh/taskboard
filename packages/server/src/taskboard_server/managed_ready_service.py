@@ -157,7 +157,9 @@ def _delivery_gate(db, identity, enrolled, presence=None):
     # Active trials use their ticket-only path until the configured deadline.
     online_after = enrolled.online_ready.expires_at if enrolled.online_ready else 0
     return SampledIdleGate(
-        _recipient_status(db, identity, allow_online=enrolled.board_wide, presence=presence),
+        _recipient_status(db, identity, allow_online=enrolled.board_wide, presence=presence,
+                          measure=bool(presence and presence.counts and enrolled.board_wide
+                                       and not enrolled.online_ready and enrolled.app_delivery != "inbox")),
         clock=monotonic, include_boundary=True, board_presence=presence is not None,
         online_after=online_after if enrolled.board_wide else None,
     )
@@ -308,6 +310,8 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                                 current_pause = sender.paused_project()
                                 if plan and current_pause != paused:
                                     plan.reset("reset_project_pause")
+                                    if gate.coverage is not None:
+                                        gate.coverage.reset()
                                 paused = current_pause
                                 if schedule:
                                     enrollment = schedule.enrollment(db, saved["owner"])
@@ -368,6 +372,8 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                     poll_step = None
                     stop.wait(_POLL_SECONDS)
             finally:
+                if gate.coverage is not None:
+                    gate.coverage.reset()
                 grant.clear()
     except BlockingIOError:
         report("state_locked")
