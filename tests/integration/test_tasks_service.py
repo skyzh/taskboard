@@ -20350,6 +20350,9 @@ class TasksServiceTest(BackendTestCase):
         with patch("tasks_core.timestamp", return_value=at(0)):
             self.action(avery, "report-runtime-observation", {"project": "T", "observed_at": at(0),
                         "run_id": "c21cffb8-7a27-4027-b12e-1e0a019dbcee", "state": "thinking", "raft_status": "active; thinking"})
+        with patch("tasks_core.timestamp", return_value=at(60)):
+            self.action(avery, "report-runtime-observation", {"project": "T", "observed_at": at(60),
+                        "run_id": "7b88dde6-e755-4e43-9d55-c76ad49a4f49", "state": "online", "raft_status": "active; online"})
         path = "/api/v1/stats?project=T&period=hour"
         with (
             patch("tasks_stats.datetime", wraps=datetime) as stats_clock,

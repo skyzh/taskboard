@@ -74,6 +74,26 @@ class StatsTest(unittest.TestCase):
         return tasks_stats.snapshot(self.db, period, NOW, project=project, principal=principal,
                                     include_human_attention=True)["human_attention"]
 
+    def test_overlap_requires_classifiable_readings_inside_child_union(self):
+        first = int(NOW.timestamp())
+
+        def minute(index, state="unknown", **extra):
+            start = NOW + timedelta(minutes=index)
+            return {"start_at": start.isoformat(), "end_at": (start + timedelta(minutes=1)).isoformat(),
+                    "state": state, "readings": [start.isoformat()], **extra}
+
+        spans = [(first + 15, first + 75), (first + 90, first + 150)]
+        for sample in (minute(0, raft_activity="online"), minute(0, raft_activity="error"),
+                       minute(0, directory_activity="busy"), minute(0, directory_activity="idle"),
+                       minute(0), minute(0, "working", readings=[])):
+            with self.subTest(sample=sample):
+                self.assertEqual(tasks_stats.measured_overlap(spans, [sample]), (None, 0))
+        for idle in (minute(0, "idle"), minute(0, raft_activity="offline"),
+                     minute(0, raft_activity="online", raft_status="active; online: Idle")):
+            self.assertEqual(tasks_stats.measured_overlap(spans, [idle]), (0, 45))
+        intervals = [minute(0, raft_activity="online"), minute(1, "working"), minute(2, "idle")]
+        self.assertEqual(tasks_stats.measured_overlap(spans, intervals), (45, 75))
+
     def test_human_attention_reports_legacy_coverage_and_half_open_periods(self):
         self.db.execute(ATTENTION_SCHEMA)
         self.db.execute(ATTENTION_WAIT_SCHEMA)
