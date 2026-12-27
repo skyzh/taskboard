@@ -9,6 +9,7 @@ import tasks_core as ledger
 import tasks_fyi
 import tasks_projects as projects
 import tasks_profiles as profiles
+from .migrations.watched_deferrals import WATCHED_DEFERRALS as WATCHED_DEFERRALS
 from .request_fields import RequestError, text
 from tasks_queries import (
     ATTENTION_DUE, ATTENTION_SELECT, FYI_EVENTS, PACIFIC, REMINDER_DEFERRED, TASK_REFERENCE,
@@ -16,14 +17,6 @@ from tasks_queries import (
 )
 
 
-WATCHED_DEFERRALS = """
-    CREATE TABLE IF NOT EXISTS watched_notification_deferrals (
-        recipient TEXT NOT NULL REFERENCES board_principals (ledger_key),
-        event_id BIGINT NOT NULL REFERENCES events (id),
-        remind_on TEXT NOT NULL,
-        PRIMARY KEY (recipient, event_id)
-    )
-"""
 SOURCES = ("decision", "request", "watched")
 TYPES = ("question", "fyi", "watched")
 STATES = ("open", "deferred", "history")
