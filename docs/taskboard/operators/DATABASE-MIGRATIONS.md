@@ -15,14 +15,28 @@ expected schema name from the deployment inventory. Verify the database and
 search path independently. The name must equal `current_schema()` and the
 visible table must be in that schema. Empty or padded values are errors.
 
-Stop other writers and schema tools, including older servers, and retain
-exclusive control of the database, path and configuration throughout the
-operation. Use the same environment for `taskboard-migrate --config` (check
+Use the same environment for `taskboard-migrate --config` (check
 and upgrade) and every `taskboard-serve --config` process (automatic and
 validate-only startup). Run check first. With the setting omitted, defaults
 stay unchanged and preparation can recreate a lost table empty. Leave it
 unset for verified fresh initialization or a verified predecessor that never
-installed this table.
+installed this table. Use provisioning or release records to confirm which
+case applies before allowing creation. A missing table alone cannot
+distinguish a new board from a damaged one.
+
+**SQLite preflight.** On an existing WAL ledger, an advisory schema check
+or validate-only startup can read a snapshot while ordinary receipt writes
+continue. A pass describes only that snapshot. An older server can recreate
+a missing table empty while validation still sees the previous table.
+Before relying on a check for cutover, exclude older initializers, schema
+tools, destructive changes and database or configuration swaps through
+handoff. Verify ledger identity and receipt continuity independently.
+
+**Writable startup or upgrade.** Stop other writers and retain exclusive
+control of the ledger, path and configuration. SQLite uses `BEGIN IMMEDIATE`
+and may time out waiting for a writer. For SQLite, first preserve a
+consistent recovery copy of the database with its journal and any `-wal`
+and `-shm` sidecars. Record the journal mode and a verified history baseline.
 
 With the requirement set, startup inspects the selected board before opening
 persistent login sessions. An unavailable PostgreSQL database at this step
@@ -38,10 +52,17 @@ later refusal. It does not monitor running servers. Do not rely on it for
 snapshot import, restore, direct SQL, membership administration, extensions,
 Marketplace, local previews, bare migrations or older binaries.
 
-On refusal, keep writers stopped. Preserve the original and its journal,
-verify the selected ledger, schema, history and backups, and escalate for
-operator review. Do not unset the requirement to retry, fabricate a table,
-or assume rebuilding an index recovers missing deliveries.
+**On refusal or abort**, stop writes and preserve the original database,
+journal and sidecars together. Do not delete sidecars or force a checkpoint.
+Even when index repair rolls back and rows are unchanged, SQLite may have
+switched from DELETE to WAL. Before retrying, verify the selected ledger,
+schema, journal mode and receipt history against the baseline and backups.
+Account for legitimate intervening commits. Escalate unexplained changes
+for operator review. Do not unset the requirement to retry, fabricate a
+table or assume rebuilding an index recovers missing deliveries.
+
+See the [configured guard tests](../../../tests/integration/test_member_history_guard.py)
+and [installed login startup checks](../../../tools/ci/member_history_login.py).
 
 ## Before the first project lookup
 
