@@ -1,5 +1,6 @@
 """Refresh project GitHub extensions and match deployments to linked PRs."""
 
+from datetime import datetime
 from itertools import groupby
 import json
 from pathlib import Path
@@ -72,6 +73,63 @@ def _metadata_sources(db, configured, *, limit):
     ).fetchall()
     chosen = {row["id"] for row in priority}
     return (priority + [row for row in routine if row["id"] not in chosen])[:limit]
+
+
+def _unresolved(db, configured):
+    from tasks_knowledge import active_sql
+
+    filters, args = [], []
+    for project, options in configured.items():
+        rule = options.get(extensions.EVENTS)
+        if rule and rule.merge is not None:
+            prefix = f"https://github.com/{rule.repository}/pull/"
+            filters.append("(tasks.project_prefix = ? AND SUBSTR(LOWER(s.target), 1, ?) = ?)")
+            args.extend((project, len(prefix), prefix))
+    if not filters:
+        return []
+    return db.execute(f"""
+        SELECT s.*, g.checked_at FROM sources s
+        LEFT JOIN github_source_status g ON g.source_id = s.id
+        WHERE s.kind = 'github' AND g.merge_commit IS NULL AND COALESCE(g.state, '') <> 'closed'
+          AND EXISTS (SELECT 1 FROM task_sources ts JOIN tasks ON tasks.id = ts.task_id
+                      WHERE ts.source_id = s.id AND {active_sql(db, 'tasks.id')} AND ({" OR ".join(filters)}))
+        ORDER BY COALESCE(g.checked_at, ''), s.id
+    """, args).fetchall()
+
+
+def _coverage(db, configured):
+    rows = _unresolved(db, configured)
+    now = datetime.fromisoformat(ledger.timestamp())
+    # Link audits predate provider status. Older imported links may have
+    # no audit, so report unknown age separately instead of assuming freshness.
+    missing = [r["id"] for r in rows if not r["checked_at"]]
+    linked_at = {}
+    for offset in range(0, len(missing), 400):
+        ids = missing[offset:offset + 400]
+        linked_at.update(db.execute(f"""
+            SELECT ts.source_id, MIN(e.at) FROM task_sources ts JOIN events e ON e.task_id = ts.task_id
+            WHERE ts.source_id IN ({",".join("?" for _ in ids)})
+              AND CAST(json_extract(e.context, '$.audit.source_id') AS TEXT) = CAST(ts.source_id AS TEXT)
+            GROUP BY ts.source_id
+        """, ids).fetchall())
+    ages = [max(0, int((now - datetime.fromisoformat(stamp)).total_seconds()))
+            for r in rows if (stamp := _time(r["checked_at"] or linked_at.get(r["id"])))]
+    return {"unresolved": len(rows), "never_checked": sum(not r["checked_at"] for r in rows),
+            "unknown_age": len(rows) - len(ages), "oldest_seconds": max(ages, default=None),
+            "stale": sum(age >= extensions.STALE_AFTER.total_seconds() for age in ages)}
+
+
+def _spare_pulls(db, configured, attempted, remaining):
+    # Only after the full rotation stops do we know the cost of CI pagination.
+    limit = min(_BATCH_SIZE - len(attempted), remaining)
+    if limit <= 0:
+        return []
+    rows = [r for r in _unresolved(db, configured) if r["id"] not in attempted]
+    new = [r for r in rows if not r["checked_at"]]
+    open_pulls = [r for r in rows if r["checked_at"]]
+    split = max(limit // 2, limit - len(open_pulls))
+    first = new[:split]
+    return first + open_pulls[:limit - len(first)]
 
 
 def _deployment_candidates(db, project):
@@ -228,7 +286,7 @@ def _record_conflicts(db, source_id, item, metadata, projects, checked_at, read_
     return count
 
 
-def refresh(db, reader, configured, *, release_source=None, board_url, require_reads=None):
+def refresh(db, reader, configured, *, release_source=None, board_url, require_reads=None, report_coverage=False):
     """Run one bounded provider read and project rule pass outside service requests."""
     configured = {key: value for key, value in configured.items()
                   if (value.get(extensions.STATUS) or value.get(extensions.EVENTS))
@@ -238,6 +296,8 @@ def refresh(db, reader, configured, *, release_source=None, board_url, require_r
         _refresh(db, reader, configured, release_source, board_url, require_reads, result)
     except RefreshDeferred as deferred:
         result["deferred"] = {"reason": deferred.reason, "retry_at": deferred.retry_at}
+    if report_coverage:
+        result["merge_coverage"] = _coverage(db, configured)
     return result
 
 
@@ -271,7 +331,11 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
         else:
             candidates.append((queued, queued["project"], (queued,)))
     candidates.extend((source, None, overlapping.get(source["id"], ())) for source in routine)
-    for source, project, cues in candidates:
+    attempted = set()
+    metadata_only = False
+    while candidates:
+        source, project, cues = candidates.pop(0)
+        attempted.add(source["id"])
         checked_at = ledger.timestamp()
         try:
             item = _source(source["target"])
@@ -295,20 +359,25 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
             with tasks_storage.write(db):
                 webhooks.acknowledge(db, source)
             continue
-        read_ci = bool(_ci_policies(settings, item))
+        read_ci = not metadata_only and bool(_ci_policies(settings, item))
         conflict_projects = [prefix for prefix, options in scope.items() if item.kind == "pull"
                              and (rule := options.get(extensions.EVENTS))
                              and watcher_settings[prefix]["settings"]["report_conflicts"]
                              and rule.repository == repository(item)]
         budget = remaining_reads if project is None else remaining_webhook_reads
         watched = proofs.watched(db, source["id"], item, selected, scope)
-        observation = _read_observations(item, reader, settings, budget, read_ci=read_ci,
+        observation = _read_observations(item, reader, {} if metadata_only else settings, budget, read_ci=read_ci,
                                          observe_conflicts=bool(conflict_projects), require_reads=require_reads)
         if observation is None:
             if project is not None:
                 continue
-            # Leave the next source unattempted so it starts the following pass.
-            break
+            if pending or metadata_only:
+                break
+            # Preserve the next full cursor, even if its metadata fits now.
+            attempted.remove(source["id"])
+            metadata_only = True
+            candidates = [(row, None, ()) for row in _spare_pulls(db, configured, attempted, remaining_reads)]
+            continue
         reads, (updates, review_state, errors, metadata), read_started_ns = observation
         cost = reads + int(read_ci and metadata is not None)
         remaining_reads -= cost
@@ -367,7 +436,12 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
                     webhooks.acknowledge(db, cue)
             # Keep the ordinary poll's priority based on its own attempts.
             proofs.capture(db, source["id"], item, metadata, watched, current, scope)
-            merged = observe_metadata(db, source, item, metadata, settings, checked_at, update_status=project is None)
+            merged = observe_metadata(db, source, item, metadata, settings, checked_at,
+                                      update_status=project is None, metadata_only=metadata_only)
+            if metadata_only:
+                ledger.bump_revision(db)
+                result["sources"] += 1
+                continue
             result["activity"] += save_updates(
                 db, source, item, updates, settings, activity_rules(settings, item),
                 review_state=review_state, merged=merged,
