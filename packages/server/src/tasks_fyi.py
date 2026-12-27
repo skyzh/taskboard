@@ -16,6 +16,38 @@ SCHEMA = """
 """
 
 
+# Like Ask adjustments, non-default priorities travel with board_settings.
+# A revision key describes the superseded version, never the current one.
+def priority_sql(alias):
+    return f"""COALESCE((SELECT value FROM board_settings
+                         WHERE key = 'fyi_priority:' || CAST({alias}.id AS TEXT)), 'normal')"""
+
+
+HISTORY = """
+    SELECT version.*, COALESCE(urgency.value, 'normal') AS fyi_priority
+    FROM attention_fyi_revisions AS version
+    LEFT JOIN board_settings AS urgency
+      ON urgency.key = 'fyi_priority:' || CAST(version.request_id AS TEXT) || ':' || CAST(version.revision AS TEXT)
+"""
+
+
+def priority(db, request_id, revision=None):
+    suffix = "" if revision is None else f":{revision}"
+    row = db.execute("SELECT value FROM board_settings WHERE key = ?",
+                     (f"fyi_priority:{request_id}{suffix}",)).fetchone()
+    return row[0] if row else "normal"
+
+
+def save_priority(db, request_id, value, revision=None):
+    suffix = "" if revision is None else f":{revision}"
+    key = f"fyi_priority:{request_id}{suffix}"
+    if value == "normal":
+        db.execute("DELETE FROM board_settings WHERE key = ?", (key,))
+    else:
+        db.execute("INSERT INTO board_settings (key, value) VALUES (?, ?) "
+                   "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (key, value))
+
+
 def has_tags(db):
     return "tags" in tasks_storage.table_columns(db, "attention_requests")
 
@@ -40,6 +72,6 @@ def revisions(db, request_ids):
 
 def snapshot(db, request_id, revision):
     return db.execute(
-        "SELECT * FROM attention_fyi_revisions WHERE request_id = ? AND revision = ?",
+        HISTORY + " WHERE request_id = ? AND revision = ?",
         (request_id, revision),
     ).fetchone()

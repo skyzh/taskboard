@@ -9,6 +9,7 @@ from math import ceil
 from statistics import median
 import json
 
+import tasks_activity_deletions as activity_deletions
 from tasks_ask_policy import ASK_REQUEST
 import tasks_profiles as profiles
 import tasks_projects as projects
@@ -328,11 +329,17 @@ def dri_intervals(db, bounds, first, end, scope, context, totals, by_owner):
                    MAX(events.id) AS state_id
             FROM events JOIN selected ON selected.id = events.task_id
             WHERE {CURRENT_STATE_EVENT} AND at < ? GROUP BY task_id
+        ), recent AS (
+            SELECT events.id, task_id FROM events JOIN selected ON selected.id = events.task_id
+            WHERE {CURRENT_STATE_EVENT} AND at >= ? AND at < ?
         ), relevant AS (
             SELECT active_id AS id, 0 AS track_state FROM seed WHERE active_id <> state_id
-            UNION ALL SELECT state_id, 1 FROM seed
-            UNION ALL SELECT events.id, 1 FROM events JOIN selected ON selected.id = events.task_id
-                WHERE {CURRENT_STATE_EVENT} AND at >= ? AND at < ?
+            -- A completed ticket without a transition in this window contributes
+            -- neither an open interval nor a pause. Keep backdated transitions.
+            UNION ALL SELECT state_id, 1 FROM seed JOIN events ON events.id = seed.state_id
+                WHERE events.action <> 'done' OR COALESCE(events.state, '') <> 'done'
+                   OR events.task_id IN (SELECT task_id FROM recent)
+            UNION ALL SELECT id, 1 FROM recent
         )
         SELECT events.task_id, events.action, events.actor, events.at, events.id, events.state, track_state,
                CASE WHEN {boundary} THEN 1 ELSE 0 END AS boundary,
@@ -624,25 +631,28 @@ def ticket_flow(db, scope, context, bounds, first, width, count, totals, by_owne
     closed = closure_sql(context)
     rows = db.execute(
         f"""
-        WITH selected AS ({selection}), first_adds AS ({FIRST_ADDS}), completions AS (
-            SELECT task_id, MAX(events.id) AS last_done
-            FROM events JOIN selected ON selected.id = events.task_id
-            WHERE action = 'done' AND at >= ? AND at < ? GROUP BY task_id
+        WITH selected AS ({selection}), first_adds AS ({FIRST_ADDS}), recent AS (
+            SELECT events.id, task_id, action FROM events JOIN selected ON selected.id = events.task_id
+            WHERE at >= ? AND at < ? AND (action IN ('add', 'done') OR {closed})
+        ), completions AS (
+            SELECT task_id, MAX(id) AS last_done FROM recent WHERE action = 'done' GROUP BY task_id
+        ), relevant AS (
+            SELECT id FROM recent
+            UNION
+            SELECT events.id FROM completions JOIN events ON events.task_id = completions.task_id
+            WHERE events.id <= completions.last_done AND (action IN ('add', 'start', 'done') OR {closed}
+                OR (action = 'transfer' AND json_extract({context}, '$.ownership_action') = 'reopen'))
         )
         SELECT selected.id, project_prefix, project_number, events.id AS event_id, at,
                selected.dri, owner.kind AS owner_kind, COALESCE(NULLIF(owner.name, ''), owner.username) AS owner_name,
                CASE WHEN {closed} THEN 'closed'
                     WHEN action = 'transfer' THEN 'reopen' ELSE action END AS stage
-        FROM events JOIN selected ON selected.id = events.task_id
-        LEFT JOIN completions ON completions.task_id = events.task_id
+        FROM relevant JOIN events ON events.id = relevant.id JOIN selected ON selected.id = events.task_id
         LEFT JOIN board_principals owner ON owner.ledger_key = selected.dri
-        WHERE (at >= ? AND at < ? AND (action = 'done' OR {closed}))
-           OR (action = 'add' AND events.id IN (SELECT id FROM first_adds)
-               AND ((at >= ? AND at < ?) OR events.id <= completions.last_done))
-           OR (events.id <= completions.last_done AND (action IN ('start', 'done') OR {closed}
-               OR (action = 'transfer' AND json_extract({context}, '$.ownership_action') = 'reopen')))
+        -- Compute first adds once. A correlated MIN can rescan every add per ticket.
+        WHERE action <> 'add' OR events.id IN (SELECT id FROM first_adds)
         ORDER BY selected.id, events.id
-        """, (*params, *bounds, *bounds, *bounds),
+        """, (*params, *bounds),
     )
     counts = {"new": 0, "done": 0, "closed": 0}
     trend = [counts.copy() for _ in range(count)]
@@ -810,9 +820,10 @@ def snapshot(db, period, now=None, *, base="", watcher_task=None, project=None, 
     measurements = None if watcher_task is None else db.execute(
         f"""
         WITH selected AS ({selection})
-        SELECT json_extract({context}, '$.watcher_measurements')
+        SELECT json_extract({context}, '$.watcher_measurements'), events.id, events.at
         FROM events JOIN selected ON selected.id = events.task_id
         WHERE task_id = ? AND action = 'log' AND json_type({context}, '$.watcher_measurements') = 'object'
+          AND {activity_deletions.visible_sql(db)}
         ORDER BY events.id DESC LIMIT 1
         """, (*params, watcher_task),
     ).fetchone()
@@ -821,7 +832,10 @@ def snapshot(db, period, now=None, *, base="", watcher_task=None, project=None, 
         "ticket_flow": flow, "peer_requests": peer_timings(db, scope, context, bounds, first, end),
         "activity": activity_counts(db, bounds, base, scope, context, bucket_starts, principal), "worker_hours": workers,
         **({"human_attention": human_attention(db, scope, bounds)} if include_human_attention else {}),
-        **({"watcher_measurements": json.loads(measurements[0])} if measurements else {}),
+        **({
+            "watcher_measurements": json.loads(measurements[0]),
+            "watcher_source": {"event_id": measurements[1], "published_at": measurements[2]},
+        } if measurements else {}),
         "buckets": [
             {"from": utc_text(first + index * width), "to": utc_text(first + (index + 1) * width),
              "dris": active[index], "workers": worker_counts[index], **trend[index]}

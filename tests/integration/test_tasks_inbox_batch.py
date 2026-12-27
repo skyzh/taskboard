@@ -24,7 +24,7 @@ import tasks_goal_outcomes as outcomes
 import tasks_goal_wake_receipts as goal_wakes
 from tasks_goal_wake_receipts import receipt as goal_receipt
 from tasks_ring1 import mark_private
-from tasks_storage import has_table, write
+from tasks_storage import has_table, read, write
 import tasks_wake_members as wake_members
 from tasks_wake_subscriptions import GOAL_OCCURRENCES
 import tasks_workflow_settings as workflow_settings
@@ -150,6 +150,25 @@ class InboxBatchTest(service.BackendTestCase):
         self.origin += 120
         self.fixture.now = self.origin
         self.restart()
+
+    def test_sender_skips_empty_owned_lanes_and_reads_new_ready_on_next_scan(self):
+        fixture = self.fixture
+        with closing(fixture.service.connect()) as db:
+            board = inbox_batch.BoardQueries(db, "Fixture", principal=fixture.owner)
+
+            def scan():
+                with read(db):
+                    return inbox_batch.inbox_wake_items(
+                        board, fixture.owner, project=None, wake_at=self.stamp(10), sender_order=True,
+                    )
+
+            with (patch.object(board, "tasks", wraps=board.tasks) as tasks,
+                  patch.object(board, "virtual_ticket_cues", wraps=board.virtual_ticket_cues) as waits):
+                self.assertEqual(scan(), ())
+                self.assertFalse(any(call.kwargs.get("dri") == fixture.owner for call in tasks.call_args_list))
+                waits.assert_not_called()
+                ticket = fixture.create()["task"]
+                self.assertEqual([(item.kind, item.ticket) for item in scan()], [("ready", ticket)])
 
     def test_legacy_idle_stalled_member_waits_for_the_source_event_age(self):
         fixture = self.fixture

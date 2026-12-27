@@ -197,6 +197,7 @@ ATTENTION_FROM = """
 """
 ATTENTION_SELECT = f"""
     SELECT attention_requests.*, tasks.title AS task_title, tasks.priority AS ticket_priority,
+           CASE WHEN attention_requests.intent = 'fyi' THEN {tasks_fyi.priority_sql("attention_requests")} END AS fyi_priority,
            {TASK_REFERENCE} AS task_key,
            blocked.id AS blocked_id, blocked.title AS blocked_title,
            blocked.project_prefix || '-' || COALESCE(blocked.project_number, blocked.id) AS blocked_key,
@@ -5980,7 +5981,7 @@ class BoardQueries:
         today = pacific_day(instant)
         ordinary, continuations, wait_reviews = [], [], []
         for work in self.actionable_work(owner, project=project, today=today, wake_at=wake_at,
-                                         delivery=delivery, all_ordinary=True, pickup_at=instant,
+                                         delivery=delivery, all_ordinary=True, pickup_at=instant, batch_states=sender_order and delivery,
                                          ready_order_at=ready_order_at, legacy_ready_order=legacy_ready_order):
             if work["kind"] == "wait-review":
                 wait_reviews.append(work)
@@ -6053,7 +6054,7 @@ class BoardQueries:
 
     def actionable_work(self, owner, *, today, project, ordinary_only=False, include_goal_reviews=True,
                         wake_at=None, delivery=False, all_ordinary=False, all_owned_ready=False, pickup_at=None,
-                        ready_order_at=None, legacy_ready_order=False):
+                        ready_order_at=None, legacy_ready_order=False, batch_states=False):
         """Yield actionable lanes in pickup order, defaulting to one item per lane."""
         if project is not None and projects.archived_at(self.db, project) is not None:
             return
@@ -6090,7 +6091,19 @@ class BoardQueries:
 
         exploration = []
         paused = goals.exploration_pauses(self.db, owner, pickup_at or wake_at or ledger.timestamp())
+        # One conservative existence check in this sender read transaction.
+        # Keep full selection for every possible lane and recheck on every preflight.
+        owned_states = None
+        if batch_states and owner:
+            visible, bindings = self.current_visible_tasks()
+            owned_states = {row[0] for row in self.db.execute(
+                f"""SELECT DISTINCT state FROM ({visible}) AS visible_work
+                    WHERE dri = ? AND state IN ('ready','parked','in_progress','waiting','human_review')""",
+                (*bindings, owner),
+            )}
         for kind, query, filters in queues:
+            if owned_states is not None and kind in ("ready", "reminder", "in_progress") and filters["state"] not in owned_states:
+                continue
             if kind == "ready":
                 filters["inbox_ready_at"] = pickup_at or wake_at or ledger.timestamp()
                 filters["ready_order_at"] = ready_order_at or pickup_at
@@ -6159,7 +6172,8 @@ class BoardQueries:
                 if cue["kind"] == "timed":
                     work.update(kind="goal_timed", occurrence_key=cue["key"])
                 yield work
-        if wake_at is not None:
+        # Recurring reviews may still be awaiting a human.
+        if wake_at is not None and (owned_states is None or owned_states & {"waiting", "human_review"}):
             for item in self.virtual_ticket_cues(owner, project=project, now=wake_at,
                                                  limit=None if all_ordinary else 1, waiting_only=True):
                 work = {"kind": item["kind"], "id": projects.resolve(self.db, item["ticket"]), "key": item["ticket"],
@@ -6182,6 +6196,15 @@ class BoardQueries:
         people = profiles.visible_by_keys(self.db, set(actors.values()), self.base)
         return {event_id: {"requester": actor, "requester_profile": people.get(actor)}
                 for event_id, actor in actors.items()}
+
+    def has_pending_fyi(self, recipient, project):
+        visibility, args = self.project_visibility(active_only=project is None)
+        return self.db.execute(f"""
+            SELECT 1 FROM attention_requests AS request JOIN tasks ON tasks.id = request.task_id
+            WHERE request.recipient = ? AND request.intent = 'fyi'
+              AND request.handled_at IS NULL AND request.canceled_at IS NULL
+              AND (? IS NULL OR tasks.project_prefix = ?) AND {visibility} LIMIT 1
+        """, (recipient, project, project, *args)).fetchone() is not None
 
     def needs_you(self, actor, *, today, project, before, limit, reviews_only=False, tag=None):
         owner = actor["ledger_key"]
@@ -6209,10 +6232,10 @@ class BoardQueries:
             from taskboard_server import unified_inbox
             snapshot = unified_inbox.recipient_snapshot(self.db, owner)
             # Continue legacy per-source cursors on their original streams. A
-            # dated Ask or extended urgency needs one order across Decisions and requests.
+            # dated Ask, extended urgency or pending FYI needs one order across Decisions and requests.
             if isinstance(decision_before, tuple) or (
-                not before and any(unified_inbox.has_schedule(row) or row["priority"] not in ledger.PRIORITIES
-                                   for row in snapshot["rows"].values())
+                not before and (any(unified_inbox.has_schedule(row) or row["priority"] not in ledger.PRIORITIES
+                                    for row in snapshot["rows"].values()) or self.has_pending_fyi(owner, project))
             ):
                 ranked = unified_inbox.listing(
                     self, owner, state="open", category=None, project=project, now=ledger.timestamp(),
@@ -6249,8 +6272,8 @@ class BoardQueries:
                 "requester": item["sender"], "requester_profile": item["sender_profile"],
                 "intent": item["intent"], "detail": item["reason"],
                 **({"tags": item["tags"]} if item.get("tags") else {}),
-                **({"effective_priority": item.get("priority") or item["ticket_priority"]}
-                   if item["intent"] == "ask" else {}),
+                "effective_priority": item.get("priority") or item["ticket_priority"],
+                **({"priority": item["priority"]} if item["intent"] == "fyi" else {}),
                 **({"has_choices": True} if item.get("choices") else {}),
             }
             for item in requests["items"]
@@ -6264,7 +6287,7 @@ class BoardQueries:
                     item.update(unified_inbox.ask_fields(ask))
                     if ask["edited"]:
                         item.update(detail=ask["reason"], edited=True)
-                elif item.get("intent") == "ask" and item["requester"] != "Taskboard":
+                elif item.get("intent") in ("ask", "fyi") and item["requester"] != "Taskboard":
                     # Older personal requests without choices can predate capacity tracking.
                     prefix, _ = projects.identifier(item["ticket"])
                     item.update(capacity.urgency(self.db, prefix, item["effective_priority"], cache=urgency_cache))
@@ -6313,7 +6336,8 @@ class BoardQueries:
                 **({"priority": question[ledger.ASK_PRIORITY_FIELD]} if question and ledger.ASK_PRIORITY_FIELD in question
                    else {}),
                 **({"ticket_priority": row["ticket_priority"]} if with_ticket_priority else {}),
-                **({"revision": fyi_revisions.get(row["id"], 0)} if row["intent"] == "fyi" else {}),
+                **({"revision": fyi_revisions.get(row["id"], 0), "priority": row["fyi_priority"]}
+                   if row["intent"] == "fyi" else {}),
                 **({"canceled_at": row["canceled_at"]} if row["canceled_at"] is not None else {}),
                 **({"answer": row["answer"]} if row["answer"] is not None else {}),
                 **({"rollout_check": True} if rollout_check else {}),
@@ -6499,7 +6523,7 @@ class BoardQueries:
                     if priority:
                         item["priority"] = priority
                 if row["intent"] == "fyi":
-                    item.update(revision=fyi_revisions.get(row["id"], 0), links=self.links(json.loads(row["links"])),
+                    item.update(priority=row["fyi_priority"], revision=fyi_revisions.get(row["id"], 0), links=self.links(json.loads(row["links"])),
                                 remind_on=row["remind_on"], handled_at=row["handled_at"], canceled_at=row["canceled_at"],
                                 can_edit=not done_locked and row["handled_at"] is None and row["canceled_at"] is None)
                 items.append(item)

@@ -45,7 +45,7 @@ before(async () => {
           export * from '/src/data.js'
           export function useResource(path, ...args) {
             const read = globalThis[Symbol.for('tasks.layout.resources')]
-            return read ? read(path) : useLiveResource(path, ...args)
+            return read ? read(path === '/session?revision=true' ? '/session' : path) : useLiveResource(path, ...args)
           }
         `
       },

@@ -600,8 +600,10 @@ class SharedBoard:
         return self.invoke("my-sent-requests", params)
 
     def edit_fyi(self, ticket, request_id, expected_revision, reason, *, url=None, label=None,
-                 force_text=False, force_text_reason=None, tags=None):
+                 force_text=False, force_text_reason=None, tags=None, priority=None):
         params = {"id": ticket, "request_id": request_id, "expected_revision": expected_revision, "reason": reason}
+        if priority is not None:
+            params["priority"] = priority
         if tags is not None:
             params["tags"] = json.dumps(tags, ensure_ascii=False)
         if url is not None:

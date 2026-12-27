@@ -506,6 +506,41 @@ class StatsTest(unittest.TestCase):
              "avatar_url": base + "/api/v1/assignee-avatar/fixture-c/imported-photo"},
         ])
 
+    def test_ticket_flow_bounds_first_add_work_with_action_index_last(self):
+        # Existing ledgers can have these indexes in either creation order.
+        self.db.execute("CREATE INDEX IF NOT EXISTS events_task ON events(task_id, id)")
+        self.db.execute("DROP INDEX IF EXISTS events_action")
+        self.db.execute("CREATE INDEX events_action ON events(action, id)")
+        for task in range(10, 1010):
+            self.db.execute("INSERT INTO tasks (id, title, dri, brief) VALUES (?, 'Past', 'Avery', '')", (task,))
+            self.event(task, "add", "Avery", "11:00", "ready")
+        self.event(10, "add", "Avery", "11:20", "ready")
+        self.event(1, "add", "Blake", "11:30", "ready")
+        self.event(1, "done", "Blake", "11:45", "done")
+
+        # Bound VM work independently of machine speed.
+        steps = 0
+
+        def over_budget():
+            nonlocal steps
+            steps += 1
+            return steps > 1000
+
+        self.db.set_progress_handler(over_budget, 1000)
+        try:
+            flow = tasks_stats.snapshot(self.db, "hour", NOW, project="T")["ticket_flow"]
+        finally:
+            self.db.set_progress_handler(None, 0)
+        self.assertEqual((flow["new"], flow["done"]), (1001, 1))
+
+    def test_backdated_done_still_closes_a_later_timestamp_in_ledger_order(self):
+        self.event(1, "start", "Avery", "11:00", "in_progress")
+        self.event(2, "start", "Blake", "11:10", "in_progress")
+        self.event(2, "done", "Blake", "10:59", "done")
+        stats = tasks_stats.snapshot(self.db, "hour", NOW)
+        self.assertEqual([bucket["dris"] for bucket in stats["buckets"]], [1] * 12)
+        self.assertEqual(stats["ticket_flow"]["done"], 0)
+
     def test_dri_buckets_follow_historical_owners_and_explicit_status_transitions(self):
         for event in (
             (1, "start", "Avery", "10:55", "in_progress"),

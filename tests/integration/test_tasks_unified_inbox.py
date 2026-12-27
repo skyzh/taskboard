@@ -146,7 +146,7 @@ def replay_ask_priority(case, service, app, connect):
         service.action(avery, "raise-attention", {**explicit, "priority": "normal"}, status=409)
         service.action(avery, "raise-attention", {**explicit, "priority": "urgent"}, status=400)
         service.action(avery, "raise-attention", {
-            "id": tied, "intent": "fyi", "recipient": sam_id, "reason": "Read the fixture.", "priority": "high",
+            "id": tied, "intent": "fyi", "recipient": sam_id, "reason": "Read the fixture.", "priority": "unknown",
         }, status=400)
         with closing(connect()) as db, write(db):
             legacy_id = insert_id(db, """INSERT INTO attention_requests

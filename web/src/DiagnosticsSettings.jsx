@@ -16,7 +16,8 @@ export default function DiagnosticsSettings({ project, projects, revision, onPro
   const [search, setSearch] = useState('')
   const [saving, setSaving] = useState(false)
   const [result, setResult] = useState(null)
-  const config = resource.data
+  // Keep the confirmed PUT result visible until the next settings read arrives.
+  const config = result?.saved && result.previous === resource.data ? result.saved : resource.data
   const values = draft || config
   const destinations = projects.filter(item => item.can_manage_lifecycle)
   const destination = destinations.find(item => item.prefix === values?.destination_project)
@@ -46,12 +47,13 @@ export default function DiagnosticsSettings({ project, projects, revision, onPro
     try {
       const { enabled, destination_project, investigator } = draft
       const body = { enabled, destination_project, investigator,
+        resume_investigations: Boolean(draft.resume_investigations),
         agent_scope: draft.agent_scope, selected_agents: selectedOnly ? monitored : [] }
       for (const [key] of limits) body[key] = Number(draft[key])
-      await request(path, { method: 'PUT', body })
+      const saved = await request(path, { method: 'PUT', body })
       setSearch('')
       setDraft(null)
-      setResult({ saved: true })
+      setResult({ saved, previous: resource.data })
       resource.retry()
     } catch (error) {
       setResult({ error: error.message })
@@ -114,6 +116,12 @@ export default function DiagnosticsSettings({ project, projects, revision, onPro
         </select>
       </label>
       {roster.data && !agents.length && <p>No agents can access the destination project.</p>}
+      <label className="settings-welcome-banner"><input type="checkbox" role="switch"
+        checked={Boolean(values.resume_investigations)} disabled={saving}
+        onChange={event => change({ resume_investigations: event.target.checked })} />
+        Return stalled investigations to Ready when the investigator is active again</label>
+      <p>Applies to existing and new automatic escalations. The owner can still answer the question.
+        Decisions requested by people or agents keep blocking work.</p>
       {limits.map(([key, label, max]) => <label key={key}>{label}
         <input type="number" min="1" max={max} required value={values[key]} disabled={saving}
           onChange={event => change({ [key]: event.target.value })} />

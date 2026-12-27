@@ -248,18 +248,20 @@ def source_states(db, number, now=None):
     }
 
 
-def save_status(db, source, state, checked_at, *, merge_commit=None, merged_at=None):
+def save_status(db, source, state, checked_at, *, merge_commit=None, merged_at=None, metadata_only=False):
     db.execute(
         """INSERT INTO github_source_status VALUES (?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (source_id) DO UPDATE SET
              state = COALESCE(excluded.state, github_source_status.state),
              checked_at = COALESCE(excluded.checked_at, github_source_status.checked_at),
-             attempted_at = excluded.attempted_at,
+             attempted_at = CASE WHEN ? THEN github_source_status.attempted_at ELSE excluded.attempted_at END,
              failed = excluded.failed,
              merge_commit = COALESCE(excluded.merge_commit, github_source_status.merge_commit),
              merged_at = COALESCE(excluded.merged_at, github_source_status.merged_at)
-           WHERE excluded.attempted_at >= github_source_status.attempted_at""",
-        (source, state, checked_at if state else None, checked_at, int(state is None), merge_commit, merged_at),
+           WHERE ? >= github_source_status.attempted_at
+             AND ? >= COALESCE(github_source_status.checked_at, '')""",
+        (source, state, checked_at if state else None, "" if metadata_only else checked_at,
+         int(state is None), merge_commit, merged_at, metadata_only, checked_at, checked_at),
     )
 
 

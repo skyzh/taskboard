@@ -265,7 +265,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "request-trace": ("GET", "id request_id", ""),
             "acknowledge-sent-response": ("POST", "id response_ref", ""),
             "my-sent-requests": ("GET", "id", "before limit include_answered include_fyi_history"),
-            "edit-fyi": ("POST", "id request_id expected_revision reason", "tags url label force_text"),
+            "edit-fyi": ("POST", "id request_id expected_revision reason", "priority tags url label force_text"),
             "fyi-revisions": ("GET", "id request_id", "before limit"),
             "link-github": ("POST", "id github_url", ""),
             "link-reference": ("POST", "id label url", "icon duplicate_reason watch release_condition release_action contains_change"),

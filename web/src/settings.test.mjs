@@ -239,3 +239,32 @@ test('Ask urgency keeps all labels, locks required levels and respects project e
   assert.doesNotMatch(render(true, 'D'), /Today|<form/)
   assert.doesNotMatch(render(true, 'T', levels.slice(1)), /<form/)
 })
+
+test('Ask overflow remembers each viewer, project and list separately and tolerates blocked storage', async t => {
+  const { useAskOverflow } = await vite.ssrLoadModule('/src/AskCapacity.jsx')
+  const saved = new Map()
+  globalThis.window = { localStorage: {
+    getItem: key => saved.get(key) ?? null,
+    setItem: (key, value) => saved.set(key, value),
+  } }
+  t.after(() => { delete globalThis.window })
+  let option
+  function Preference({ viewer, project, view }) {
+    option = useAskOverflow(viewer, project, view)
+    return option.enabled ? 'open' : 'closed'
+  }
+  const render = (viewer = 'Sam', project = 'T', view = 'reports') =>
+    renderToStaticMarkup(React.createElement(Preference, { viewer, project, view }))
+  assert.equal(render(), 'closed')
+  option.choose(true)
+  assert.equal(render(), 'open')
+  assert.equal(render('Lee'), 'closed')
+  assert.equal(render('Sam', 'LAB'), 'closed')
+  assert.equal(render('Sam', 'T', ['inbox', 'open', '', 'all']), 'closed')
+  assert.equal(render(), 'open')
+  option.choose(false)
+  assert.equal(render(), 'closed')
+  globalThis.window = { get localStorage() { throw new Error('Blocked') } }
+  assert.equal(render(), 'closed')
+  assert.doesNotThrow(() => option.choose(true))
+})

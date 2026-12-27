@@ -4,11 +4,21 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 27, 00:00–06:00 UTC · Stats.** Ticket flow now finds each ticket’s first creation event once per query. This avoids repeated scans on SQLite 3.46.1 when the action index was created last. Sparse windows can cost a few milliseconds more. Verify day and week timings after rollout. No schema or settings changes.
+
+- **December 27, 00:00–06:00 UTC · Inbox delivery.** The sender checks which ticket states a recipient owns before reading those queues. Disposable tests showed lower CPU on quiet boards and a small extra cost when every state was present. Compare delivery timing, CPU and duplicate receipts under normal traffic after rollout. The one-minute safety check, permission checks and settings are unchanged.
+
+- **December 26, 18:00–24:00 UTC · Ask capacity.** The meter shows used points and the limit. Show more and Show less remember each viewer’s choice in this browser separately by project and list. Check Reports and Inbox with over-capacity Asks, reload and try both controls by keyboard. If storage is blocked the controls still work until reload. No server or scoring changes.
+
 - **December 26, 18:00–24:00 UTC · Ticket questions.** Recipients can see tags, urgency, effort and due dates above open questions. Update the service and web app together, then compare the same Ask in Inbox, Reports and ticket detail. Existing replies, permissions and settings need no migration.
+
+- **December 26, 18:00–24:00 UTC · Ready watcher pilot.** Stats readers can follow the publication date to the historical comparison in Activity. Switch between hour, day and week to verify that the publication stays the same. The [pilot data](READY-CHECKPOINT.md) remains separate from live totals. Deploy the service and web app together. No data, settings or client migration is required.
 
 - **December 26, 18:00–24:00 UTC · Project owners.** SQLite and PostgreSQL service migrations now install storage for additional project owners. If owner history is missing, stop before startup, upgrade or snapshot import and verify the original ledger. An empty table cannot prove that all grants survived. Existing project owners and permissions need no changes.
 
 - **December 26, 18:00–24:00 UTC · Ask and FYI rows.** Reports → Needs you and Compact Inbox show the ticket title first and the question or FYI in muted text below. Each fits one line. Personal Ask and Decision tags appear with the request metadata. Open the request to read the full text. Check a mixed queue on phone and desktop, including urgent FYIs when the service supplies urgency. Only Asks consume capacity. No frontend settings change is required.
+
+- **December 26, 18:00–24:00 UTC · Stats and Team startup.** Open either page for one project or All and check that unchanged data loads once. A change between sign-in and the first poll still refreshes the view. The browser requests an optional reader-specific revision. Existing clients and saved settings need no changes.
 
 - **December 26, 12:00–18:00 UTC · Project creation grants.** Service migrations install the grants table after the principal records on SQLite and PostgreSQL. Tests cover interrupted upgrades, retries and snapshot imports. If expected grants are missing, stop before writable startup, upgrade or import and [verify the source](operators/DATABASE-MIGRATIONS.md#verify-project-creation-grants). Creating an empty table cannot restore lost permissions.
 

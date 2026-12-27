@@ -2886,6 +2886,7 @@ def save_task(db, args, links, *, committed_events=None):
                         enrollments = runtime_observations.configuration({
                             "TASKS_RUNTIME_ENROLLMENTS": os.environ["TASKS_DIAGNOSTIC_ENROLLMENTS"],
                         })
+                    if project is None and roster is None:
                         roster = projects.parse_roster(os.environ.get("TASKS_PROJECT_ROSTER"))
                     if investigations := self_diagnostics.tick(
                         db, as_of, touched_projects, project=project, enrollments=enrollments, roster=roster,

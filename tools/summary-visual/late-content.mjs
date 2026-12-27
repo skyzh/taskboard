@@ -235,7 +235,9 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
     return { color, fontSize }
   })
   for (const [response, text] of [
-    [{ json: { items: [watched, fyi, ask, decision], next_cursor: null } }, 'A delayed Inbox update'],
+    [{ json: { items: [watched, fyi, ask, decision,
+      { ...ask, id: 14, key: 'request:14', over_capacity: true, item: { ...ask.item, id: 14, reason: 'Extra Ask' } }],
+      capacity: { used: 7, limit: 6 }, next_cursor: null } }, 'A delayed Inbox update'],
     [emptyInbox, 'No open Inbox items.'],
     [{ status: 403, json: {} }, 'Unable to load your inbox.'],
     [{ status: 500, json: {} }, 'Unable to load your inbox.'],
@@ -253,6 +255,17 @@ export async function checkLateContent(page, base, { preview = false } = {}) {
       await loading.waitFor({ state: 'detached' })
       await checkStableControl(inboxControl, before)
       if (response.json?.items?.includes(fyi)) {
+        const meter = inboxPanel.getByRole('meter', { name: 'Ask capacity' })
+        assert.equal(await meter.getAttribute('aria-valuetext'), '7 of 6 points used · 1 over')
+        const toggle = inboxPanel.locator('.ask-overflow > button')
+        const extra = inboxPanel.locator('[data-inbox-key="request:14"]')
+        assert.equal(await extra.isVisible(), false)
+        await toggle.press('Enter')
+        assert.equal(await extra.isVisible(), true)
+        assert.match(await toggle.innerText(), /Show less/)
+        await toggle.press('Space')
+        assert.equal(await extra.isVisible(), false)
+        assert.equal(await toggle.evaluate(el => document.activeElement === el), true)
         const summary = inboxPanel.locator('[data-inbox-key="request:11"]')
         const headline = summary.locator('.unified-inbox-title > a')
         assert.match(await headline.innerText(), /Fictional FYI[\s\S]*Read the handoff/)
