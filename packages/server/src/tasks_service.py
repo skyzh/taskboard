@@ -122,6 +122,7 @@ from taskboard_server.migrations.decision_reminders import DECISION_REMINDER_SCH
 from taskboard_server.migrations.merge_queue import CREATE_QUEUE
 from taskboard_server.migrations.source_storage import INTAKE_ERRORS
 from taskboard_server.migrations.settings import CREATE_SETTINGS, require_sqlite_settings
+from taskboard_server import known_history as kh
 from taskboard_server.migrate import SQLiteStartupTiming, postgres_engine, prepare_and_upgrade, sqlite_engine, startup_phase
 from taskboard_server import done_evidence, startup_schema
 from taskboard_server.migrations.attention import ATTENTION_SCHEMA
@@ -253,7 +254,7 @@ def marketplace_marker(db):
     return None
 
 
-def prepare(database, url, server_id, *, marketplace=False, oidc_issuer=None, initial_project=None,
+def prepare(database, url, server_id, *, marketplace=False, member_schema=None, oidc_issuer=None, initial_project=None,
             require_initial=False, legacy_preview=False, timing=None, finish=None, verify=None, explicit_upgrade=False,
             attachments=False, push_enabled=False):
     if marketplace and database.exists():
@@ -261,7 +262,11 @@ def prepare(database, url, server_id, *, marketplace=False, oidc_issuer=None, in
             existing.row_factory = sqlite3.Row
             if marketplace_marker(existing) != server_id:
                 raise ValueError("The selected ledger is not a Marketplace ledger for this Server.")
-    database.parent.mkdir(parents=True, exist_ok=True)
+    strict = member_schema is not None
+    if strict:
+        kh.need(database.is_file())
+    else:
+        database.parent.mkdir(parents=True, exist_ok=True)
 
     def finish_sqlite(db):
         # SQLite receipt inventory explicitly uses the index installed by revision 0011.
@@ -271,10 +276,10 @@ def prepare(database, url, server_id, *, marketplace=False, oidc_issuer=None, in
         if finish is not None:
             return finish(db)
 
-    return prepare_and_upgrade(sqlite_engine(database, initialize=True), partial(
+    return prepare_and_upgrade(sqlite_engine(database, initialize=not strict), partial(
         prepare_ledger, url=url, server_id=server_id, marketplace=marketplace, oidc_issuer=oidc_issuer,
         initial_project=initial_project, require_initial=require_initial, legacy_preview=legacy_preview, timing=timing,
-    ), timing=timing, finish=finish_sqlite, verify=verify, explicit_upgrade=explicit_upgrade, attachments=attachments, push_enabled=push_enabled)
+    ), member_schema=member_schema, timing=timing, finish=finish_sqlite, verify=verify, explicit_upgrade=explicit_upgrade, attachments=attachments, push_enabled=push_enabled)
 
 
 def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, initial_project=None,
@@ -330,7 +335,7 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
         peer_asks.refresh_generated_titles(db)
 
 
-def prepare_postgres(dsn, url, server_id, *, oidc_issuer=None, initial_project=None,
+def prepare_postgres(dsn, url, server_id, *, member_schema=None, oidc_issuer=None, initial_project=None,
                      require_initial=False, finish=None, verify=None, snapshot_import=False, fixed_server_import=False, explicit_upgrade=False,
                      attachments=False, push_enabled=False):
     def finish_postgres(connection):
@@ -343,7 +348,7 @@ def prepare_postgres(dsn, url, server_id, *, oidc_issuer=None, initial_project=N
     return prepare_and_upgrade(postgres_engine(dsn), partial(
         prepare_postgres_ledger, url=url, server_id=server_id, oidc_issuer=oidc_issuer,
         initial_project=initial_project, require_initial=require_initial,
-    ), finish=finish_postgres, verify=verify, snapshot_import=snapshot_import, fixed_server_import=fixed_server_import,
+    ), finish=finish_postgres, member_schema=member_schema, verify=verify, snapshot_import=snapshot_import, fixed_server_import=fixed_server_import,
        explicit_upgrade=explicit_upgrade,
        attachments=attachments, push_enabled=push_enabled)
 
@@ -852,6 +857,20 @@ def create_app(
                     load_picture=raft.profile_photo,
                 )
 
+    # Login constructors can initialize durable sessions before board preparation.
+    # Retain the transactional recheck below even after this early inspection.
+    if schema_operation is None and not (marketplace or local_readonly):
+        expected = kh.schema()
+        if expected is not None:
+            if path is not None:
+                kh.need(path.is_file())
+            engine = postgres_engine(postgres_dsn) if postgres_dsn else sqlite_engine(path, readonly=True)
+            try:
+                with engine.connect() as connection:
+                    kh.require(connection.connection.driver_connection, expected)
+            finally:
+                engine.dispose()
+
     raft = None
     uses_raft_auth = bool(raft_config and identity_provider is None)
     if uses_raft_auth and schema_operation is None:
@@ -959,12 +978,12 @@ def create_app(
 
         verify = verify_upgrade if required is not None else None
         if dsn:
-            return prepare_postgres(dsn, base + "/", server, oidc_issuer=issuer, initial_project=initial_project,
+            return prepare_postgres(dsn, base + "/", server, member_schema=kh.schema(), oidc_issuer=issuer, initial_project=initial_project,
                                     require_initial=True, finish=prepare_optional_features, verify=verify, attachments=attachment_storage is not None,
                                     push_enabled=browser_push_config is not None, explicit_upgrade=schema_operation == "upgrade")
         timing = SQLiteStartupTiming() if not local_readonly and schema_operation is None else None
         with timing.report(app.logger) if timing is not None else nullcontext():
-            return prepare(path, base + "/", server, oidc_issuer=issuer, initial_project=initial_project,
+            return prepare(path, base + "/", server, member_schema=kh.schema(), oidc_issuer=issuer, initial_project=initial_project,
                            require_initial=not local_readonly, legacy_preview=local_readonly, timing=timing,
                            finish=prepare_optional_features, verify=verify, attachments=attachment_storage is not None,
                            push_enabled=browser_push_config is not None, explicit_upgrade=schema_operation == "upgrade")

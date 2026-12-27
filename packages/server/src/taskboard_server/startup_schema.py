@@ -59,6 +59,9 @@ def reference_columns(prepare):
 
 def validate_connection(connection, required, *, public_url, server_id, issuer, upgrade_preflight=False, exhaustive=True):
     postgres = connection.dialect.name == "postgresql"
+    from taskboard_server import known_history
+    if (expected := known_history.schema()) is not None:
+        known_history.require(connection.connection.driver_connection, expected)
     present = columns_by_table(connection.exec_driver_sql(POSTGRES_COLUMNS if postgres else SQLITE_COLUMNS))
     # An older ledger can lack the whole table, not just its lookup index.
     if "goal_watches" in required and "goal_watches" not in present:
