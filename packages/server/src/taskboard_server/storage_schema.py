@@ -1,5 +1,7 @@
 """Dialect-specific schema checks and compatibility triggers for existing Taskboard ledgers."""
 
+from hashlib import sha256
+import json
 import sqlite3
 
 import tasks_storage
@@ -119,3 +121,25 @@ def wake_member_layout(db, expected, *, locked, need):
         """, (rel[1],))}
     identity = db.execute("PRAGMA main.schema_version").fetchone()[0] if sqlite else rel[1]
     return sqlite, cols, links, identity
+
+
+def retained_sqlite_layout(db):
+    """Fingerprint the complete main schema, excluding physical page locations."""
+    def rows(sql, *params):
+        return [tuple(row) for row in db.execute(sql, params)]
+
+    catalog = rows("SELECT type,name,tbl_name,sql FROM main.sqlite_schema ORDER BY type,name")
+    tables = []
+    for kind, name, _, _ in catalog:
+        if kind != "table":
+            continue
+        columns = rows("SELECT * FROM pragma_table_xinfo(?, 'main') ORDER BY cid", name)
+        foreign = rows("SELECT * FROM pragma_foreign_key_list(?, 'main') ORDER BY id,seq", name)
+        indexes = []
+        for _, index, unique, origin, partial in rows(
+            "SELECT * FROM pragma_index_list(?, 'main') ORDER BY name", name
+        ):
+            keys = rows("SELECT * FROM pragma_index_xinfo(?, 'main') ORDER BY seqno", index)
+            indexes.append((index, unique, origin, partial, keys))
+        tables.append((name, columns, foreign, indexes))
+    return sha256(json.dumps([catalog, tables], separators=(",", ":")).encode()).hexdigest()

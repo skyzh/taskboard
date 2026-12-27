@@ -131,7 +131,8 @@ def validate_connection(connection, required, *, public_url, server_id, issuer, 
     return report
 
 
-def validate(path, dsn, prepare_reference, *, public_url, server_id, issuer, upgrade_preflight=False, exhaustive=True):
+def validate(path, dsn, prepare_reference, *, public_url, server_id, issuer, upgrade_preflight=False, exhaustive=True,
+             retained=None):
     if not dsn and not path.is_file():
         raise ValueError(f"Taskboard ledger is missing. {UPGRADE}")
     required = reference_columns(prepare_reference)
@@ -141,6 +142,8 @@ def validate(path, dsn, prepare_reference, *, public_url, server_id, issuer, upg
             connection.exec_driver_sql(
                 "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY" if dsn else "BEGIN"
             )
+            if retained is not None:
+                retained(connection.connection.driver_connection)
             return validate_connection(connection, required, public_url=public_url, server_id=server_id,
                                        issuer=issuer, upgrade_preflight=upgrade_preflight, exhaustive=exhaustive)
     except SQLAlchemyError as error:

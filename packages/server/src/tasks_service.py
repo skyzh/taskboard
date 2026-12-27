@@ -577,6 +577,7 @@ def create_app(
     source_icon_rules=None,
     schema_startup=None,
     schema_operation=None,
+    validate_retained=False, retained_policy=None,
 ):
     """Configure the board with Raft, OIDC, or one deployment-provided login adapter."""
     if login_provider is not None and oidc_config is not None:
@@ -625,6 +626,9 @@ def create_app(
     personal_api_enabled = bool(
         not marketplace and not local_readonly and member_mode is None and (raft_config or {}).get("server_id")
     )
+    if validate_retained and (not personal_api_enabled or not portal_reader or postgres_dsn
+                           or schema_operation is not None or schema_startup != "validate-only" or not database.is_file()):
+        raise ValueError("Retained startup requires an existing fixed-server SQLite portal using validation.")
     runtime_enrollments = dict(runtime_enrollments or {})
     if runtime_pilot is not None:
         project, subject = runtime_pilot
@@ -857,6 +861,21 @@ def create_app(
                     load_picture=raft.profile_photo,
                 )
 
+    if validate_retained:
+        from taskboard_server import retained_guard
+        retained_guard.require(not (github_reader or webhook_secrets or attachment_storage or demo_review_config
+                                    or codex_usage or agent_usage_snapshot or codex_snapshot_uploader
+                                    or codex_snapshot_upload_sources or external_agent_manager
+                                    or external_agent_auth), "unsupported policy feature")
+        retained_guard.compare_policy(
+            retained_policy, admin=project_admin_subject, creation=creation_default_subject or None,
+            roster=project_roster, tailnet=personal_agent_tailnet_subject,
+            codex=personal_codex_pilot, enrollments=runtime_enrollments, merge=github_merge_projects,
+            extensions=project_extensions, peer_reviews=peer_review_advisory_projects,
+            coverage=stats_github_coverage_projects, decision_edits=decision_answer_edits,
+            local_reads=local_dri_delivery_reads, usage=api_usage, queue=release_queue_ticket,
+            measurement=watcher_measurement_ticket,
+        )
     # Login constructors can initialize durable sessions before board preparation.
     # Retain the transactional recheck below even after this early inspection.
     if schema_operation is None and not (marketplace or local_readonly):
@@ -874,6 +893,8 @@ def create_app(
     raft = None
     uses_raft_auth = bool(raft_config and identity_provider is None)
     if uses_raft_auth and schema_operation is None:
+        if validate_retained:
+            raft_config = dict(raft_config, retained_sessions=retained_guard.pins(validate_retained, path, raft_config))
         raft = RaftAuth(app, public_origin=base, on_verified_sign_in=retry_provider_photo,
                         marketplace=marketplace, **raft_config)
         identity_provider = raft.identity
@@ -963,6 +984,11 @@ def create_app(
         def prepare_optional_features(connection):
             prepare_features(tasks_storage.Postgres(connection=connection) if dsn else connection)
 
+        if validate_retained:
+            from taskboard_server import retained_guard
+            check = retained_guard.validator(validate_retained, raft_config, base, project_extensions,
+                                             browser_push_config, personal_codex_pilot, runtime_enrollments)
+            return startup_schema.validate(path, dsn, reference_schema, exhaustive=False, retained=check, **bindings)
         if schema_operation == "check-upgrade":
             # Explicit upgrade can extend verified checklist and worker layouts. Normal
             # check, serving and post-upgrade validation still require the full layout.
@@ -13268,7 +13294,7 @@ def create_app(
 
 
 def serve(database, host, port, *, local_readonly, portal_reader=False, websocket_revisions=False,
-          marketplace_root=None, postgres_dsn=None, server_config=None, schema_operation=None):
+          marketplace_root=None, postgres_dsn=None, server_config=None, schema_operation=None, validate_retained=False, retained_policy=None):
     from waitress import serve as run_wsgi
     from taskboard_server import installer_witness
     from tasks_github import service_settings as github_settings
@@ -13284,8 +13310,19 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             raise ValueError("Bind to a loopback address and use the approved HTTPS reverse proxy for shared access.")
         if not (DIST / "index.html").is_file():
             raise ValueError(FRONTEND_BUILD_HELP)
+    if bool(validate_retained) != (retained_policy is not None):
+        raise ValueError("Supply retained validation and policy together.")
+    if validate_retained and any(name in os.environ for name in (
+        runtime_stage_sample.CONFIG, runtime_stage_sample.REPORT_CONFIG,
+        installer_witness.CONFIG, "TASKS_DEV_ONGOING_TRACE",
+    )):
+        raise ValueError("Retained validation excludes worker sampling and witnesses.")
+    if validate_retained and (server_config is not None or os.environ.get("TASKS_SERVER_CONFIG")
+                              or schema_operation is not None or not portal_reader or not websocket_revisions
+                              or local_readonly or marketplace_root or postgres_dsn or os.environ.get("TASKS_JOB_PLAN")):
+        raise ValueError("Retained validation requires the fixed SQLite portal without a TOML or job plan.")
     settings = projects.load_server_settings(server_config or os.environ.get("TASKS_SERVER_CONFIG") or None)
-    schema_startup = startup_schema.startup_policy(settings)
+    schema_startup = "validate-only" if validate_retained else startup_schema.startup_policy(settings)
     initial_project = projects.configured_initial_project(settings)
     source_icon_rules = source_icons.parse_rules((settings or {}).get("source_icon_rules"))
     agent_guidance = tasks_guidance.load(os.environ.get("TASKS_AGENT_GUIDANCE_FILE"))
@@ -13428,7 +13465,7 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             watcher_measurement_ticket=(os.environ.get("TASKS_WATCHER_MEASUREMENT_TICKET") or None)
             if not marketplace else None,
             schema_startup=schema_startup,
-            schema_operation=schema_operation,
+            schema_operation=schema_operation, validate_retained=validate_retained, retained_policy=retained_policy,
         )
         if local_readonly:
             shutdown.callback(app.extensions["local_preview"].cleanup)

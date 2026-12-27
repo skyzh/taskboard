@@ -236,7 +236,7 @@ class RaftAuth:
                  client_id: str, client_secret: str,
                  transport: Callable[[Request], tuple[int, object]] | None = None, session_dir=None,
                  on_verified_sign_in: Callable[[Identity], None] | None = None, marketplace: bool = False,
-                 human_session_installation_id: str | None = None):
+                 human_session_installation_id: str | None = None, retained_sessions=None):
         self._api_origin = _base_url(api_origin)
         self._public_base = _base_url(public_origin, allow_path=True)
         provider = urlsplit(self._api_origin)
@@ -266,13 +266,15 @@ class RaftAuth:
         self._pending: dict[str, _Pending] = {}
         audience = json.dumps([self._api_origin, self._public_base, server_id, client_id])
         self._sessions = (
-            DurableSessions(session_dir, audience, marketplace=marketplace) if session_dir else MemorySessions()
+            DurableSessions(session_dir, audience, marketplace=marketplace,
+                            retained=retained_sessions[0] if retained_sessions else None)
+            if session_dir else MemorySessions()
         )
         self._human_installation_id = human_session_installation_id
         self._human_sessions = (
             DurableSessions(
                 session_dir, json.dumps([audience, human_session_installation_id]),
-                filename="raft-human-day-sessions.sqlite3",
+                filename="raft-human-day-sessions.sqlite3", retained=retained_sessions[1] if retained_sessions else None,
             )
             if human_session_installation_id else None
         )

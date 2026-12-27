@@ -166,6 +166,14 @@ path such as `/teamwork`. Check that the first uses the configured mark and the
 second follows the ordinary reference rules. Remove the rule and restart to
 return to the saved override or automatic detection.
 
+### Validate retained SQLite stores at startup
+
+Ordinary startup is unchanged. The experimental `serve` options `--validate-retained BINDING` and `--retained-policy PATH` must be supplied together. They cover a fixed-server SQLite portal with WebSocket revisions, an existing WAL ledger at revision `0024_request_tags` with a recognized catalog, and both existing session stores. This path skips startup repair, session initialization and pruning. Normal application writes remain possible after startup.
+
+The binding contains five comma-separated fields in order. Supply the ledger, Raft session and human session file identities as three distinct `device:inode` pairs, followed by the catalog and profile SHA-256 digests. The policy file is an independently approved JSON object containing the effective settings after parsing. See the synthetic example in `tests/integration/test_retained_startup.py`. Never derive approval from the launch being checked. A policy mismatch stops startup before the optional member-history inspection. A match still requires that inspection when configured. Worker sampling and installer witnesses are incompatible with this mode.
+
+These startup checks do not authenticate the source of the binding or policy, verify every historical record, or establish worker readiness. Keep the binding and policy private.
+
 ## Enable verified identities
 
 Register a Raft app for the board. For a mount at `/tasks`, register `/tasks/` as the homepage, `/tasks/auth/callback` as the callback, and `/tasks/.well-known/raft-agent-manifest.json` as the action manifest path. Use the `openid` and `profile` scopes. Add the serving settings below.

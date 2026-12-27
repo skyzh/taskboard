@@ -52,14 +52,23 @@ def session_digest(key):
 
 
 class DurableSessions:
-    def __init__(self, directory, audience, *, marketplace=False, filename=None):
+    def __init__(self, directory, audience, *, marketplace=False, filename=None, retained=None):
         folder = Path(directory)
         if not folder.is_absolute() or not hasattr(os, "geteuid"):
             raise ValueError("Board session storage requires an absolute private directory on Unix.")
-        folder.mkdir(mode=0o700, exist_ok=True)
+        if retained is None:
+            folder.mkdir(mode=0o700, exist_ok=True)
         self._check_private(folder, stat.S_ISDIR, 0o700)
         # Keep the existing fixed-server database readable by older deployments.
         self.path = folder / (filename or ("raft-marketplace-sessions.sqlite3" if marketplace else "raft-sessions.sqlite3"))
+        if retained is not None:
+            from taskboard_server import retained_guard
+            retained_guard.identity(self.path, retained)
+            self._check_private(self.path, stat.S_ISREG, 0o600)
+            retained_guard.check_session(self.path, retained)
+            self.audience = audience
+            self._marketplace = marketplace
+            return
         try:
             descriptor = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
