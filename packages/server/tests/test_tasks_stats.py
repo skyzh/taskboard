@@ -506,6 +506,14 @@ class StatsTest(unittest.TestCase):
              "avatar_url": base + "/api/v1/assignee-avatar/fixture-c/imported-photo"},
         ])
 
+    def test_backdated_done_still_closes_a_later_timestamp_in_ledger_order(self):
+        self.event(1, "start", "Avery", "11:00", "in_progress")
+        self.event(2, "start", "Blake", "11:10", "in_progress")
+        self.event(2, "done", "Blake", "10:59", "done")
+        stats = tasks_stats.snapshot(self.db, "hour", NOW)
+        self.assertEqual([bucket["dris"] for bucket in stats["buckets"]], [1] * 12)
+        self.assertEqual(stats["ticket_flow"]["done"], 0)
+
     def test_dri_buckets_follow_historical_owners_and_explicit_status_transitions(self):
         for event in (
             (1, "start", "Avery", "10:55", "in_progress"),
