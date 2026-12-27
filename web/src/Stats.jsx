@@ -525,7 +525,10 @@ function IntegrationActivity({ integrations }) {
       </dl>
       {pullRequests?.length > 0 && <>
         <h3 id="stats-pull-requests">Linked pull requests</h3>
-        <table className="stats-table" aria-labelledby="stats-pull-requests">
+        <p className="stats-note" id="stats-pull-requests-note">
+          Counts use GitHub event times. A zero means Taskboard recorded no matching events for this period. Collection may be incomplete.
+        </p>
+        <table className="stats-table" aria-labelledby="stats-pull-requests" aria-describedby="stats-pull-requests-note">
           <thead><tr><th scope="col">Project</th><th scope="col">Opened</th><th scope="col">Merged</th></tr></thead>
           <tbody>
             {pullRequests.map(({ project, title, opened, merged }) => {
