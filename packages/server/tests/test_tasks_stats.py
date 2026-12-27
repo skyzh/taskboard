@@ -219,6 +219,106 @@ class StatsTest(unittest.TestCase):
             self.assertEqual(sum(row[state]["seconds"] for row in metrics["by_dri"]), metrics[state]["seconds"])
         self.assertNotIn("Private body", str(metrics))
 
+    def test_carry_in_wait_survives_backdated_parks_across_window_start(self):
+        for offset in (-10, -1, 0, 130):
+            with self.subTest(offset=offset):
+                self.db.execute("DELETE FROM events")
+
+                def transition(seconds, action, state):
+                    at = NOW - timedelta(seconds=3600 - seconds)
+                    event = self.event(2, action, "Avery", "11:00", state)
+                    self.db.execute("UPDATE events SET at = ?, waiting_on = 'Blake' WHERE id = ?",
+                                    (tasks_stats.utc_text(at.timestamp()), event))
+
+                def check(parked, unknown):
+                    totals = tasks_stats.snapshot(self.db, "hour", NOW)["ticket_flow"]["lifecycle"]
+                    owner, = totals["by_dri"]
+                    self.assertEqual(owner["id"], "Avery")
+                    for row in (totals, owner):
+                        self.assertEqual(row["waiting"]["human"], 120)
+                        self.assertEqual(row["parked"]["seconds"], parked)
+                        self.assertEqual(row["unknown_intervals"], unknown)
+
+                transition(-100, "wait", "waiting")
+                transition(120, "resume", "in_progress")
+                transition(offset, "park", "parked")
+                check(3470 if offset == 130 else 0, int(offset < 120))
+                transition(200, "unpark", "ready")
+                check(70 if offset == 130 else 0, int(offset < 120))
+                transition(-90, "park", "parked")
+                transition(-80, "unpark", "ready")
+                transition(300, "park", "parked")
+                check(3370 if offset == 130 else 3300, 1 + int(offset < 120))
+
+    def test_carry_in_park_respects_prior_high_water_mark(self):
+        for replay in (False, True):
+            with self.subTest(replay=replay):
+                self.db.execute("DELETE FROM events")
+
+                def transition(seconds, action, state):
+                    at = NOW - timedelta(seconds=3600 - seconds)
+                    event = self.event(2, action, "Avery", "11:00", state)
+                    self.db.execute("UPDATE events SET at = ? WHERE id = ?", (tasks_stats.utc_text(at.timestamp()), event))
+
+                transition(-100, "wait", "waiting")
+                transition(-1, "resume", "ready")
+                transition(-30, "park", "parked")
+                transition(200, "unpark", "ready")
+                if replay:
+                    transition(-20, "park", "parked")
+                    transition(250, "unpark", "ready")
+                transition(350, "park", "parked")
+                transition(400, "unpark", "ready")
+                totals = tasks_stats.snapshot(self.db, "hour", NOW)["ticket_flow"]["lifecycle"]
+                owner, = totals["by_dri"]
+                for row in (totals, owner):
+                    self.assertEqual(row["waiting"]["seconds"], 0)
+                    self.assertEqual(row["parked"]["seconds"], 50)
+                    self.assertEqual(row["unknown_intervals"], 1 + int(replay))
+
+    def test_interval_reader_streams_after_two_seeds_and_one_recent_row(self):
+        consumed = []
+
+        def transitions(*args):
+            for number in range(200):
+                consumed.append(number)
+                yield {"task_id": 1, "id": number}
+
+        with patch.object(tasks_stats, "interval_transitions", transitions):
+            groups = tasks_stats.interval_histories(None, None, None, None)
+            history = next(groups)
+            self.assertEqual(len(consumed), 3)
+            self.assertEqual([row["id"] for row in history], list(range(200)))
+            self.assertEqual(list(groups), [])
+
+    def test_second_seed_displaced_by_a_late_update(self):
+        self.event(2, "wait", "Avery", "10:55", "waiting")
+        self.event(2, "update", "Avery", "10:57", "waiting")
+        self.event(2, "resume", "Avery", "11:02", "ready")
+        self.event(2, "update", "Avery", "10:59", "parked")
+        totals = tasks_stats.snapshot(self.db, "hour", NOW)["ticket_flow"]["lifecycle"]
+        self.assertEqual(totals["waiting"]["seconds"], 120)
+        self.assertEqual(totals["unknown_intervals"], 1)
+
+    def test_backdated_parks_replay_in_batches(self):
+        self.db.executemany(
+            "INSERT INTO tasks (id, title, dri, brief) VALUES (?, 'Example', 'Avery', '')",
+            ((n,) for n in range(10, 139)),
+        )
+        for n in range(10, 139):
+            self.event(n, "wait", "Avery", "10:59", "waiting")
+            self.event(n, "resume", "Avery", "11:02", "ready")
+            self.event(n, "park", "Avery", "10:58", "parked")
+
+        with patch.object(tasks_stats, "interval_transitions", wraps=tasks_stats.interval_transitions) as reads:
+            totals = tasks_stats.snapshot(self.db, "hour", NOW)["ticket_flow"]["lifecycle"]
+        self.assertEqual(reads.call_count, 3)
+        owner, = totals["by_dri"]
+        for row in (totals, owner):
+            self.assertEqual(row["waiting"]["seconds"], 129 * 120)
+            self.assertEqual(row["parked"]["seconds"], 0)
+            self.assertEqual(row["unknown_intervals"], 129)
+
     def test_backdated_park_cannot_overlap_measured_wait_for_ticket_or_dri(self):
         self.event(2, "wait", "Avery", "11:00", "waiting")
         self.event(2, "resume", "Avery", "11:50", "in_progress")
