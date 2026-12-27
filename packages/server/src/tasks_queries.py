@@ -5981,7 +5981,7 @@ class BoardQueries:
         today = pacific_day(instant)
         ordinary, continuations, wait_reviews = [], [], []
         for work in self.actionable_work(owner, project=project, today=today, wake_at=wake_at,
-                                         delivery=delivery, all_ordinary=True, pickup_at=instant,
+                                         delivery=delivery, all_ordinary=True, pickup_at=instant, batch_states=sender_order and delivery,
                                          ready_order_at=ready_order_at, legacy_ready_order=legacy_ready_order):
             if work["kind"] == "wait-review":
                 wait_reviews.append(work)
@@ -6054,7 +6054,7 @@ class BoardQueries:
 
     def actionable_work(self, owner, *, today, project, ordinary_only=False, include_goal_reviews=True,
                         wake_at=None, delivery=False, all_ordinary=False, all_owned_ready=False, pickup_at=None,
-                        ready_order_at=None, legacy_ready_order=False):
+                        ready_order_at=None, legacy_ready_order=False, batch_states=False):
         """Yield actionable lanes in pickup order, defaulting to one item per lane."""
         if project is not None and projects.archived_at(self.db, project) is not None:
             return
@@ -6091,7 +6091,19 @@ class BoardQueries:
 
         exploration = []
         paused = goals.exploration_pauses(self.db, owner, pickup_at or wake_at or ledger.timestamp())
+        # One conservative existence check in this sender read transaction.
+        # Keep full selection for every possible lane and recheck on every preflight.
+        owned_states = None
+        if batch_states and owner:
+            visible, bindings = self.current_visible_tasks()
+            owned_states = {row[0] for row in self.db.execute(
+                f"""SELECT DISTINCT state FROM ({visible}) AS visible_work
+                    WHERE dri = ? AND state IN ('ready','parked','in_progress','waiting','human_review')""",
+                (*bindings, owner),
+            )}
         for kind, query, filters in queues:
+            if owned_states is not None and kind in ("ready", "reminder", "in_progress") and filters["state"] not in owned_states:
+                continue
             if kind == "ready":
                 filters["inbox_ready_at"] = pickup_at or wake_at or ledger.timestamp()
                 filters["ready_order_at"] = ready_order_at or pickup_at
@@ -6160,7 +6172,8 @@ class BoardQueries:
                 if cue["kind"] == "timed":
                     work.update(kind="goal_timed", occurrence_key=cue["key"])
                 yield work
-        if wake_at is not None:
+        # Recurring reviews may still be awaiting a human.
+        if wake_at is not None and (owned_states is None or owned_states & {"waiting", "human_review"}):
             for item in self.virtual_ticket_cues(owner, project=project, now=wake_at,
                                                  limit=None if all_ordinary else 1, waiting_only=True):
                 work = {"kind": item["kind"], "id": projects.resolve(self.db, item["ticket"]), "key": item["ticket"],
