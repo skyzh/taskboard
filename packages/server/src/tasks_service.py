@@ -867,7 +867,8 @@ def create_app(
                                     or codex_usage or agent_usage_snapshot or codex_snapshot_uploader
                                     or codex_snapshot_upload_sources or external_agent_manager
                                     or external_agent_auth), "unsupported policy feature")
-        retained_guard.compare_policy(
+        check_policy = partial(
+            retained_guard.compare_policy,
             retained_policy, admin=project_admin_subject, creation=creation_default_subject or None,
             roster=project_roster, tailnet=personal_agent_tailnet_subject,
             codex=personal_codex_pilot, enrollments=runtime_enrollments, merge=github_merge_projects,
@@ -876,6 +877,8 @@ def create_app(
             local_reads=local_dri_delivery_reads, usage=api_usage, queue=release_queue_ticket,
             measurement=watcher_measurement_ticket,
         )
+        check_policy()
+        app.extensions["retained_policy_check"] = check_policy
     # Login constructors can initialize durable sessions before board preparation.
     # Retain the transactional recheck below even after this early inspection.
     if schema_operation is None and not (marketplace or local_readonly):
@@ -13475,7 +13478,10 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             app.wsgi_app = witness.wrap(app.wsgi_app)
         print(f"Taskboard at {url.rstrip('/')}/", flush=True)
         if websocket_revisions:
-            serve_revision_socket(app, listener, witness=witness, runtime_stage_probe=stage_probe, jobs=jobs)
+            serve_revision_socket(
+                app, listener, witness=witness, runtime_stage_probe=stage_probe, jobs=jobs,
+                check_policy=app.extensions["retained_policy_check"] if validate_retained else None,
+            )
         else:
             if jobs:
                 shutdown.enter_context(jobs.running())

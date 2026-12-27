@@ -33,7 +33,7 @@ def register_revision_socket(app, origin, authorize, read_revision):
                 return
 
 
-def serve_revision_socket(app, listener, *, witness=None, runtime_stage_probe=None, jobs=None):
+def serve_revision_socket(app, listener, *, witness=None, runtime_stage_probe=None, jobs=None, check_policy=None):
     socket_fd = listener.detach()
 
     class Application(BaseApplication):
@@ -46,12 +46,15 @@ def serve_revision_socket(app, listener, *, witness=None, runtime_stage_probe=No
             if witness is not None:
                 self.cfg.set("when_ready", witness.begin)
                 self.cfg.set("on_exit", witness.end)
-            if runtime_stage_probe is not None or jobs:
+            if check_policy is not None or runtime_stage_probe is not None or jobs:
                 self.cfg.set("post_worker_init", self.start_worker)
                 self.cfg.set("worker_exit", self.stop_worker)
 
         @staticmethod
         def start_worker(worker):
+            # Reopen the independent policy after every fork, before jobs or request acceptance.
+            if check_policy is not None:
+                check_policy()
             # A replacement cannot inherit the first attempt, even if it died before arm.
             if runtime_stage_probe is not None and (
                 not getattr(runtime_stage_probe, "first_worker_only", False) or worker.age == 1

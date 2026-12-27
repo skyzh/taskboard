@@ -1,15 +1,17 @@
 """Exercise opt-in SQLite startup with independent synthetic expectations."""
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from hashlib import sha256
 import json
 import os
 import sqlite3
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from uuid import UUID
 
 import tasks_service
+import tasks_revision_socket
 import test_tasks_service as fixtures
 from taskboard_server import personal_codex, retained_guard, runtime_stage_sample
 
@@ -97,6 +99,43 @@ class RetainedStartupTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "TASKS_REQUIRE_MEMBER_SCHEMA"):
                 self.start()
             login.assert_not_called()
+        self.assertEqual(before, self.snapshot())
+
+    def test_each_worker_reopens_policy_before_jobs(self):
+        app = self.start()
+        original = self.policy.read_bytes()
+        before = self.snapshot()
+        events = []
+
+        @contextmanager
+        def running():
+            events.append("started")
+            yield
+            events.append("stopped")
+
+        for jobs in (None, SimpleNamespace(running=running)):
+            with self.subTest(jobs=bool(jobs)), patch.object(
+                tasks_revision_socket.BaseApplication, "run", autospec=True,
+            ) as launch:
+                tasks_revision_socket.serve_revision_socket(
+                    app, SimpleNamespace(detach=lambda: 42), jobs=jobs,
+                    check_policy=app.extensions["retained_policy_check"],
+                )
+                cfg = launch.call_args.args[0].cfg
+                for age in (1, 2):
+                    worker = SimpleNamespace(age=age)
+                    cfg.post_worker_init(worker)
+                    cfg.worker_exit(None, worker)
+                self.assertEqual(events, ["started", "stopped"] * 2 if jobs else [])
+                events.clear()
+                self.policy.write_text(json.dumps(dict(json.loads(original), decision_edits=True)))
+                with self.assertRaisesRegex(ValueError, "policy mismatch"):
+                    cfg.post_worker_init(SimpleNamespace(age=3))
+                self.policy.unlink()
+                with self.assertRaisesRegex(ValueError, "invalid policy input"):
+                    cfg.post_worker_init(SimpleNamespace(age=4))
+                self.assertEqual(events, [])
+                self.policy.write_bytes(original)
         self.assertEqual(before, self.snapshot())
 
     def test_ordinary_startup_still_accepts_admin_configuration(self):
