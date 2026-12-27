@@ -8,6 +8,7 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import tasks_core
 import tasks_peer_asks
@@ -445,6 +446,53 @@ class StatsTest(unittest.TestCase):
         self.assertEqual((len(full["tasks"]), len(full["agents"])), (tasks_stats.ROW_LIMIT,) * 2)
         self.assertEqual((counts["task_count"], counts["agent_count"], counts["events"]), (size,) * 3)
         self.assertEqual(counts, {k: v for k, v in full.items() if isinstance(v, int)})
+
+    def test_activity_rankings_reuse_the_series_through_both_group_limits(self):
+        # Equal names straddle the page cutoff. The actor key breaks ranking ties,
+        # while the chart retains its original encounter order.
+        for i in range(65):
+            actor = f"Agent-{i:02}"
+            name = "Same" if i < 40 else "Équipe"
+            self.db.execute(
+                "INSERT INTO board_principals (server_id, kind, subject, ledger_key, name) "
+                "VALUES ('fixture', 'agent', ?, ?, ?)", (actor, actor, name),
+            )
+        for i in range(257):
+            self.db.execute("INSERT INTO tasks (id, title, dri, brief) VALUES (?, 'Fixture', 'Avery', '')",
+                            (100 + i,))
+
+        def check(tasks, agents, reuse):
+            statements = []
+            self.db.set_trace_callback(statements.append)
+            try:
+                activity = tasks_stats.snapshot(self.db, "hour", NOW)["activity"]
+            finally:
+                self.db.set_trace_callback(None)
+            self.assertEqual((activity["task_count"], activity["agent_count"]), (tasks, agents))
+            queries = " ".join(statements)
+            self.assertEqual("GROUP BY events.actor" in queries, not reuse)
+            self.assertEqual("COUNT(*) OVER () AS group_count" in queries, not reuse)
+            with patch.object(tasks_stats, "TASK_GROUP_LIMIT", 0):
+                reference = tasks_stats.snapshot(self.db, "hour", NOW)["activity"]
+            self.assertEqual(json.dumps(activity), json.dumps(reference))
+            return activity
+
+        check(0, 0, True)
+        for i in range(256):
+            actor = f"Agent-{63 - i % 64:02}"
+            self.event(100 + i, "done" if i % 64 == 39 else "add", actor,
+                       "11:01" if i % 2 else "11:55", "done" if i % 64 == 39 else "ready")
+        page = check(256, 64, True)
+        self.assertEqual([row["id"] for row in page["tasks"]], list(range(100, 125)))
+        self.assertEqual([row["completions"] for row in page["agents"]], [0] * 24 + [4])
+        # Another event for known groups must not trigger fallback at the limit.
+        self.event(100, "log", "Agent-63", "11:56", "ready")
+        check(256, 64, True)
+        extra = self.event(356, "log", "Agent-63", "11:57", "ready")
+        check(257, 64, False)
+        self.db.execute("DELETE FROM events WHERE id = ?", (extra,))
+        self.event(100, "log", "Agent-64", "11:58", "ready")
+        check(256, 65, False)
 
     def test_live_activity_includes_events_from_the_current_partial_second(self):
         self.event(1, "log", "Avery", "11:00", "ready")

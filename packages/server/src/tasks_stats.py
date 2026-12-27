@@ -24,6 +24,8 @@ from tasks_queries import TEAM_ASK_PROJECT, subagent_launch_match
 
 PERIODS = {"hour": (12, 300), "day": (24, 3600), "week": (28, 21600)}
 ROW_LIMIT = 25
+TASK_GROUP_LIMIT = 256
+AGENT_GROUP_LIMIT = 64
 OPEN_ACTIONS = {"start", "resume"}
 BOUNDARIES = OPEN_ACTIONS | {"wait", "done", "park", "transfer", "assign-human"}
 BOUNDARY_ACTIONS = ", ".join(repr(action) for action in sorted(BOUNDARIES))
@@ -143,10 +145,14 @@ def human_attention(db, scope, bounds):
 
 def activity_series(db, scope, bounds, context, bucket_starts, live):
     selection, params = scope
+    reuse = tasks_storage.reuse_activity_counts(db)
+    task_column = "events.task_id, " if reuse else ""
+    tasks = {} if reuse else None
+    agents = {} if reuse else None
     rows = db.execute(
         f"""
         WITH selected AS ({selection})
-        SELECT events.at, events.action, events.actor, {context} AS context, p.kind,
+        SELECT {task_column}events.at, events.action, events.actor, {context} AS context, p.kind,
                COALESCE(NULLIF(p.name, ''), NULLIF(p.username, ''), p.ledger_key) AS name
         FROM events JOIN selected ON selected.id = events.task_id
         LEFT JOIN board_principals p ON p.ledger_key = events.actor
@@ -168,8 +174,29 @@ def activity_series(db, scope, bounds, context, bucket_starts, live):
         action = row["action"]
         totals["events"] += 1
         totals["completions"] += action == "done"
-        totals["tasknote_events"] += action == "source-event" and row["actor"] == "TaskNote"
+        tasknote = action == "source-event" and row["actor"] == "TaskNote"
+        totals["tasknote_events"] += tasknote
         kind = row["kind"]
+        if tasks is not None:
+            task_id, actor = row["task_id"], row["actor"]
+            # Drop both maps before inserting an excess group. Finish the series in its
+            # original order and let SQL rank the entire window, including earlier rows.
+            if ((len(tasks) == TASK_GROUP_LIMIT and task_id not in tasks)
+                    or (kind == "agent" and len(agents) == AGENT_GROUP_LIMIT and actor not in agents)):
+                tasks = agents = None
+            else:
+                if task_id not in tasks:
+                    tasks[task_id] = [0, 0, 0]
+                counts = tasks[task_id]
+                counts[0] += 1
+                counts[1] += action == "done"
+                counts[2] += tasknote
+                if kind == "agent":
+                    if actor not in agents:
+                        agents[actor] = {"actor": actor, "name": row["name"], "events": 0, "completions": 0}
+                    agents[actor]["events"] += 1
+                    agents[actor]["completions"] += action == "done"
+
         if kind == "agent":
             key = (kind, row["actor"])
             label = row["name"]
@@ -188,7 +215,7 @@ def activity_series(db, scope, bounds, context, bucket_starts, live):
     def ranked(groups):
         return sorted(groups.values(), key=lambda group: (-sum(group["counts"]), group["label"].casefold()))
 
-    return totals, {"agent": ranked(actors), "type": ranked(types)}
+    return totals, {"agent": ranked(actors), "type": ranked(types)}, tasks, agents
 
 
 def activity_totals(db, scope, bounds):
@@ -213,13 +240,10 @@ def activity_totals(db, scope, bounds):
     return dict(row)
 
 
-def activity_counts(db, bounds, base, scope, context, bucket_starts, principal):
+def ranked_tasks(db, scope, bounds, context, live, counts):
     selection, params = scope
-    live = _live_event_window(tasks_storage.table_columns(db, "events"))
-    totals, series = activity_series(db, scope, bounds, context, bucket_starts, live)
-    tasks = db.execute(
-        f"""
-        WITH selected AS ({selection}), ranked AS (
+    if counts is None:
+        ranking = f"""ranked AS (
             SELECT task_id, COUNT(*) AS events, COUNT(CASE WHEN action = 'done' THEN 1 END) AS completions,
                    COUNT(CASE WHEN action = 'source-event' AND actor = 'TaskNote' THEN 1 END) AS tasknote_events,
                    COUNT(*) OVER () AS group_count
@@ -227,7 +251,18 @@ def activity_counts(db, bounds, base, scope, context, bucket_starts, principal):
             WHERE {live} GROUP BY task_id
             ORDER BY events DESC, task_id
             LIMIT ?
-        )
+        )"""
+        args = (*bounds, ROW_LIMIT)
+    else:
+        if not counts:
+            return []
+        top = sorted(counts, key=lambda task: (-counts[task][0], task))[:ROW_LIMIT]
+        marks = ", ".join("(?, ?, ?, ?, ?)" for _ in top)
+        ranking = f"ranked(task_id, events, completions, tasknote_events, group_count) AS (VALUES {marks})"
+        args = [value for task in top for value in (task, *counts[task], len(counts))]
+    return db.execute(
+        f"""
+        WITH selected AS ({selection}), {ranking}
         SELECT t.id, t.project_prefix, t.project_number,
                t.title, ranked.events, ranked.completions, ranked.tasknote_events,
                events.state, {display_state_sql(context)} AS display_state,
@@ -240,8 +275,16 @@ def activity_counts(db, bounds, base, scope, context, bucket_starts, principal):
             SELECT MAX(id) FROM events WHERE task_id = t.id AND {CURRENT_STATE_EVENT}
         )
         ORDER BY ranked.events DESC, t.id
-        """, (*params, *bounds, ROW_LIMIT),
+        """, (*params, *args),
     ).fetchall()
+
+
+def ranked_agents(db, scope, bounds, live, counts):
+    if counts is not None:
+        ordered = sorted(counts.values(), key=lambda row: (-row["events"], row["name"], row["actor"]))
+        return ordered[:ROW_LIMIT], len(ordered), sum(row["events"] for row in ordered)
+
+    selection, params = scope
     agents = db.execute(
         f"""
         WITH selected AS ({selection}), counts AS (
@@ -258,6 +301,14 @@ def activity_counts(db, bounds, base, scope, context, bucket_starts, principal):
         LIMIT ?
         """, (*params, *bounds, ROW_LIMIT),
     ).fetchall()
+    return agents, agents[0]["group_count"] if agents else 0, agents[0]["event_count"] if agents else 0
+
+
+def activity_counts(db, bounds, base, scope, context, bucket_starts, principal):
+    live = _live_event_window(tasks_storage.table_columns(db, "events"))
+    totals, series, by_task, by_agent = activity_series(db, scope, bounds, context, bucket_starts, live)
+    tasks = ranked_tasks(db, scope, bounds, context, live, by_task)
+    agents, agent_count, agent_events = ranked_agents(db, scope, bounds, live, by_agent)
     progress = owner_progress.reports(db, {row["id"] for row in tasks if row["state"] == "in_progress"}, principal)
     agent_profiles = profiles.visible_by_keys(db, (row["actor"] for row in agents), base)
     return {
@@ -277,8 +328,8 @@ def activity_counts(db, bounds, base, scope, context, bucket_starts, principal):
             "name": row["name"], "events": row["events"], "completions": row["completions"],
             "avatar_url": agent_profiles[row["actor"]]["avatar_url"],
         } for row in agents],
-        "agent_count": agents[0]["group_count"] if agents else 0,
-        "other_events": totals["events"] - (agents[0]["event_count"] if agents else 0),
+        "agent_count": agent_count,
+        "other_events": totals["events"] - agent_events,
     }
 
 
