@@ -725,9 +725,14 @@ FIRST_ADDS = "SELECT task_id, MIN(id) AS id FROM events WHERE action = 'add' GRO
 def ticket_flow(db, scope, context, bounds, first, width, count, totals, by_owner):
     selection, params = scope
     closed = closure_sql(context)
+    # SQLite otherwise scans action histories before completions and rereads
+    # whole task histories before checking relevant event IDs.
+    by_id = tasks_storage.drive_ticket_flow_from_ids(db)
+    join = "CROSS JOIN" if by_id else "JOIN"
+    recent = "AS MATERIALIZED" if by_id else "AS"
     rows = db.execute(
         f"""
-        WITH selected AS ({selection}), first_adds AS ({FIRST_ADDS}), recent AS (
+        WITH selected AS ({selection}), first_adds AS ({FIRST_ADDS}), recent {recent} (
             SELECT events.id, task_id, action FROM events JOIN selected ON selected.id = events.task_id
             WHERE at >= ? AND at < ? AND (action IN ('add', 'done') OR {closed})
         ), completions AS (
@@ -735,7 +740,7 @@ def ticket_flow(db, scope, context, bounds, first, width, count, totals, by_owne
         ), relevant AS (
             SELECT id FROM recent
             UNION
-            SELECT events.id FROM completions JOIN events ON events.task_id = completions.task_id
+            SELECT events.id FROM completions {join} events ON events.task_id = completions.task_id
             WHERE events.id <= completions.last_done AND (action IN ('add', 'start', 'done') OR {closed}
                 OR (action = 'transfer' AND json_extract({context}, '$.ownership_action') = 'reopen'))
         )
@@ -743,7 +748,7 @@ def ticket_flow(db, scope, context, bounds, first, width, count, totals, by_owne
                selected.dri, owner.kind AS owner_kind, COALESCE(NULLIF(owner.name, ''), owner.username) AS owner_name,
                CASE WHEN {closed} THEN 'closed'
                     WHEN action = 'transfer' THEN 'reopen' ELSE action END AS stage
-        FROM relevant JOIN events ON events.id = relevant.id JOIN selected ON selected.id = events.task_id
+        FROM relevant {join} events ON events.id = relevant.id JOIN selected ON selected.id = events.task_id
         LEFT JOIN board_principals owner ON owner.ledger_key = selected.dri
         -- Compute first adds once. A correlated MIN can rescan every add per ticket.
         WHERE action <> 'add' OR events.id IN (SELECT id FROM first_adds)

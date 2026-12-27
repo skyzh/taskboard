@@ -8,7 +8,7 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import tasks_core
 import tasks_peer_asks
@@ -16,6 +16,7 @@ import tasks_profiles
 import tasks_projects
 import tasks_ring1
 import tasks_stats
+import tasks_storage
 from tasks_service import ATTENTION_WAIT_SCHEMA, create_app
 from taskboard_server.migrations.attention import ATTENTION_SCHEMA
 
@@ -653,6 +654,47 @@ class StatsTest(unittest.TestCase):
             {"name": "Avery Agent", "events": 1, "completions": 1,
              "avatar_url": base + "/api/v1/assignee-avatar/fixture-c/imported-photo"},
         ])
+
+    def test_ticket_flow_drives_sqlite_from_ids_only(self):
+        self.event(1, "add", "Blake", "09:00", "ready")
+        self.event(1, "start", "Blake", "10:00", "in_progress")
+        self.event(1, "done", "Blake", "11:15", "done")
+        self.event(1, "add", "Blake", "11:20", "ready")
+        statements = []
+        self.db.set_trace_callback(statements.append)
+        try:
+            flow = tasks_stats.snapshot(self.db, "hour", NOW, project="T")["ticket_flow"]
+        finally:
+            self.db.set_trace_callback(None)
+        self.assertEqual((flow["new"], flow["done"]), (0, 1))
+        self.assertEqual(flow["start_to_done"]["median_seconds"], 4500)
+        sql, = (q for q in statements if "events.id <= completions.last_done" in q)
+        self.assertEqual("recent AS MATERIALIZED" in sql, sqlite3.sqlite_version_info >= (3, 35, 0))
+
+    def test_ticket_flow_sqlite_version_boundary_and_postgres_fallback(self):
+        scope = tasks_stats.task_scope(self.db, "T")
+        bounds = (DAY + "11:00:00", DAY + "12:00:00")
+
+        def capture(engine, version):
+            db = Mock(spec=engine)
+            db.execute.return_value = []
+            with patch.object(sqlite3, "sqlite_version_info", version):
+                tasks_stats.ticket_flow(db, scope, "events.context", bounds, int(NOW.timestamp()) - 3600,
+                                        300, 12, tasks_stats.Lifecycle(), {})
+            query, bindings = db.execute.call_args.args
+            self.assertEqual(bindings, (*scope[1], *bounds))
+            return query
+
+        stock = capture(tasks_storage.Postgres, (3, 46, 1))
+        self.assertNotIn("CROSS JOIN", stock)
+        self.assertIn("recent AS (", stock)
+        self.assertEqual(capture(sqlite3.Connection, (3, 34, 1)), stock)
+        for version in ((3, 35, 0), (3, 46, 1)):
+            with self.subTest(version=version):
+                query = capture(sqlite3.Connection, version)
+                self.assertIn("recent AS MATERIALIZED", query)
+                self.assertIn("FROM completions CROSS JOIN events", query)
+                self.assertIn("FROM relevant CROSS JOIN events", query)
 
     def test_ticket_flow_bounds_first_add_work_with_action_index_last(self):
         # Existing ledgers can have these indexes in either creation order.
