@@ -158,7 +158,9 @@ After the scheduled collector has verified GitHub activity for a project, set
 `TASKS_STATS_GITHUB_COVERAGE_PROJECTS=T` in the web service environment. Separate
 multiple project prefixes with commas. Stats reads saved GitHub activity and
 linked PR opens and merges using the provider timestamps and existing project
-visibility. A covered period with no matching receipts shows zero.
+visibility. A zero means Taskboard recorded no matching events for the
+selected period. The project setting does not verify that collection was
+complete for that period.
 
 This setting affects only the Stats read path. GitHub collection, manual
 refresh, webhooks, reviewed waits and their release rules, completion, and
