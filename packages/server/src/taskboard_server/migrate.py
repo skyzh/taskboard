@@ -20,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
-from taskboard_server.migrations import admin_grants, owner_grants, assignee_watches, attachment_storage, browser_push, checklist, cue_storage, field_receipts, fyi_history, goal_idle_offers, goal_review_times, goal_wake_receipts, interval_history, notification_preferences, postboard_storage, presence_storage, publishing_instructions, review_receipts, reference_storage, review_clock_handoffs, review_imports, rollout_storage, source_storage, summary_owner, ticket_receipts, ticket_watches, watcher_health, worker_runs
+from taskboard_server.migrations import reminder_layout, admin_grants, owner_grants, assignee_watches, attachment_storage, browser_push, checklist, cue_storage, field_receipts, fyi_history, goal_idle_offers, goal_review_times, goal_wake_receipts, interval_history, notification_preferences, postboard_storage, presence_storage, publishing_instructions, review_receipts, reference_storage, review_clock_handoffs, review_imports, rollout_storage, source_storage, summary_owner, ticket_receipts, ticket_watches, watcher_health, worker_runs
 from taskboard_server.migrations.task_tags import install_tags, require_tags
 from taskboard_server.migrations.project_maintenance import install_maintenance, require_maintenance
 from taskboard_server.migrations.milestones import install_milestones, require_milestones
@@ -276,6 +276,7 @@ def enable_sqlite_wal(connection, *, explicit_upgrade):
     # changing a closed ledger, then validate again under BEGIN IMMEDIATE.
     if connection.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal":
         return
+    reminder_layout.require(connection)
     require_goal_watch_columns(connection)
     existing = ticket_watches.layout(connection, allow_missing=True)
     if watch_index_missing(connection, allow_missing=True) and existing is not None and not explicit_upgrade:
@@ -1186,6 +1187,7 @@ def missing_interval_history(connection, recorded, *, upgrade, seed=False):
 
 
 def revision_report(connection, *, upgrade_preflight=False, exhaustive=True):
+    reminder_layout.require(connection)
     browser_push.layout(connection.connection.driver_connection)
     attachment_storage.check(connection.connection.driver_connection)
     missing_ledger_indexes(connection, allow_missing=upgrade_preflight)
@@ -1227,6 +1229,7 @@ def migration(engine, *, apply=False, prepare=None, timing=None, snapshot_import
         if prepare is not None and connection.dialect.name == "sqlite":
             enable_sqlite_wal(connection, explicit_upgrade=explicit_upgrade)
         prepare_connection(connection, timing=timing)
+        reminder_layout.require(connection)
         require_goal_watch_columns(connection)
         install_subscriptions = missing_wake_subscriptions(connection)
         ticket_fields = ticket_watches.layout(connection, allow_missing=True)

@@ -7940,8 +7940,7 @@ def create_app(
                 (recipient, event_id, at),
             )
             if saved.rowcount:
-                connection.execute("DELETE FROM watched_notification_deferrals WHERE recipient = ? AND event_id = ?",
-                                   (recipient, event_id))
+                unified_inbox.save_reminder(connection, recipient, event_id, None)
                 ledger.bump_revision(connection)
             else:
                 at = connection.execute(
@@ -7968,17 +7967,8 @@ def create_app(
                 "SELECT 1 FROM watched_fyi_receipts WHERE recipient = ? AND event_id = ?", (recipient, event_id),
             ).fetchone() is not None:
                 raise RequestError("This watched update has already been read.", 409)
-            if day is None:
-                changed = connection.execute(
-                    "DELETE FROM watched_notification_deferrals WHERE recipient = ? AND event_id = ?", (recipient, event_id),
-                )
-            else:
-                changed = connection.execute(
-                    """INSERT INTO watched_notification_deferrals (recipient, event_id, remind_on) VALUES (?, ?, ?)
-                       ON CONFLICT (recipient, event_id) DO UPDATE SET remind_on = excluded.remind_on
-                       WHERE watched_notification_deferrals.remind_on <> excluded.remind_on""", (recipient, event_id, day),
-                )
-            if changed.rowcount:
+            changed = unified_inbox.save_reminder(connection, recipient, event_id, day)
+            if changed:
                 ledger.bump_revision(connection, watched["project_prefix"])
         return {"id": event_id, "remind_on": day}
 

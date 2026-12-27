@@ -2,6 +2,7 @@
 
 from datetime import date, datetime
 import json
+import sqlite3
 
 import tasks_activity_deletions as activity_deletions
 import tasks_capacity as capacity
@@ -484,3 +485,31 @@ def listing(board, recipient, *, state, category, project, now, before, limit, a
     if count:
         page["actionable_count"] = rows[0]["actionable_count"] if rows else 0
     return page
+
+
+def save_reminder(connection, recipient, event_id, day):
+    """Verify the stored value before the caller bumps revision or commits."""
+    key = (recipient, event_id)
+    failure = "Could not verify the watched reminder. No changes were saved."
+    try:
+        if day is None:
+            changed = connection.execute(
+                "DELETE FROM watched_notification_deferrals WHERE recipient = ? AND event_id = ?", key,
+            )
+        else:
+            changed = connection.execute(
+                """INSERT INTO watched_notification_deferrals (recipient, event_id, remind_on) VALUES (?, ?, ?)
+                   ON CONFLICT (recipient, event_id) DO UPDATE SET remind_on = excluded.remind_on
+                   WHERE watched_notification_deferrals.remind_on <> excluded.remind_on""", (*key, day),
+            )
+    except Exception as error:
+        if isinstance(error, sqlite3.IntegrityError) or (getattr(error, "sqlstate", None) or "")[:2] == "23":
+            raise RequestError(failure, 409) from None
+        raise
+    rows = connection.execute(
+        """SELECT recipient, event_id, remind_on FROM watched_notification_deferrals
+           WHERE recipient = ? AND event_id = ?""", key,
+    ).fetchall()
+    if [tuple(row) for row in rows] != ([] if day is None else [(*key, day)]):
+        raise RequestError(failure, 409)
+    return bool(changed.rowcount)
