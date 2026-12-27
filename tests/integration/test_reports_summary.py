@@ -4,6 +4,7 @@ from argparse import Namespace
 from contextlib import closing
 import unittest
 from unittest.mock import Mock, patch
+from uuid import UUID
 
 import tasks_core as ledger
 import tasks_goal_outcomes as outcomes
@@ -834,6 +835,102 @@ class ReportsSummaryTest(unittest.TestCase):
         self.assertEqual(viewer, self.owner)
         row = self.summary(view="active", scope="all")
         self.assertEqual(self.ids(row["tasks"]), [self.peer, self.high, self.recent_progress])
+
+    def test_public_summary_requires_sqlite_and_an_unfiltered_finite_page(self):
+        args = dict(names={"Legacy": "Legacy"}, view="active", summary_view="active", before=None,
+                    limit=10, hide_requests=False, personal_owner=None, owner=None, watcher=None, viewer=None)
+        other = BoardQueries(Mock(spec=Postgres), "https://board.example/", public_reader=True)
+        self.assertFalse(other.fits_public_summary(**args))
+        with closing(self.board.connect()) as db:
+            queries = BoardQueries(db, "https://board.example/", public_reader=True)
+            for key in ("limit", "owner", "personal_owner", "watcher", "viewer"):
+                with self.subTest(key=key):
+                    self.assertFalse(queries.fits_public_summary(**{**args, key: None if key == "limit" else "Legacy"}))
+
+    def test_public_summary_uses_resolved_roster_only_on_a_fitting_first_page(self):
+        # Two configured subjects resolve to the same legacy owner.
+        roster = {str(UUID(int=i)): "Legacy" for i in (1, 2)}
+        app = self.board.app(portal_reader=True, project_roster=roster)
+        public = app.test_client()
+        self.board.provider.issued.discard("Avery")
+        signed, _ = self.board.login(app, "Avery")
+        with closing(self.board.connect()) as db, write(db):
+            self.create(db, "Current", "in_progress", owner="Legacy")
+            self.assertEqual(list(projects.roster_owners(db, roster)), ["Legacy"])
+
+        def read(client, shared=False, **args):
+            params = dict(view="active", summary="true", limit=1, project="T")
+            params.update(args)
+            if "scope" in params:
+                del params["project"]
+            with patch.object(BoardQueries, "roster_summary_rows", autospec=True,
+                              side_effect=BoardQueries.roster_summary_rows) as joined:
+                result = self.board.call(client, "/api/v1/reports", query_string=params)
+                self.assertEqual(joined.call_count, int(shared and not self.postgres_dsn))
+                return result.json
+
+        row = read(public, shared=True)["items"][0]
+        self.assertEqual(row["profile"], projects.roster_profile("Legacy", "Legacy"))
+        read(signed)
+        read(public, before="A")
+        read(public, hide_requests="true")
+        read(public, preview_limit=1)
+        read(public, scope="all")
+        read(public, project="OPS")
+        read(public, view="all")
+        read(public, summary="false")
+        read(self.board.app(portal_reader=True).test_client())
+
+        # A registered local writer expands the bound even without visible work.
+        with closing(self.board.connect()) as db, write(db):
+            db.execute("INSERT INTO local_dris(actor, owner, project, name) VALUES (?, ?, 'T', 'Local')",
+                       (self.waiting_owner, self.viewer))
+        self.assertIsNone(read(public)["next_cursor"])
+        read(public, shared=True, limit=2)
+
+    def test_public_roster_preview_matches_separate_reads_after_updates(self):
+        roster = {str(UUID(int=i)): f"Owner{i}" for i in range(8)}
+        client = self.board.app(portal_reader=True, project_roster=roster).test_client()
+        now = "2026-12-27T05:25:00Z"
+
+        def check(at=now, **args):
+            params = dict(project="T", view="active", summary="true", **args)
+            with patch.object(ledger, "timestamp", return_value=at):
+                response = self.board.call(client, "/api/v1/reports", query_string=params)
+                with patch.object(BoardQueries, "fits_public_summary", return_value=False):
+                    reference = self.board.call(client, "/api/v1/reports", query_string=params)
+            self.assertEqual(response.data, reference.data)
+            return {row["owner"]: row for row in response.json["items"]}
+
+        with closing(self.board.connect()) as db, write(db), patch.object(ledger, "timestamp", return_value=now):
+            for name in roster.values():
+                self.create(db, "Inspect", "in_progress", owner=name)
+            done = self.create(db, "Archived", "done", owner="Owner0")
+            peer = self.create(db, "Review", "ready", owner="Owner1")
+            db.execute("INSERT INTO peer_asks (task_id, source_task_id, requester, recipient) VALUES (?, ?, ?, ?)",
+                       (peer, done, "Owner0", "Owner1"))
+            goals.save_standing(db, "T", "Owner0", "Initial goal", create=True)
+        first = check()
+        self.assertEqual(len(first), 8)
+        self.assertIn(peer, [t["id"] for t in first["Owner1"]["tasks"]])
+        check(limit=20, profiles="by_id")
+        with closing(self.board.connect()) as db, write(db):
+            db.execute("""
+                INSERT INTO worker_runs(id, task_id, worker, role, brief, effort, status, handle,
+                                        assigned_at, started_at, reported_at)
+                VALUES (1, ?, 'Builder', 'build', 'Inspect', 'medium', 'reported', 'fixture', ?, ?, ?)
+            """, (done, now, now, now))
+            ledger.record(db, done, "log", "Owner1", "done", "Started", None, [],
+                          {"audit": {"action": "worker-start", "run_id": 1, "subagent": True}}, at=now)
+            db.execute("""
+                INSERT INTO goal_outcomes(goal_id, project, owner, author, title, state)
+                VALUES ('route', 'T', 'Owner0', 'Owner0', 'Updated goal', 'open')
+            """)
+        changed = check(limit=20)
+        self.assertEqual(changed["Owner1"]["worker_counts"]["recorded"], 1)
+        self.assertIn("Updated goal", [g["title"] for g in changed["Owner0"]["goals"]])
+        later = check("2026-12-28T05:25:01Z")
+        self.assertLess(later["Owner0"]["activity_count_24h"], changed["Owner0"]["activity_count_24h"])
 
     def test_overflow_matches_roster_scoped_summary_across_projects(self):
         roster = {self.board.provider.people["Avery"]["sub"]: "Avery"}
