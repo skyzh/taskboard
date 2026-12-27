@@ -594,6 +594,15 @@ def drive_ticket_flow_from_ids(db):
 
 
 def reuse_stats_agents(db):
+    if isinstance(db, Postgres):
+        # The chart and health report need the same roster, but different time windows.
+        if not db.in_transaction:
+            return False
+        isolation, readonly = db.execute(
+            "SELECT current_setting('transaction_isolation') AS isolation,"
+            " current_setting('transaction_read_only') AS readonly"
+        ).fetchone()
+        return isolation == "repeatable read" and readonly == "on"
     return isinstance(db, sqlite3.Connection) and db.in_transaction
 
 
