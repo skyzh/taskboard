@@ -5696,13 +5696,14 @@ def create_app(
                 pass
         return None
 
-    def read_runtime_timeline(connection, project, start, end, now):
+    def read_runtime_timeline(connection, project, start, end, now, *, visible_agents=None):
         require_visible_project(connection, project)
         if not shared_stats_reader() or project not in runtime_enrollments:
             raise NotFound()
         roster = (project_roster or {}) if project == projects.DEFAULT else {}
         return runtime_observations.listing(connection, project, roster, principal=actor_key(),
-                                            subjects=runtime_enrollments[project], start=start, end=end, now=now)
+                                            subjects=runtime_enrollments[project], start=start, end=end, now=now,
+                                            visible_agents=visible_agents)
 
     def runtime_timeline_range(data):
         try:
@@ -5786,15 +5787,28 @@ def create_app(
                 start = runtime_observations.utc(result["from"])
                 end = runtime_observations.utc(result["to"])
                 now = runtime_observations.utc(ledger.timestamp())
+                visible_agents = None
                 if project is None:
                     result["runtime_timeline"] = runtime_observations.all_projects(
                         connection, runtime_enrollments, project_roster or {},
                         principal=actor_key(), start=start, end=end, now=now,
                     )
                 elif project in runtime_enrollments:
-                    result["runtime_timeline"] = read_runtime_timeline(connection, project, start, end, now)
+                    # project_filter already authorized this scope inside the read transaction.
+                    # Share only the visible roster. Health has a separate observation window.
+                    if (project == projects.DEFAULT and period == "day" and request.args.get("readings") == "summary"
+                            and actor is None and actor_key() is None and portal_reader
+                            and runtime_enrollments[project] and tasks_storage.reuse_stats_agents(connection)
+                            and not ring1.private(connection, project)):
+                        visible_agents = runtime_observations.project_agents(
+                            connection, project, project_roster or {}, principal=None,
+                        )
+                    result["runtime_timeline"] = read_runtime_timeline(
+                        connection, project, start, end, now, visible_agents=visible_agents,
+                    )
                 result["reporter_health"] = runtime_observations.reporter_health(
                     connection, runtime_enrollments, project_roster or {}, project=project, principal=actor_key(), now=now,
+                    visible_agents=visible_agents,
                 )
                 result["subagent_parallelism"], result["runtime_metrics"] = tasks_stats.subagent_parallelism(
                     connection, result, project=project, principal=actor_key(),

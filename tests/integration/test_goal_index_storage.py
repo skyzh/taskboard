@@ -17,6 +17,7 @@ PROJECT = "goal_outcomes_project"
 COMPLETION = "goal_outcome_runs_completion"
 NOTICE = "notification_log_recipient"
 WAKE = "wake_log_recipient"
+HISTORY = "inbox_wake_members_recipient_history"
 RECEIPT = "inbox_wake_members_receipt"
 STAGE = "knowledge_stage_source"
 RECURRING = "knowledge_recurring_stage_source"
@@ -30,7 +31,7 @@ SCOPE = "reports_presence_project"
 PUBLICATION = "knowledge_publication_order"
 INDEXES = (
     PUBLICATION, EXPIRY, SCOPE, PROVIDER, GOAL_WATCH, PROJECT, COMPLETION, NOTICE, WAKE, STAGE, RECURRING,
-    MAINTENANCE, ALIAS, FIFO, RECEIPT,
+    MAINTENANCE, ALIAS, FIFO, RECEIPT, HISTORY,
 )
 
 
@@ -99,6 +100,11 @@ class GoalIndexTest(fixture.BackendTestCase):
 
     def test_recipient_indexes_are_preserved_or_installed_only_on_upgrade(self):
         self.check_upgrade((NOTICE, WAKE), "(recipient, source_event_id DESC)")
+
+    def test_recipient_history_lookup(self):
+        keys = "(recipient, project, observed_at, id)"
+        self.check_upgrade((HISTORY,), keys)
+        self.check_unique_conflict(HISTORY, f"inbox_wake_members {keys}")
 
     def test_receipt_lookup_accepts_released_sql_and_repairs_absence(self):
         self.change(f"DROP INDEX {RECEIPT}", f"""CREATE INDEX IF NOT EXISTS {RECEIPT}
@@ -242,6 +248,9 @@ class GoalIndexTest(fixture.BackendTestCase):
             (RECEIPT, "inbox_wake_members (receipt_ref, recipient, source_event_id DESC)"),
             (RECEIPT, "inbox_wake_members (receipt_ref, recipient, source_event_id) WHERE source_event_id IS NOT NULL"),
             (RECEIPT, "events (id)"),
+            (HISTORY, "events (id)"),
+            (HISTORY, "inbox_wake_members (project, recipient, observed_at, id)"),
+            (HISTORY, "inbox_wake_members (recipient, project, observed_at, id) WHERE project IS NOT NULL"),
             (NOTICE, "notification_log (recipient, source_event_id ASC)"),
             (WAKE, "wake_log (recipient, source_event_id ASC)"),
             (NOTICE, "notification_log (source_event_id DESC, recipient)"),
