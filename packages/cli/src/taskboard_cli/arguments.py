@@ -1178,6 +1178,13 @@ def arguments(argv=None):
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--config", type=Path, help="Server TOML with the initial project.")
     serve.add_argument("--port", type=int, default=8765)
+    def nonempty_binding(value):
+        if not value:
+            raise ValueError("Expected a retained binding.")
+        return value
+
+    serve.add_argument("--retained-policy", metavar="PATH", help="Independent retained policy expectation.")
+    serve.add_argument("--validate-retained", metavar="BINDING", type=nonempty_binding, help="Validate an existing bound SQLite portal without startup repairs.")
     serve.add_argument("--websocket-revisions", action="store_true", help="Enable revision push with the WebSocket extra.")
     serve_mode = serve.add_mutually_exclusive_group()
     serve_mode.add_argument("--local-readonly", action="store_true", help=argparse.SUPPRESS)

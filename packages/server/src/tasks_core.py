@@ -3066,6 +3066,8 @@ def run_operator(args):
     """Run server and operator commands. Ticket commands use the service."""
     try:
         if args.mode == "postgres":
+            if args.command == "serve" and (args.validate_retained or args.retained_policy is not None):
+                raise ValueError("Retained startup requires SQLite.")
             dsn = os.environ.get("TASKS_POSTGRES_DSN")
             if not dsn:
                 raise ValueError("Set TASKS_POSTGRES_DSN in the service or operator environment.")
@@ -3133,7 +3135,7 @@ def run_operator(args):
             serve(None if args.marketplace_root is not None else path, args.host, args.port,
                   local_readonly=args.local_readonly, portal_reader=args.portal_reader,
                   websocket_revisions=args.websocket_revisions, marketplace_root=args.marketplace_root,
-                  server_config=args.config)
+                  server_config=args.config, validate_retained=args.validate_retained, retained_policy=args.retained_policy)
             return 0
         if args.command in _PROJECT_AND_RECEIPT_COMMANDS:
             _run_project_or_receipt(args, path=path)
