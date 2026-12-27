@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 import json
 import re
 from uuid import UUID
@@ -134,7 +135,7 @@ def record_directory(db, project, owner, at, run_id, activity):
     return inserted.rowcount == 1
 
 
-def intervals(samples, start, end, retained_since):
+def intervals(samples, start, end, retained_since, *, bounds=None, format_time=timestamp):
     result = []
 
     def append(left, right, state, reading=None, activity=None, status=None, directory_activity=None):
@@ -144,7 +145,7 @@ def intervals(samples, start, end, retained_since):
                 and result[-1].get("directory_activity") == directory_activity):
             result[-1]["end_at"] = right
         else:
-            result.append({"start_at": timestamp(left), "end_at": right, "state": state, "readings": []})
+            result.append({"start_at": format_time(left), "end_at": right, "state": state, "readings": []})
             if activity is not None:
                 result[-1].update(raft_activity=activity, raft_status=status)
             if directory_activity is not None:
@@ -154,8 +155,11 @@ def intervals(samples, start, end, retained_since):
 
     cursor = start
     for sample in samples:
-        slot = utc(sample["slot"])
-        low, high = max(start, slot, retained_since), min(end, slot + MINUTE)
+        if bounds is None:
+            slot = utc(sample["slot"])
+            low, high = max(start, slot, retained_since), min(end, slot + MINUTE)
+        else:
+            low, high = bounds(sample["slot"])
         if high <= low:
             continue
         if cursor < low:
@@ -166,7 +170,7 @@ def intervals(samples, start, end, retained_since):
     if cursor < end:
         append(cursor, end, "unknown")
     for interval in result:
-        interval["end_at"] = timestamp(interval["end_at"])
+        interval["end_at"] = format_time(interval["end_at"])
     return result
 
 
@@ -280,12 +284,25 @@ def listing(db, project, roster, *, principal, subjects, start, end, now, visibl
     for row in project_samples(db, project, owners, start, end, now):
         samples[row["owner"]].append(row)
         observed_through = row["observed_at"]
+
+    # Only share geometry inside this listing, where clipping limits are identical.
+    # Skip sparse charts and cap both caches at a day plus the clipped edges.
+    bounds, format_time = None, timestamp
+    if end - start <= timedelta(days=1) and sum(map(len, samples.values())) * MINUTE > 2 * (end - start):
+        @lru_cache(maxsize=1442)
+        def bounds(value):
+            slot = utc(value)
+            return max(start, slot, cutoff), min(end, slot + MINUTE)
+
+        format_time = lru_cache(maxsize=1442)(timestamp)
+
     return {
         "project": project, "from": timestamp(start), "to": timestamp(end),
         "observed_through": observed_through,
         "agents": [
             {"id": agent["ledger_key"], "name": agent["name"],
-             "intervals": intervals(samples[agent["ledger_key"]], start, end, cutoff)}
+             "intervals": intervals(samples[agent["ledger_key"]], start, end, cutoff,
+                                    bounds=bounds, format_time=format_time)}
             for agent in agents
         ],
     }
