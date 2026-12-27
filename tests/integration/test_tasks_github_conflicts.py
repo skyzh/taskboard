@@ -221,16 +221,20 @@ class GitHubConflictsTest(fixtures.BackendTestCase):
     def test_older_response_cannot_rearm_a_conflict(self):
         replay_overlapping_pull_conflicts(self, self.board, self.board.app(portal_reader=True), self.open_board)
 
-    def test_webhook_scoped_transition_does_not_consume_another_projects_observation(self):
-        configured = configuration(json.dumps({
+    def webhook_transition(self, *, overlap):
+        rules = {
             "T": project_rules(report_conflicts=True), "LAB": project_rules(report_conflicts=True),
-        }))
+        }
+        if overlap:
+            rules["OFF"] = project_rules(report_conflicts=False)
+        configured = configuration(json.dumps(rules))
         app = self.board.app(portal_reader=True, project_extensions=configured, github_webhook_secrets=SECRETS)
         owner, owner_id = self.board.login(app, "Avery")
         with self.open_board() as db, write(db):
             register(db, "LAB", "Fictional Lab", owner_id)
-        link_ticket(self.board, owner, "T")
-        link_ticket(self.board, owner, "LAB")
+            if overlap:
+                register(db, "OFF", "Disabled", owner_id)
+        tickets = {project: link_ticket(self.board, owner, project) for project in rules}
         calls = []
 
         def tick(mergeable):
@@ -242,9 +246,15 @@ class GitHubConflictsTest(fixtures.BackendTestCase):
                 return refresh(db, GitHubReader(transport=transport), configured,
                                board_url=fixtures.ORIGIN + fixtures.BASE)
 
-        self.assertEqual(tick(True)["activity"], 0)
+        # The scheduler compares the previous full read with the new link at
+        # second precision. Leave the conflict reader's nanosecond clock alone.
+        baseline = "2026-12-01T12:00:00Z"
+        with patch("tasks_core.timestamp", return_value=baseline):
+            self.assertEqual(tick(True)["activity"], 0)
         self.assertEqual(calls, [METADATA])
-        link_ticket(self.board, owner, "T", "https://github.com/example/board/pull/5")
+        linked = "2026-12-01T12:00:01Z" if overlap else baseline
+        with patch("tasks_core.timestamp", return_value=linked):
+            link_ticket(self.board, owner, "T", "https://github.com/example/board/pull/5")
         pull = {"repository": {"full_name": "example/board"}, "action": "synchronize", "number": 4,
                 "pull_request": {"number": 4, "head": {"sha": HEAD}}}
         self.assertEqual(deliver(self.board, app.test_client(), "pull_request", pull, 1),
@@ -252,6 +262,10 @@ class GitHubConflictsTest(fixtures.BackendTestCase):
         self.assertEqual(deliver(self.board, app.test_client(), "pull_request", pull, 1, status=200),
                          {"duplicate": True, "queued": 0})
         calls.clear()
+        return tick, calls, tickets
+
+    def test_webhook_scoped_transition_does_not_consume_another_projects_observation(self):
+        tick, calls, _ = self.webhook_transition(overlap=False)
         with patch("tasks_github_extensions._BATCH_SIZE", 2):
             self.assertEqual(tick(False)["activity"], 1)
         self.assertEqual(calls, [METADATA, API + "pulls/5"])
@@ -261,6 +275,25 @@ class GitHubConflictsTest(fixtures.BackendTestCase):
             self.assertEqual([tuple(row) for row in project_states], [("LAB", "clean"), ("T", "conflict")])
         self.assertEqual(tick(False)["activity"], 1)
         self.assertEqual(tick(False)["activity"], 0)
+
+    def test_webhook_overlaps_scheduled_conflict_read(self):
+        tick, calls, tickets = self.webhook_transition(overlap=True)
+        with self.open_board() as db:
+            before = db.execute("SELECT MAX(id) FROM events").fetchone()[0]
+        with patch("tasks_github_extensions._BATCH_SIZE", 2):
+            self.assertEqual(tick(False)["activity"], 2)
+        self.assertEqual(calls, [METADATA])
+        self.assertEqual(tick(False)["activity"], 0)
+        self.assertEqual(tick(False)["activity"], 0)
+        with self.open_board() as db:
+            logs = db.execute("""
+                SELECT tasks.project_prefix, COALESCE(tasks.project_number, tasks.id), events.action,
+                       json_extract(events.context, '$.github_source')
+                FROM events JOIN tasks ON events.task_id = tasks.id
+                WHERE events.id > ? ORDER BY tasks.project_prefix
+            """, (before,))
+            self.assertEqual([(f"{project}-{number}", action, source) for project, number, action, source in logs],
+                             [(tickets["LAB"], "log", PULL), (tickets["T"], "log", PULL)])
 
     def test_conflict_rule_only_accepts_a_boolean(self):
         with self.assertRaisesRegex(ValueError, "Use true or false for GitHub conflict reporting"):
