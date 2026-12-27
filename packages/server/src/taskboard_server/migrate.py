@@ -672,6 +672,8 @@ LEDGER_INDEXES = (
     ("notification_log_recipient", "notification_log", "(recipient, source_event_id DESC)", ""),
     ("inbox_wake_members_receipt", "inbox_wake_members", "(receipt_ref, recipient, source_event_id)", ""),
     ("inbox_wake_members_recipient_history", "inbox_wake_members", "(recipient, project, observed_at, id)", ""),
+    ("inbox_wake_members_ready_match", "inbox_wake_members", "(recipient, source_event_id, cue_kind)", ""),
+    ("inbox_wake_members_goal_match", "inbox_wake_members", "(recipient, task_id, cue_key)", ""),
     ("wake_log_recipient", "wake_log", "(recipient, source_event_id DESC)", ""),
     ("knowledge_stage_source", "knowledge_stages", "(source_id)", ""),
     ("knowledge_recurring_stage_source", "knowledge_recurring_stages", "(source_id)", ""),

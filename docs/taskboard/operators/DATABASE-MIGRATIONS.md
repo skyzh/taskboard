@@ -95,16 +95,19 @@ will not drop or replace it.
 
 ## Check Inbox delivery history
 
-Ledger migrations own two nonunique indexes on `inbox_wake_members`.
+Ledger migrations own four nonunique indexes on `inbox_wake_members`.
 The receipt lookup `inbox_wake_members_receipt` uses
 `(receipt_ref, recipient, source_event_id)`. The history lookup
 `inbox_wake_members_recipient_history` uses
-`(recipient, project, observed_at, id)`. Keep each column order intact.
+`(recipient, project, observed_at, id)`. Ready matching uses
+`inbox_wake_members_ready_match` on `(recipient, source_event_id, cue_kind)`.
+Goal matching uses `inbox_wake_members_goal_match` on
+`(recipient, task_id, cue_key)`. Keep each column order intact.
 
-If the table and delivery records are intact but either index is missing,
+If the table and delivery records are intact but an index is missing,
 run a schema upgrade before validate-only startup. Automatic startup also
-rebuilds missing indexes. Snapshot import builds both on the destination
-and leaves the source unchanged. If either name is in use by another
+rebuilds missing indexes. Snapshot import builds all four on the destination
+and leaves the source unchanged. If any name is in use by another
 definition, preserve the ledger and inspect the conflict.
 
 If the table itself is missing, stop and verify delivery history against a

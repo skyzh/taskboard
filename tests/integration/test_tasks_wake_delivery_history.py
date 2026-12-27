@@ -80,6 +80,28 @@ class WakeDeliveryHistoryTest(service.BackendTestCase):
                 self.fixture.app(**mode)
             self.assertNotIn("upgrade", str(failure.exception).lower())
 
+    def test_matching_index_repair_preserves_recipient_pages(self):
+        first, second = self.add(), self.add()
+        with closing(self.open_board()) as db, write(db):
+            self.batch(db, "taskboard-inbox-" + "a" * 64, first, second)
+            self.batch(db, "taskboard-inbox-" + "b" * 64, second, owner=self.other)
+
+        def pages():
+            return [self.page(recipient=user)["items"] for user in (self.owner, self.other)]
+
+        expected = pages()
+        self.assertEqual([len(page[0]["members"]) for page in expected], [2, 1])
+        for suffix in ("ready_match", "goal_match"):
+            name = f"inbox_wake_members_{suffix}"
+            with closing(self.open_board()) as db, write(db):
+                db.execute(f"DROP INDEX {name}")
+                members.ensure_schema(db)
+            with self.assertRaisesRegex(ValueError, f"Missing {name}"):
+                self.fixture.app(schema_startup="validate-only")
+            self.app()
+            self.fixture.app(schema_operation="check")
+            self.assertEqual(pages(), expected)
+
     def test_recipient_history_is_installed_only_by_migrations(self):
         name = "inbox_wake_members_recipient_history"
         first, second = self.add(), self.add()
