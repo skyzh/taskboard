@@ -579,6 +579,11 @@ def summary_rows(db, statement, parameters, *, prepare):
     return db.execute(statement, parameters).fetchall()
 
 
+def drive_ticket_flow_from_ids(db):
+    # AS MATERIALIZED is available starting with SQLite 3.35.
+    return isinstance(db, sqlite3.Connection) and sqlite3.sqlite_version_info >= (3, 35, 0)
+
+
 def reuse_activity_counts(db):
     # PostgreSQL ranks in SQL to preserve its collation and aggregate types.
     return isinstance(db, sqlite3.Connection)
