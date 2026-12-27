@@ -397,7 +397,7 @@ def _write_status(path, data):
     output = NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False)
     temporary = Path(output.name)
     try:
-        json.dump(data, output)
+        output.write(json.dumps(data))
         output.write("\n")
         output.flush()
         flock(output, LOCK_EX | LOCK_NB)
