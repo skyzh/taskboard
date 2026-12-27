@@ -892,7 +892,7 @@ _ACTIONS = {
         "request_key": "Required for Team, optional for Person. Reuse the same key and fields when retrying.",
         "intent": "Use ask for a Question or a written Team Ask, or fyi for a Person read receipt.",
         **_ASK_SCHEDULE,
-        "priority": f"For a Question. {_ASK_PRIORITY} Omit to use the ticket's current priority.",
+        "priority": f"For a Question or FYI. {_ASK_PRIORITY} FYIs default to normal. Questions inherit ticket priority.",
         "options": "Question choices encoded as a JSON array of labels. Other is automatic.",
         "selection_mode": QUESTION_SELECTION_MODE_HELP,
         "tags": "Optional request tags encoded as a JSON array of strings.",
@@ -916,7 +916,8 @@ _ACTIONS = {
         **_TASK, "request_id": "Exact FYI request ID from my-sent-requests.",
         "expected_revision": "Current FYI revision from my-sent-requests. The first revision is 0.",
         "reason": "Complete revised report text.",
-    }, {"tags": "JSON array of replacement tags. Omit to preserve tags or send [] to clear."} | _EVIDENCE | _TEXT_OVERRIDE),
+    }, {"priority": f"{_ASK_PRIORITY} Omit to keep the current FYI urgency.",
+        "tags": "JSON array of replacement tags. Omit to preserve tags or send [] to clear."} | _EVIDENCE | _TEXT_OVERRIDE),
     "fyi-revisions": _Action("GET", "Read the superseded revisions of an FYI you sent or received.", {
         **_TASK, "request_id": "Exact FYI request ID.",
     }, _PAGINATION),

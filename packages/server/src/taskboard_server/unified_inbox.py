@@ -29,7 +29,7 @@ TYPES = ("question", "fyi", "watched")
 STATES = ("open", "deferred", "history")
 PRIORITY_RANKS = {name: rank for rank, name in enumerate(capacity.PRIORITIES)}
 PRIORITY_RANK_SQL = (
-    "CASE WHEN category = 'question' THEN CASE COALESCE(ask_priority, ticket_priority) "
+    "CASE WHEN category IN ('question', 'fyi') THEN CASE COALESCE(ask_priority, ticket_priority) "
     + " ".join(f"WHEN '{name}' THEN {rank}" for name, rank in PRIORITY_RANKS.items())
     + f" END ELSE {PRIORITY_RANKS[ledger.DEFAULT_PRIORITY]} END"
 )
@@ -51,25 +51,26 @@ def list_filters(data):
 def priority_ordered(state, category, sort=None):
     if sort is not None:
         return sort == "priority"
-    return state in ("active", "open") and category in (None, "question")
+    return state in ("active", "open") and category in (None, "question", "fyi")
 
 
 def _legacy_cursor_priority(board, recipient, project, at, source, number):
-    """Recover the position of an old Ask link, including one now settled."""
+    """Recover the position of a legacy cursor, including a settled request."""
     if source == "watched":
         return ledger.DEFAULT_PRIORITY
     if source == "decision":
         join = "JOIN events AS anchor ON anchor.task_id = tasks.id"
-        context = "anchor.context"
+        priority = f"COALESCE(json_extract(anchor.context, '$.{ledger.ASK_PRIORITY_FIELD}'), tasks.priority)"
         filter_ask = """anchor.waiting_on = ? AND anchor.at = ?
                         AND anchor.action IN ('assign-human', 'redirect-decision')"""
     else:
         join = "JOIN attention_requests AS anchor ON anchor.task_id = tasks.id"
-        context = "anchor.question"
-        filter_ask = "anchor.recipient = ? AND anchor.raised_at = ? AND COALESCE(anchor.intent, 'ask') = 'ask'"
+        priority = f"""CASE WHEN anchor.intent = 'fyi' THEN {tasks_fyi.priority_sql("anchor")}
+                       ELSE COALESCE(json_extract(anchor.question, '$.{ledger.ASK_PRIORITY_FIELD}'), tasks.priority) END"""
+        filter_ask = "anchor.recipient = ? AND anchor.raised_at = ?"
     visibility, bindings = board.project_visibility()
     row = board.db.execute(f"""
-        SELECT COALESCE(json_extract({context}, '$.{ledger.ASK_PRIORITY_FIELD}'), tasks.priority) AS priority
+        SELECT {priority} AS priority
         FROM tasks {join}
         WHERE anchor.id = ? AND {filter_ask} AND (? IS NULL OR tasks.project_prefix = ?) AND {visibility}
     """, (number, recipient, at, project, project, *bindings)).fetchone()
@@ -313,7 +314,8 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
             SELECT {request_at}, 'request', request.id, visible.id,
                    CASE WHEN request.intent = 'fyi' THEN 'fyi' ELSE 'question' END,
                    request.remind_on, COALESCE(request.handled_at, request.canceled_at),
-                   {request_priority}, visible.priority,
+                   CASE WHEN request.intent = 'fyi' THEN {tasks_fyi.priority_sql("request")}
+                        ELSE {request_priority} END, visible.priority,
                    request.sender, request.raised_at, visible.project_prefix, {tags_column}
             FROM attention_requests AS request JOIN visible ON visible.id = request.task_id
             WHERE {audience} AND ({requests})
@@ -430,7 +432,11 @@ def listing(board, recipient, *, state, category, project, now, before, limit, a
             date = row["remind_on"]
             row_state = "deferred" if date is not None and not reminder_due(date, clock) else "open"
         priority_fields = {}
-        if row["category"] == "question":
+        if row["category"] == "fyi":
+            effective = row["ask_priority"]
+            priority_fields.update(priority=effective, effective_priority=effective)
+            priority_fields.update(capacity.urgency(board.db, row["sender_project"], effective, cache=urgency_cache))
+        elif row["category"] == "question":
             effective = row["ask_priority"] or row["ticket_priority"]
             if state != "history" or sort:
                 priority_fields.update(priority=row["ask_priority"], effective_priority=effective)

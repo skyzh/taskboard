@@ -245,7 +245,7 @@ def arguments(argv=None):
     attention.add_argument("--selection-mode", choices=("single", "multiple"),
                            help=QUESTION_SELECTION_MODE_HELP)
     attention.add_argument("--priority", type=str.lower, choices=ASK_PRIORITIES,
-                           help="Shared Question priority. If omitted, use the ticket's current priority.")
+                           help="FYI urgency defaults to normal. Questions inherit ticket priority.")
     attention.add_argument("--request-key", type=nonblank,
                            help="Required for Team. Reuse this key and the same fields when retrying a send.")
     add_transition_override(attention, help_text="Confirm a Question after the pending Ask advisory.")
@@ -360,6 +360,8 @@ def arguments(argv=None):
     edit_fyi.add_argument("request_id", type=int, help="Exact request ID from sent-requests.")
     edit_fyi.add_argument("reason", type=nonblank, help="Full updated FYI text.")
     edit_fyi.add_argument("--expected-revision", type=int, required=True, help="Current revision from sent-requests.")
+    edit_fyi.add_argument("--priority", type=str.lower, choices=ASK_PRIORITIES,
+                          help="Change FYI urgency. Omit to preserve it.")
     tags = edit_fyi.add_mutually_exclusive_group()
     add_request_tags(tags)
     tags.add_argument("--clear-tags", dest="request_tags", action="store_const", const=[],
