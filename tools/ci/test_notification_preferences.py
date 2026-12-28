@@ -1839,6 +1839,123 @@ class StorageReplayTest(unittest.TestCase):
             row = db.execute("SELECT condition, action, contains_change, last_event_id FROM github_release_watches").fetchone()
             self.assertEqual(tuple(row), ("deployed", "resume", True, None))
 
+    def notification_snapshot(self):
+        board = fixture.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        board.app()
+        path = board.database
+        with closing(sqlite3.connect(path)) as db, db:
+            for recipient in ("FirstRecipient", "SecondRecipient"):
+                db.execute("""INSERT INTO board_principals (server_id, kind, subject, ledger_key)
+                              VALUES ('fixture', 'agent', ?, ?)""", (recipient, recipient))
+                ticket = db.execute("INSERT INTO tasks (title, dri, brief) VALUES ('Sample', ?, '')",
+                                    (recipient,)).lastrowid
+                event = db.execute("""INSERT INTO events (task_id, action, actor, at, state, note, links)
+                                      VALUES (?, 'add', ?, '2026-01-01T00:00:00Z', 'ready', 'Sample', '[]')""",
+                                   (ticket, recipient)).lastrowid
+                db.execute("INSERT INTO extension_notifications (event_id, recipient) VALUES (?, ?)", (event, recipient))
+        return path
+
+    def test_notification_import_refuses_damage_before_postgres(self):
+        for change, reason in (
+            ("ALTER TABLE extension_notifications ADD COLUMN other TEXT", "extension_notifications"),
+            ("UPDATE extension_notifications SET event_id = -event_id", "broken reference"),
+            ("UPDATE extension_notifications SET recipient = 'UnknownRecipient'", "broken reference"),
+            ("DROP TABLE extension_notifications", "extension_notifications"),
+            ("DROP TABLE taskboard_schema_revision; DROP TABLE extension_notifications", "extension_notifications"),
+        ):
+            with self.subTest(change=change):
+                path = self.notification_snapshot()
+                with closing(sqlite3.connect(path)) as db, db:
+                    db.execute("PRAGMA foreign_keys = OFF")
+                    db.executescript(change)
+                before = path.read_bytes()
+                with patch("tasks_storage_import.prepare_postgres") as prepare, patch("psycopg.connect") as connect:
+                    with self.assertRaisesRegex(ValueError, reason):
+                        import_snapshot(path, "unused")
+                    prepare.assert_not_called()
+                    connect.assert_not_called()
+                self.assertTrue(path.read_bytes() == before)
+
+    def test_notification_import_checks_counts_before_commit(self):
+        from tasks_storage_import import copy_snapshot
+
+        path = self.notification_snapshot()
+        for reported in (None, 0, 1, 3):
+            dsn = self.postgres_fixture()
+
+            def misreport(*args):
+                counts = copy_snapshot(*args)
+                if reported is None:
+                    del counts["extension_notifications"]
+                else:
+                    counts["extension_notifications"] = reported
+                return counts
+
+            with self.subTest(reported=reported), patch("tasks_storage_import.copy_snapshot", misreport):
+                with self.assertRaisesRegex(ValueError, "extension_notifications count"):
+                    import_snapshot(path, dsn)
+                with closing(Postgres(dsn)) as db:
+                    self.assertFalse(db.has_table("events"))
+
+    def test_notification_import_rolls_back_swapped_recipients_and_retries(self):
+        from tasks_storage_import import copy_snapshot
+
+        path = self.notification_snapshot()
+        before = path.read_bytes()
+        query = "SELECT event_id, recipient FROM extension_notifications ORDER BY event_id"
+        with closing(sqlite3.connect(path)) as source:
+            expected = source.execute(query).fetchall()
+        dsn = self.postgres_fixture()
+        tasks_service.prepare_postgres(dsn, None, None, snapshot_import=True)
+        sequence = "SELECT last_value, is_called FROM events_id_seq"
+        with closing(Postgres(dsn)) as db:
+            self.assertEqual(tuple(db.execute(sequence).fetchone()), (1, False))
+
+        def swap(*args):
+            counts = copy_snapshot(*args)
+            for (event, _), (_, recipient) in zip(expected, reversed(expected)):
+                args[-1].execute("UPDATE extension_notifications SET recipient = %s WHERE event_id = %s",
+                                 (recipient, event))
+            return counts
+
+        with patch("tasks_storage_import.copy_snapshot", swap):
+            with self.assertRaisesRegex(ValueError, "extension_notifications differ") as caught:
+                import_snapshot(path, dsn)
+        for _, recipient in expected:
+            self.assertNotIn(recipient, str(caught.exception))
+        with closing(Postgres(dsn)) as db:
+            self.assertFalse(db.execute(query).fetchall())
+            self.assertFalse(db.execute("SELECT 1 FROM events").fetchall())
+            # setval on a sequence that predates the import survives rollback.
+            self.assertEqual(tuple(db.execute(sequence).fetchone()), (expected[-1][0], True))
+        self.assertEqual(import_snapshot(path, dsn)["extension_notifications"], len(expected))
+        with closing(Postgres(dsn)) as db:
+            self.assertEqual([tuple(row) for row in db.execute(query)], expected)
+        self.assertTrue(path.read_bytes() == before)
+
+    def test_notification_import_cli_reports_explicit_zero(self):
+        from tasks_storage_import import copy_snapshot
+
+        self.board.app()
+        path = self.board.database
+        dsn = self.postgres_fixture()
+
+        def omit(*args):
+            counts = copy_snapshot(*args)
+            del counts["extension_notifications"]
+            return counts
+
+        with patch("tasks_storage_import.copy_snapshot", omit):
+            with self.assertRaisesRegex(ValueError, "extension_notifications count"):
+                import_snapshot(path, dsn)
+        with patch.dict(os.environ, {"TASKS_POSTGRES_DSN": dsn}), redirect_stdout(StringIO()) as output:
+            self.assertEqual(fixture.tasks_main(["--postgres", "postgres-import", str(path)]), 0)
+        count = json.loads(output.getvalue())["extension_notifications"]
+        self.assertIs(type(count), int)
+        self.assertEqual(count, 0)
+
     def test_github_pull_conflicts_survive_sqlite_import(self):
         app = self.board.app(portal_reader=True, project_extensions=conflict_fixture.CONFIGURATION)
         conflict_fixture.replay_pull_conflicts(self, self.board, app, lambda: closing(open_sqlite(self.board.database)))

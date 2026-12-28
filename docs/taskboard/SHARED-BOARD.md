@@ -661,6 +661,27 @@ For a migration, create a closed SQLite backup snapshot and select an empty Post
 uv run --frozen --extra postgres ./tasks --postgres postgres-import "$sqlite_snapshot"
 ```
 
+Use a verified, closed snapshot from a supported Taskboard release. Keep it
+unchanged and prevent replacement throughout the import. Confirm the target
+database and schema independently and keep other writers and schema changes
+out until the import commits.
+
+The snapshot must contain the stock `extension_notifications` table, even
+when empty or missing a revision stamp. It has an integer primary key
+`event_id` referencing `events.id` and a required text `recipient` referencing
+`board_principals.ledger_key`. The importer checks the original table definition
+and rejects missing history, unsupported reconstructions and broken references
+before opening PostgreSQL. A missing recipient index alone is acceptable.
+If validation fails, use a verified backup or a matching importer. Creating
+an empty replacement table can conceal lost assignments.
+
+Before committing, the importer compares each event and recipient with the
+opened snapshot and verifies the reported count, including zero. This check
+cannot establish that the snapshot contains all prior history. A failed copy
+can roll back rows while leaving an existing PostgreSQL sequence advanced.
+If the connection drops during commit, check the destination revision and
+imported records under exclusive control before deciding whether to retry.
+
 If the SQLite board uses filesystem attachments, pause the source and take the
 closed ledger backup and a copy of the dedicated attachment directory together.
 `postgres-import` preserves the metadata and original attachment IDs. Configure
