@@ -15,6 +15,14 @@ def immediate(check, seconds, reason, error=s.Failure):
         raise error(reason)
 
 
+def proof(rows):
+    def event(index, result):
+        row = rows[index]
+        return dict(scope="a"*64, invocation=row["invocation"], result=result,
+                    us=int(row["at"] * 1000000), cursor=str(index+1)*64)
+    return dict(scope="a"*64, control=event(0, "exit-code"), limit=event(4, "start-limit-hit"))
+
+
 class Fixture:
     unit = "fixture.service"
 
@@ -34,7 +42,7 @@ class Fixture:
     def emit(self, expected):
         self.count += 1
         row = s.probe(self.root, expected, f"{self.count:032x}")
-        row.update(at=self.count * 5, pid=1000+self.count)
+        row.update(at=32 if self.count == 6 else self.count * 5, pid=1000+self.count)
         with (self.root / "events").open("a") as f:
             f.write(json.dumps(row) + "\n")
 
@@ -49,11 +57,18 @@ class Fixture:
         assert (self.root / "finish").exists()
         return dict(InvocationID=f"{self.count:032x}", ExecMainPID=str(1000+self.count),
                     SubState="stop-post", ExecMainCode="1", ExecMainStatus="0",
-                    ExecMainExitTimestampMonotonic="31000000", Result="success")
+                    ExecMainExitTimestampMonotonic="33000000", Result="success")
 
-    def journal(self):
-        return [{"_COMM": "systemd", "USER_UNIT": self.unit,
-                 "UNIT_RESULT": "start-limit-hit"}] if self.limit else []
+    def observe(self):
+        return contextlib.nullcontext(self)
+
+    def pump(self):
+        pass
+
+    def evidence(self, rows):
+        self.reason = "journal event missing"
+        self.proof = proof(rows)
+        return self.limit
 
     def absent(self):
         return self.collected
@@ -108,14 +123,6 @@ class Tests(unittest.TestCase):
             self.exercise()
         self.assertTrue(self.fake.cleaned)
         self.assertEqual(len(self.fake.commands), 1)
-
-    def test_unrelated_event(self):
-        row, = self.fake.journal()
-        for key in ("_COMM", "USER_UNIT", "UNIT_RESULT"):
-            self.assertFalse(s.limit_seen([{**row, key: "other"}], self.fake.unit))
-        self.assertTrue(s.limit_seen([dict(_COMM="systemd", USER_UNIT=self.fake.unit,
-                                           MESSAGE="fixture.service: Failed with result 'start-limit-hit'.")],
-                                     self.fake.unit))
 
     def test_not_collected(self):
         self.fake.collected = False

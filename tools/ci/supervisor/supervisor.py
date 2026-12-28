@@ -12,20 +12,17 @@ import tempfile
 import time
 import uuid
 
+# The pinned child is started with -I, so import only from this reviewed directory.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import journal_reader
+from journal_reader import Unsupported, Failure
+
 BASE = "0d6051d590168297971d5d180d2bf750b6bd7b94"
 POLICY = ("Restart=on-failure", "RestartSec=5s", "StartLimitIntervalSec=2min",
           "StartLimitBurst=5", "StartLimitAction=none", "TimeoutStopSec=15s")
 INPUTS = ("mode", "approval", "selected", "policy")
 VALID = b'{"synthetic":true}\n'
 INVALID = b'{"synthetic":false}\n'
-
-
-class Unsupported(Exception):
-    pass
-
-
-class Failure(Exception):
-    pass
 
 
 def require(ok, message):
@@ -106,13 +103,6 @@ def validate(rows, expected, recovered=False):
     require(rows[4]["at"] - rows[0]["at"] < 120, "outside start window")
 
 
-def limit_seen(records, unit):
-    return any(r.get("_COMM") == "systemd" and r.get("USER_UNIT") == unit
-               and (r.get("UNIT_RESULT") == "start-limit-hit"
-                    or "Failed with result 'start-limit-hit'" in r.get("MESSAGE", ""))
-               for r in records)
-
-
 def command(root, unit, expected):
     return ["systemd-run", "--user", "--collect", "--unit=" + unit,
             "--property=Type=exec", "--property=WorkingDirectory=" + str(root),
@@ -127,8 +117,8 @@ class Manager:
     def __init__(self, root):
         self.root = root
         self.unit = "synthetic-" + uuid.uuid4().hex + ".service"
-        self.since = "@" + str(int(time.time()))
         self.started = False
+        self.forced_cleanup = False
 
     def call(self, args, optional=False):
         try:
@@ -144,11 +134,8 @@ class Manager:
     def ctl(self, *args):
         return self.call(["systemctl", "--user", *args], optional=True)
 
-    def journal(self):
-        data = self.call(["journalctl", "--user", "--user-unit=" + self.unit,
-                          "--since=" + self.since, "--no-pager", "-q", "-o", "json",
-                          "--output-fields=_COMM,USER_UNIT,UNIT_RESULT,MESSAGE"], optional=True)
-        return [json.loads(line) for line in data.splitlines() if line.strip()]
+    def observe(self):
+        return journal_reader.follow(self)
 
     def absent(self):
         return not self.ctl("list-units", "--all", "--plain", "--no-legend",
@@ -158,7 +145,6 @@ class Manager:
 
     def preflight(self):
         self.ctl("show", "--property=Version", "--value")
-        self.journal()
         require(self.absent(), "unit name already in use")
 
     def launch(self, expected):
@@ -187,6 +173,7 @@ class Manager:
 
     def cleanup(self):
         if not self.absent():
+            self.forced_cleanup = True
             self.ctl("stop", self.unit)
             require(self.absent(), "unit cleanup incomplete")
 
@@ -237,19 +224,33 @@ def exercise(root, manager, wait=wait_for, pause=time.sleep, gone=no_children):
     (root / "events").touch()
     manager.preflight()
     try:
-        manager.launch(expected)
-        wait(lambda: len(read_rows(root)) >= 1, 12, "initial start missing")
-        first, = read_rows(root)
-        require(first["ready"], "initial admission failed")
-        manager.attest(first)
-        (root / "policy").write_bytes(INVALID)
-        wait(lambda: len(read_rows(root)) >= 5, 65, "four refused retries missing")
-        wait(lambda: limit_seen(manager.journal(), manager.unit), 18,
-             "no unit-specific manager start-limit-hit evidence", Unsupported)
+        with manager.observe() as reader:
+            manager.launch(expected)
+
+            def starts(n):
+                reader.pump()
+                return len(read_rows(root)) >= n
+
+            wait(lambda: starts(1), 12, "initial start missing")
+            first, = read_rows(root)
+            require(first["ready"], "initial admission failed")
+            manager.attest(first)
+            (root / "policy").write_bytes(INVALID)
+            wait(lambda: starts(5), 65, "four refused retries missing")
+            initial = read_rows(root)
+            validate(initial, expected)
+            require(initial[0] == first, "attested invocation changed")
+            try:
+                wait(lambda: reader.evidence(initial), 18, "limit observation timeout", TimeoutError)
+            except TimeoutError:
+                raise Unsupported(reader.reason) from None
+        manager.evidence = reader.proof
+        journal_reader.verify(manager.evidence, initial)
         wait(manager.absent, 12, "failed unit or job still loaded")
         pause(6)
         rows = read_rows(root)
         validate(rows, expected)
+        require(rows == initial, "initial records changed")
         require(manager.absent() and gone(rows), "unit, job or process survived")
         require(stores(root) == original, "store changed during exhaustion")
         (root / "policy").write_bytes(VALID)
@@ -258,6 +259,8 @@ def exercise(root, manager, wait=wait_for, pause=time.sleep, gone=no_children):
         wait(lambda: len(read_rows(root)) >= 6, 12, "explicit recovery missing")
         rows = read_rows(root)
         validate(rows, expected, recovered=True)
+        require(rows[:5] == initial, "initial records changed")
+        journal_reader.verify(manager.evidence, rows)
         manager.attest(rows[-1])
         (root / "finish").touch()
         proof = {}
@@ -287,29 +290,37 @@ def deadline(*_):
 
 
 def main(args):
+    manager = None
+
+    def result(status, reason):
+        print(json.dumps(dict(status=status, reason=reason,
+                              forced_cleanup=bool(manager and manager.forced_cleanup))))
+
     try:
         if args != ["--disposable-hosted-runner"] or sys.platform != "linux" or os.geteuid() == 0:
             raise Unsupported("requires explicit disposable Linux runner mode as non-root")
         if os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted":
             raise Unsupported("requires a GitHub-hosted runner")
-        if not all(shutil.which(x) for x in ("systemctl", "systemd-run", "journalctl")):
+        if not all(shutil.which(x) for x in ("systemctl", "systemd-run", "journalctl", "busctl")):
             raise Unsupported("missing systemd utilities")
         with tempfile.TemporaryDirectory() as d:
             signal.signal(signal.SIGALRM, deadline)
             signal.alarm(145)
             try:
-                rows = exercise(Path(d), Manager(Path(d)))
+                manager = Manager(Path(d))
+                rows = exercise(Path(d), manager)
             finally:
                 signal.alarm(0)
+        require(not manager.forced_cleanup, "forced cleanup after recovery")
         print(json.dumps(dict(status="pass", base=BASE, limit="start-limit-hit",
-                              collected=True, invocations=rows)))
+                              collected=True, invocations=rows, journal=manager.evidence)))
         return 0
     except Unsupported as exc:
-        print(json.dumps(dict(status="unsupported", reason=str(exc))))
+        result("unsupported", str(exc))
         return 77
     except Exception as exc:
         reason = str(exc) if isinstance(exc, Failure) else type(exc).__name__
-        print(json.dumps(dict(status="fail", reason=reason)))
+        result("fail", reason)
         return 1
 
 

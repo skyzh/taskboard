@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import report_check as check
 import supervisor as probe
-from test_supervisor import Fixture
+from test_supervisor import Fixture, proof
 
 
 def wrapper_rows():
@@ -33,7 +33,7 @@ class ReportTests(unittest.TestCase):
     def setUp(self):
         rows = wrapper_rows()
         self.report = dict(status="pass", collected=True, base=probe.BASE,
-                           limit="start-limit-hit", invocations=rows)
+                           limit="start-limit-hit", invocations=rows, journal=proof(rows))
         self.raw = json.dumps(self.report)
 
     def reject(self, raw, code=0):
@@ -50,6 +50,7 @@ class ReportTests(unittest.TestCase):
                        (43.1234567, True), (43.1234568, True)):
             with self.subTest(at=at):
                 rows[-1]["at"] = at
+                self.report["journal"] = proof(rows)
                 raw = json.dumps(self.report)
                 if ok:
                     checked(raw, 0)
@@ -132,7 +133,7 @@ class ReportTests(unittest.TestCase):
     def test_unsupported_and_cleanup_failure(self):
         for code, status, reason in ((77, "unsupported", "missing manager record"),
                                      (1, "fail", "cleanup could not be verified")):
-            raw = json.dumps(dict(status=status, reason=reason))
+            raw = json.dumps(dict(status=status, reason=reason, forced_cleanup=False))
             self.assertEqual(checked(raw, code)["status"], status)
             self.reject(raw)
             self.reject(self.raw, code)

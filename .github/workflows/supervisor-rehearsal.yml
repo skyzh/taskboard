@@ -31,12 +31,14 @@ jobs:
         shell: bash
         run: |
           sha256sum --check --strict <<'SUMS'
-          c8b83a05fd7c724b88185976d98613913a11bf5152234b94489d19e53c83a740  supervisor.py
-          ec20053e42f62ab5ec36791bb7db3a9f89d7e2f7d37ed3957b2f969c4fd141c2  test_supervisor.py
-          c68af2e3a9640ab124fb4faadc98d36fef6007e5079d4059c92e5e6fe991a1fe  report_check.py
-          0451c7adc368d955466c24afd9fa905f0a3eed859956490fb2a6649e54c17e27  test_report_check.py
+          ba169b04646dba42c4ee502445a6a9a326f31ba0c9519fd67d034cf524ce48d1  journal_reader.py
+          3028e4cab7fe7905ba23e5ee61440e035eef484187157320bf37db581def9e7d  report_check.py
+          bd3113ac4ca5dce6961d7c0f255dffb4f3e8224468f4754d6ce4090b229767db  supervisor.py
+          36ed2114ce4f80741a1b6539240e07f8fd18bfbcfaaf975ff81e7cf996d57cff  test_journal_reader.py
+          c92af9cd79aacb1472b44a111532204ca28cf032011b5b49bb0a7ba40b296076  test_report_check.py
+          5b3e0dc03979a87ba93510403d8cd4ccd46956676584d6c35d1a67bec52f403b  test_supervisor.py
           SUMS
-          env -i PATH=/usr/bin:/bin /usr/bin/python3 -B -m unittest -q test_supervisor test_report_check
+          env -i PATH=/usr/bin:/bin /usr/bin/python3 -B -m unittest -q test_supervisor test_report_check test_journal_reader
 
       - name: Verify restart limits, recovery exit and collection
         working-directory: tools/ci/supervisor
