@@ -51,7 +51,14 @@
       "reviewer": "peer",
       "independent": true,
       "at": 60,
-      "received": 60
+      "received": 60,
+      "request": "https://example.test/tasks/#event-20-log",
+      "pickup": "https://example.test/tasks/#event-21-log",
+      "outcome": "https://example.test/tasks/#event-22-log",
+      "request_at": 20,
+      "pickup_at": 40,
+      "outcome_scope": "inception_code",
+      "finding": "Reviewed sender code."
     },
     {
       "id": "row-1",
@@ -119,7 +126,16 @@
       "reviewer": "peer",
       "independent": true,
       "at": 86500,
-      "received": 86500
+      "received": 86500,
+      "request": "https://example.test/tasks/#event-10-log",
+      "pickup": "https://example.test/tasks/#event-11-log",
+      "outcome": "https://example.test/tasks/#event-12-log",
+      "request_at": 86460,
+      "pickup_at": 86480,
+      "outcome_scope": "stall",
+      "finding": "Uphold the precautionary stop.",
+      "stall_at": 2700,
+      "stall_ref": "https://example.test/tasks/#event-31-log"
     },
     {
       "kind": "final",
@@ -134,5 +150,7 @@
       "eligible": 20,
       "value": 50
     }
-  ]
+  ],
+  "pilot_at": 90,
+  "pilot_ref": "https://example.test/tasks/#event-30-log"
 }
