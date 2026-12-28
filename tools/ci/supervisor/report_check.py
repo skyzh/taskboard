@@ -49,12 +49,24 @@ def check(stdout, code, *, start_ns=None, end_ns=None):
     report = json.loads(stdout, object_pairs_hook=unique, parse_constant=reject_constant)
     require(isinstance(report, dict))
     if code in (77, 1):
-        require(report.keys() == {"status", "reason"})
+        require(report.keys() == {"status", "reason", "forced_cleanup"})
+        require(type(report["forced_cleanup"]) is bool)
         require(report["status"] == ("unsupported" if code == 77 else "fail"))
         require(isinstance(report["reason"], str) and report["reason"].strip())
+        # Only fixed categories may reach hosted logs, never journal text.
+        if report["reason"] not in {
+            "journal denied", "journal visibility unproven", "journal discontinuous",
+            "journal event missing", "journal warning only", "journal invocation unverified",
+            "journal reader forced cleanup", "journal reader unavailable", "journal reader cleanup unverified",
+            "manager identity unverified", "manager owner unverified", "boot identity unverified",
+            "duplicate manager denial", "duplicate control", "inconsistent manager evidence", "unrelated or early manager denial",
+            "missing recovery exit evidence", "cleanup could not be verified",
+            "forced cleanup after recovery", "rehearsal deadline reached",
+        }:
+            report["reason"] = "other probe " + report["status"]
         return report
 
-    require(code == 0 and report.keys() == {"status", "base", "limit", "collected", "invocations"})
+    require(code == 0 and report.keys() == {"status", "base", "limit", "collected", "invocations", "journal"})
     require(report["status"] == "pass" and report["base"] == BASE
             and report["limit"] == "start-limit-hit" and report["collected"] is True)
     rows = report["invocations"]
@@ -71,6 +83,7 @@ def check(stdout, code, *, start_ns=None, end_ns=None):
     require(seconds[-1] - seconds[-2] >= 6)
     require(start_ns <= seconds[0] * 10**9 and seconds[-1] * 10**9 <= end_ns)
     probe.validate(rows, expected_inputs(), recovered=True)
+    probe.journal_reader.verify(report["journal"], rows)
     proof = rows[-1]["manager_exit"]
     require(isinstance(proof, dict) and proof.keys() == {
         "InvocationID", "SubState", "ExecMainPID", "ExecMainCode", "ExecMainStatus",
