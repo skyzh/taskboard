@@ -1,0 +1,138 @@
+{
+  "project": "sandbox",
+  "ticket": "queue",
+  "episode": "initial-window",
+  "owner": "operator",
+  "start": 0,
+  "as_of": 86561,
+  "metrics": {
+    "cpu": {
+      "baseline": 4,
+      "recipe": "matched-busy",
+      "minimum": {
+        "bins": 35,
+        "events": 57
+      },
+      "unit": "host CPU %"
+    },
+    "cold": {
+      "baseline": 60,
+      "recipe": "all-eligible",
+      "minimum": {
+        "eligible": 1
+      },
+      "unit": "seconds"
+    }
+  },
+  "previous_as_of": 86400,
+  "cost": {
+    "total_cpu_pct": 4.7,
+    "sender_cpu_pct": 4.1
+  },
+  "alternatives": [
+    {
+      "action": "retain",
+      "detail": "Keep the current sender and polling interval."
+    },
+    {
+      "action": "measure",
+      "detail": "Attribute CPU by phase before another change."
+    },
+    {
+      "action": "remove",
+      "detail": "Remove periodic scans only with proven event coverage and restart recovery."
+    }
+  ],
+  "evidence": [
+    {
+      "id": "row-0",
+      "kind": "review",
+      "scope": "inception_code",
+      "reviewer": "peer",
+      "independent": true,
+      "at": 60,
+      "received": 60
+    },
+    {
+      "id": "row-1",
+      "kind": "sample",
+      "metric": "cpu",
+      "round": "pass-1",
+      "at": 1000,
+      "bins": 17,
+      "events": 25,
+      "recipe": "matched-busy",
+      "live": true,
+      "matched": true,
+      "value": 4,
+      "received": 1000
+    },
+    {
+      "id": "row-2",
+      "kind": "final",
+      "metric": "cpu",
+      "round": "pass-1",
+      "at": 1300,
+      "bins": 19,
+      "events": 21,
+      "recipe": "matched-busy",
+      "live": true,
+      "matched": true,
+      "value": 4,
+      "received": 1300
+    },
+    {
+      "id": "row-3",
+      "kind": "final",
+      "metric": "cpu",
+      "round": "pass-2",
+      "at": 2600,
+      "bins": 21,
+      "events": 29,
+      "recipe": "matched-busy",
+      "live": true,
+      "matched": true,
+      "value": 4,
+      "received": 2600
+    },
+    {
+      "id": "row-4",
+      "kind": "decision",
+      "metric": "cpu",
+      "at": 2700,
+      "received": 2700,
+      "note": "Stop CPU tuning after two inconclusive attempts."
+    },
+    {
+      "id": "row-5",
+      "kind": "sample",
+      "metric": "cold",
+      "at": 3000,
+      "recipe": "accepted-only",
+      "value": 50,
+      "received": 3000
+    },
+    {
+      "id": "row-6",
+      "kind": "review",
+      "scope": "stall",
+      "reviewer": "peer",
+      "independent": true,
+      "at": 86500,
+      "received": 86500
+    },
+    {
+      "kind": "final",
+      "metric": "cold",
+      "round": "matched",
+      "id": "late",
+      "at": 3600,
+      "received": 86401,
+      "live": true,
+      "matched": true,
+      "recipe": "all-eligible",
+      "eligible": 20,
+      "value": 50
+    }
+  ]
+}
