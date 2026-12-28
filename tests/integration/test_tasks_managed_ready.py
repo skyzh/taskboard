@@ -292,6 +292,8 @@ class ManagedSenderTest(unittest.TestCase):
             "Checks operator handoff to the bundled SQLite sender.",
         "test_directory_claim_survives_failure_restart_and_operator_handoff":
             "Races the SQLite sender with the recurring operator on its local ledger.",
+        "test_stats_failure_during_lost_reply_and_restart": "Reopens SQLite sender journals.",
+        "test_stats_failure_and_revocation_before_retry": "Reopens SQLite sender journals.",
         "test_server_wide_startup_checks_one_raft_identity_and_restores_all_original_journals":
             "Exercises native SQLite service startup and preserves original journal inodes.",
         "test_operator_initializes_and_runs_against_one_signed_owner":
@@ -684,7 +686,7 @@ class ManagedSenderTest(unittest.TestCase):
         self.assertEqual(receipts, [{"slot": "2026-12-12T16:00:00Z", "status": "failed"},
                                     {"status": "completed"}])
 
-    def test_server_wide_startup_checks_one_raft_identity_and_restores_all_original_journals(self):
+    def shared_sender_fixture(self):
         self.ledger = self.ledger.resolve()
         app = self.service.app(portal_reader=True)
         root = self.ledger.parent
@@ -700,6 +702,8 @@ class ManagedSenderTest(unittest.TestCase):
             }
             identity = self.service.provider.wake_recipient(name).identity
             client, owner = self.service.login(app, name)
+            if number == 0:
+                first_client = client
             SignedBoard(self.service, client).invoke("set-wake-subscription", {
                 "project": PROJECT, "event_type": OWNED_READY, "enabled": "true",
             }, write=True)
@@ -712,22 +716,17 @@ class ManagedSenderTest(unittest.TestCase):
                                      True, True, board_wide=True))
             handles.append(handle)
             owners.append(owner)
-        inodes = {scope.state: scope.state.stat().st_ino for scope in scopes}
-        status = root / "status.json"
-        denied_detail = "fixture upstream detail"
-
         installation = str(UUID(int=819))
         settings = {
             "TASKS_RAFT_SERVER_ID": self.identity.server_id,
             "TASKS_RUNTIME_DIRECTORY_INSTALLATION_ID": installation,
-            "TASKS_RAFT_CLIENT_ID": "fixture-client", "TASKS_RAFT_CLIENT_SECRET": denied_detail,
+            "TASKS_RAFT_CLIENT_ID": "fixture-client", "TASKS_RAFT_CLIENT_SECRET": "fixture upstream detail",
             "TASKS_PROJECT_ROSTER": json.dumps({scope.recipient: name for scope, name in zip(scopes, handles)}),
             "TASKS_RUNTIME_ENROLLMENTS": json.dumps([
                 {"project": PROJECT, "agent_subject": scope.recipient} for scope in scopes[:8]
             ]),
         }
         at = datetime(2026, 12, 12, 16, 0, 10, tzinfo=timezone.utc)
-        directory_calls = []
         assignment, lock = root / "minutes.json", root / "release.lock"
         lock.touch()
         policy = {"server": self.identity.server_id, "project": PROJECT,
@@ -736,6 +735,18 @@ class ManagedSenderTest(unittest.TestCase):
         assignment.write_text(json.dumps(policy))
         assignment.chmod(0o600)
         self.scan_plan([], json.loads(settings["TASKS_RUNTIME_ENROLLMENTS"]))
+
+        return scopes, handles, owners, settings, at, assignment, lock, first_client
+
+    def test_server_wide_startup_checks_one_raft_identity_and_restores_all_original_journals(self):
+        scopes, handles, owners, settings, at, assignment, lock, _ = self.shared_sender_fixture()
+        root = self.ledger.parent
+        inodes = {scope.state: scope.state.stat().st_ino for scope in scopes}
+        status = root / "status.json"
+        denied_detail = settings["TASKS_RAFT_CLIENT_SECRET"]
+        policy = json.loads(assignment.read_text())
+        installation = settings["TASKS_RUNTIME_DIRECTORY_INSTALLATION_ID"]
+        directory_calls = []
 
         def directory(request):
             with lock.open("rb") as free:
@@ -959,6 +970,164 @@ class ManagedSenderTest(unittest.TestCase):
                 (f"2026-12-12T16:0{minute}:00Z", 8, shared, 8 - shared)
                 for minute, shared in ((0, 0), (3, 8), (4, 8), (5, 0))
             ])
+
+    def test_stats_failure_during_lost_reply_and_restart(self):
+        self.replay_stats_failure(revoke=False)
+
+    def test_stats_failure_and_revocation_before_retry(self):
+        self.replay_stats_failure(revoke=True)
+
+    def replay_stats_failure(self, *, revoke):
+        from taskboard_server import managed_ready_service as service, runtime_directory, sender_presence
+        from tasks_ring1 import bump_revision, set_member, visible
+
+        scopes, handles, owners, settings, at, assignment, lock, client = self.shared_sender_fixture()
+        target = scopes[0]
+        root = self.ledger.parent
+        release = root / "release"
+        release.mkdir()
+        (release / "SHA256SUMS").write_bytes(b"fixture")
+        name = "Fixture-agent-0"
+        owner = owners[0]
+        self.board = SignedBoard(self.service, client)
+        self.now = at.replace(minute=1).timestamp()
+        event = self.create()["event"]
+        with closing(open_sqlite(self.ledger)) as db, write(db):
+            mark_private(db, PROJECT, owners)
+        provider = FakeManagedRaft(self.service.provider.wake_recipient(name).identity)
+        agents = [{"name": handle, "id": scope.recipient, "status": "active",
+                   "activity": "online", "activityDetail": "Idle"} for scope, handle in zip(scopes, handles)]
+        server = self.identity.server_id
+
+        def read(route, key):
+            if route == "context":
+                return {"server": {"id": server, "slug": "fixture"}, "agent": {"id": "sender"}}
+            return {"runtimeContext": {"agentId": "sender", "serverId": server}, "agents": agents}
+
+        def lose_reply(body):
+            provider.accept(body)
+            raise TimeoutError
+
+        def generation(minute):
+            slot = at.replace(minute=minute)
+            self.now = slot.timestamp()
+            stop, sampled = Event(), Event()
+            outcomes, receipts, fresh = {}, [], []
+            completed = Lock()
+            run_scope = service._run_scope
+            presence = sender_presence.BoardPresence.read
+            provider.on_event = lose_reply if minute == 1 else provider.accept
+            directory = [dict(id=scope.recipient, status="active", activity="idle") for scope in scopes]
+            collect = (Mock(side_effect=OSError("private fixture")) if minute == 1 else
+                       partial(sender_stats.sample, environ=settings, clock=lambda: slot))
+
+            def stats(ledger, server, stop, report):
+                def record(receipt):
+                    report(receipt)
+                    receipts.append(receipt)
+                    sampled.set()
+
+                sender_stats.run(ledger, server, stop, record, clock=lambda: slot, collect=collect,
+                                 transfer=(assignment, lock))
+
+            def observe(board, handle, subject, **kwargs):
+                result = presence(board, handle, subject, **kwargs)
+                if subject == target.recipient and kwargs.get("fresh"):
+                    fresh.append((result, provider.calls[-1][0]))
+                    if minute == 2 and revoke:
+                        with closing(open_sqlite(self.ledger)) as db, write(db):
+                            set_member(db, PROJECT, owner, False)
+                            bump_revision(db, PROJECT)
+                return result
+
+            # Run a single poll for each sibling. Advance the target by one
+            # nominal poll per Idle sample, then hold it at the first outcome.
+            def worker(ledger, server, slug, scope, stop, report, *args, **kwargs):
+                def record(status, **details):
+                    report(status, **details)
+                    if status == "starting":
+                        return
+                    if scope == target and status == "awaiting_idle" and self.now < slot.timestamp() + 60:
+                        self.now += 10
+                        return
+                    with completed:
+                        outcomes[scope.recipient] = status
+                        if len(outcomes) == len(scopes):
+                            stop.set()
+                    stop.wait()
+
+                if not sampled.wait(10):
+                    stop.set()
+                    return
+                polling = Mock(wraps=stop)
+                polling.wait.side_effect = lambda seconds: stop.is_set()
+                run_scope(ledger, server, slug, scope, polling, record, *args, **kwargs)
+
+            timer = Timer(15, stop.set)
+            with (
+                patch.object(service, "_run_scope", worker),
+                patch.object(service, "monotonic", lambda: self.now),
+                patch.object(service, "ManagedReadySender", partial(ManagedReadySender, clock=lambda: self.now)),
+                patch.object(service, "release_info", return_value={"commit": "a"*40}),
+                patch.object(sender_presence, "_get", read),
+                patch.object(sender_presence, "_profile", return_value=("sender", "fixture")),
+                patch.object(sender_presence.BoardPresence, "read", observe),
+                patch.object(runtime_directory, "_read_directory", return_value=directory),
+            ):
+                timer.start()
+                try:
+                    serve(root / "status.json", release, self.ledger, server, "fixture", scopes, stop,
+                          "fixture-secret", transport=provider, stats=stats)
+                finally:
+                    timer.cancel()
+                    timer.join()
+            self.assertEqual(len(outcomes), 17, outcomes)
+            self.assertTrue(all(outcomes[s.recipient] in {"idle", "awaiting_idle"} for s in scopes[1:]), outcomes)
+            expected = "waiting" if revoke else "accepted"
+            self.assertEqual(outcomes[target.recipient], "retry" if minute == 1 else expected)
+            self.assertEqual(fresh, [("idle", "token")])
+            receipt, = receipts
+            self.assertEqual(receipt["status"], "failed" if minute == 1 else "completed", receipt)
+            self.assertEqual(receipt["slot"], runtime.timestamp(slot.replace(second=0)))
+            self.assertNotIn("private fixture", json.dumps(receipt))
+            with closing(open_sqlite(self.ledger)) as db:
+                rows = db.execute("SELECT slot, owner FROM runtime_observations").fetchall()
+                self.assertCountEqual([tuple(row) for row in rows], [] if minute == 1 else [
+                    (runtime.timestamp(slot.replace(second=0)), principal) for principal in owners[:8]
+                ])
+                self.assertEqual(visible(db, PROJECT, owner), minute == 1 or not revoke)
+
+        def siblings():
+            return [(s.state.stat().st_ino, s.state.read_bytes()) for s in scopes[1:]]
+
+        generation(1)
+        original = siblings()
+        with locked_state(target.state, self.ledger) as state:
+            pending = dict(state.execute("SELECT * FROM inbox_batch").fetchone())
+        self.assertEqual((pending["attempts"], pending["submitted"], pending["accepted_at"]), (1, 1, None))
+        self.assertLess(pending["retry_at"], at.replace(minute=2).timestamp())
+        self.assertEqual(self.outcomes(), [(event, "pending")])
+        self.assertEqual(len(provider.accepted), 1)
+        generation(2)
+        self.assertEqual(siblings(), original)
+        attempt = ["agent", "token", "agent-events"]
+        self.assertEqual([route for route, _ in provider.calls], attempt + (attempt[:2] if revoke else attempt))
+        grant_recipients = [body["agentId"] for route, body in provider.calls if route == "agent"]
+        self.assertEqual(grant_recipients, [target.recipient, target.recipient])
+        bodies = [body for route, body in provider.calls if route == "agent-events"]
+        self.assertEqual(bodies, [bodies[0]] * (1 if revoke else 2))
+        self.assertEqual(bodies[0]["externalEventId"], pending["event_key"])
+        self.assertEqual(provider.accepted, {pending["event_key"]: bodies[0]})
+        self.assertEqual(self.outcomes(), [(event, "pending" if revoke else "accepted")])
+        with locked_state(target.state, self.ledger) as state:
+            batches = [dict(row) for row in state.execute("SELECT * FROM inbox_batch")]
+            self.assertEqual(batches, [pending] if revoke else [])
+            history = state.execute("SELECT event_key, members, acceptance FROM inbox_batch_history")
+            self.assertEqual([tuple(row) for row in history], [] if revoke else [
+                (pending["event_key"], pending["members"], "accepted")
+            ])
+            member, = json.loads(pending["members"])
+            self.assertEqual(member["source_event"], event)
 
     def test_fresh_server_enrollment_requires_restoring_an_existing_legacy_journal(self):
         self.service.call(self.board.client, f"/api/v1/agent-delivery/{self.owner}", method="PUT",
