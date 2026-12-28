@@ -147,6 +147,29 @@ class ClosedOfferLedgerTest(unittest.TestCase):
                         board.app(portal_reader=True, **options)
                     self.assertTrue(board.database.read_bytes() == original, mode)
 
+    def test_missing_goal_history_refuses_before_writer_in_every_mode(self):
+        offers, work = "goal_idle_offers", "goal_outcome_work"
+        for missing in ((offers, work), (offers,), (work,)):
+            board = fixture.TasksServiceTest()
+            board.setUp()
+            self.addCleanup(board.doCleanups)
+            board.app(portal_reader=True)
+            with closing(sqlite3.connect(board.database)) as db:
+                for table in missing:
+                    db.execute(f"DROP TABLE {table}")
+                self.assertEqual(db.execute("PRAGMA journal_mode=DELETE").fetchone()[0], "delete")
+            original = board.database.read_bytes()
+            for mode in ("check", "check-upgrade", "validate-only", "auto", "upgrade"):
+                with self.subTest(missing=missing, mode=mode):
+                    board.provider = fixture.FixtureRaft()
+                    options = ({"schema_startup": mode} if mode in ("validate-only", "auto")
+                               else {"schema_operation": mode})
+                    with patch("taskboard_server.migrate.bootstrap_writer") as writer:
+                        with self.assertRaisesRegex(ValueError, f"Missing {missing[0]}[.]"):
+                            board.app(portal_reader=True, **options)
+                        writer.assert_not_called()
+                    self.assertTrue(board.database.read_bytes() == original)
+
     def test_cli_seed_with_goal_storage_preserves_delete_mode_on_refusal(self):
         from taskboard_server.migrations.settings import CREATE_SETTINGS
         import tasks_core

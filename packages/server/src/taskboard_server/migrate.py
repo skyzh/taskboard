@@ -281,9 +281,12 @@ def enable_sqlite_wal(connection, *, explicit_upgrade):
     existing = ticket_watches.layout(connection, allow_missing=True)
     if watch_index_missing(connection, allow_missing=True) and existing is not None and not explicit_upgrade:
         watch_index_missing(connection, allow_missing=migration_receipt(connection)[1] is None)
-    missing_ledger_indexes(connection, allow_missing=True)
     tables = set(inspect(connection).get_table_names())
     seed = not tables or checklist.pre_priority(connection)
+    missing_ledger_indexes(connection, allow_missing=True, goal_work=seed or "goal_outcome_work" in tables)
+    if "goal_outcomes" in tables and "goal_outcome_work" not in tables:
+        if migration_receipt(connection)[1] != GOAL_RELATIONSHIPS:
+            return  # Leave journal mode unchanged until the locked check diagnoses missing work.
     if seed:
         source_storage.require(connection, fresh=True)
         source_storage.missing_intake(connection, seed=True)
@@ -691,11 +694,23 @@ LEDGER_INDEXES = (
 )
 
 
-def missing_ledger_indexes(connection, *, allow_missing=False, standalone_upgrade=False):
+GOAL_WORK_LOOKUP = ("goal_outcome_work_ticket", "goal_outcome_work", "(task_id, goal_id)", "")
+
+
+def needs_goal_work_lookup(connection, recorded, *, seed=False):
+    if recorded == GOAL_RELATIONSHIPS:
+        return False  # schema_report verifies the converted store and rejects mixed layouts.
+    if not seed and not inspect(connection).has_table("goal_outcome_work"):
+        raise ValueError("Missing goal_outcome_work. Verify Goal work history before upgrading.")
+    return True
+
+
+def missing_ledger_indexes(connection, *, allow_missing=False, standalone_upgrade=False, goal_work=True):
     """Only an unused name is repairable. Never replace a conflicting object."""
     sqlite = connection.dialect.name == "sqlite"
     missing = []
-    for name, table, keys, predicate in LEDGER_INDEXES:
+    indexes = (*LEDGER_INDEXES, GOAL_WORK_LOOKUP) if goal_work else LEDGER_INDEXES
+    for name, table, keys, predicate in indexes:
         statement = f"CREATE INDEX {name} ON {table} {keys}"
         if predicate:
             statement += f" WHERE {predicate}"
@@ -1204,7 +1219,6 @@ def revision_report(connection, *, upgrade_preflight=False, exhaustive=True):
     reminder_layout.require(connection)
     browser_push.layout(connection.connection.driver_connection)
     attachment_storage.check(connection.connection.driver_connection)
-    missing_ledger_indexes(connection, allow_missing=upgrade_preflight)
     ticket_watches.layout(connection)
     watch_index_missing(connection, allow_missing=upgrade_preflight)
     checklist.layout(connection, allow_legacy=upgrade_preflight)
@@ -1221,6 +1235,9 @@ def revision_report(connection, *, upgrade_preflight=False, exhaustive=True):
     reference_storage.layout(connection)
     goal_receipt_layout(connection, recorded, upgrade=upgrade_preflight)
     goal_idle_offers.layout(connection, upgrade=upgrade_preflight)
+    missing_ledger_indexes(
+        connection, goal_work=needs_goal_work_lookup(connection, recorded), allow_missing=upgrade_preflight,
+    )
     missing_cues(connection, recorded, upgrade=upgrade_preflight)
     missing_watcher_health(connection, recorded, upgrade=upgrade_preflight)
     goal_review_times.missing(connection)
@@ -1295,12 +1312,15 @@ def migration(engine, *, history=None, member_schema=None, apply=False, prepare=
                 owner_grants.require_history(tables)
         wake_width = goal_receipt_layout(connection, current, upgrade=apply,
                                          seed=new or (standalone and prepare is not None))
-        ledger_indexes = missing_ledger_indexes(connection, allow_missing=apply, standalone_upgrade=prepare is None)
-        # Offers predate all revision stamps. An unversioned server may have lost history.
         cli_seed = (standalone and prepare is not None and not inspect(connection).has_table("task_goals"))
+        # Offers predate all revision stamps. An unversioned server may have lost history.
         if ticket_fields is None and not (new or cli_seed):
             raise ValueError(ticket_watches.MISSING)
         offer_width = goal_idle_offers.layout(connection, upgrade=apply, seed=new or cli_seed)
+        legacy_work = needs_goal_work_lookup(connection, current, seed=new or cli_seed)
+        ledger_indexes = missing_ledger_indexes(
+            connection, goal_work=legacy_work, allow_missing=apply, standalone_upgrade=prepare is None,
+        )
         cues = missing_cues(connection, current, upgrade=apply, seed=new or cli_seed)
         install_health = missing_watcher_health(connection, current, upgrade=apply, seed=new or cli_seed)
         install_times = goal_review_times.missing(connection, seed=new or cli_seed)

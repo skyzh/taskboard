@@ -85,12 +85,14 @@ SCHEMA = (
 )
 
 
-def ensure_schema(db):
+def ensure_schema(db, *, versioned=False):
     for statement in SCHEMA:
         db.execute(statement)
     if not goal_work.uses_relationships(db):
-        for statement in goal_work.LEGACY_SCHEMA:
-            db.execute(statement)
+        table, lookup = goal_work.LEGACY_SCHEMA
+        db.execute(table)
+        if not versioned:
+            db.execute(lookup)
     columns = tasks_storage.table_columns(db, "goal_outcomes")
     for name in ("legacy_disposition_event_id", "work_conversion_event_id"):
         if name not in columns:

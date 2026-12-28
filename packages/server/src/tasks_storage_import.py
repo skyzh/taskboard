@@ -140,7 +140,7 @@ def import_snapshot(path, dsn):
         missing_wake_subscriptions(connection)
         ticket_watches.layout(connection)
         watch_index_missing(connection, allow_missing=True)
-        missing_ledger_indexes(connection, allow_missing=True)
+        missing_ledger_indexes(connection, allow_missing=True, goal_work="goal_outcome_work" in tables)
         presence_storage.missing(connection)
         if not assignee_watches.present(connection):
             assignee_watches.warn_missing()
@@ -165,6 +165,11 @@ def import_snapshot(path, dsn):
         if len(receipts) > 1 or (receipts and receipts[0][0] not in IMPORT_REVISIONS):
             raise ValueError("Unsupported or conflicting Taskboard snapshot revision. Use a matching importer.")
         receipt = receipts[0] if receipts else None
+        if receipt and receipt[0] == goal_work.RELATIONSHIP_REVISION:
+            if "goal_outcome_work" in tables:
+                raise ValueError("Taskboard revision 0020 cannot retain a separate Goal work table.")
+        elif "goal_outcomes" in tables and "goal_outcome_work" not in tables:
+            raise ValueError("Missing goal_outcome_work. Verify Goal work history before importing.")
         goal_receipt_layout(connection, receipt[0] if receipt else None, upgrade=True)
         goal_idle_offers.layout(connection, upgrade=True)
         missing_cues(connection, receipt[0] if receipt else None, upgrade=True)
