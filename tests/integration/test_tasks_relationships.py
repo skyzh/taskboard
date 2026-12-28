@@ -2,8 +2,10 @@
 
 from contextlib import closing
 import json
+from unittest.mock import Mock, call
 
 import test_tasks_service as fixtures
+import tasks_relationships as relationships
 from tasks_core import record
 from tasks_projects import register
 from tasks_ring1 import mark_private
@@ -30,6 +32,14 @@ class RelationshipTest(fixtures.BackendTestCase):
 
     def save(self, key="T-1", client=None, status=200, **fields):
         return self.board.action(client or self.owner, "save-relationship", {"id": key, **fields}, status=status)
+
+    def test_versioned_relationship_bootstrap_leaves_indexes_to_migrations(self):
+        db = Mock()
+        relationships.ensure_schema(db, versioned=True)
+        self.assertEqual(db.execute.call_args_list, [call(relationships.SCHEMA[0])])
+        db.reset_mock()
+        relationships.ensure_schema(db)
+        self.assertEqual(db.execute.call_args_list, [call(sql) for sql in relationships.SCHEMA])
 
     def test_nullable_relationship_columns_refused_even_without_null_rows(self):
         self.save(target_id="T-2", kind="related_to")
