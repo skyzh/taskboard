@@ -1,12 +1,12 @@
 """Copy a closed SQLite board snapshot into an empty PostgreSQL board."""
 
-from functools import partial
+from itertools import zip_longest
 import sqlite3
 
 from sqlalchemy import create_engine
 from sqlalchemy.pool import NullPool
 
-from taskboard_server import external_agents, github_wait_watcher, goal_work, personal_agents, wake_reports
+from taskboard_server import external_agents, github_wait_watcher, goal_work, personal_agents, storage_schema, wake_reports
 from taskboard_server.migrate import (
     REFERENCE_REVISIONS, AUDIT_REVISIONS, RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, SQLITE_RELEASE_LOOKUP,
     SQLITE_WAKE_AUDIT, SQLITE_REFERENCE_CONFLICT, SQLITE_REFERENCE_LOOKUP,
@@ -95,9 +95,37 @@ def reset_identity(destination, table, column):
                         (table, column, maximum or 1, maximum is not None))
 
 
+def require_notification_source(connection):
+    def require(condition, reason="unsupported layout"):
+        if not condition:
+            raise ValueError(f"Cannot import extension_notifications ({reason}). Verify the source snapshot.")
+
+    storage_schema.notification_layout(connection, "main", phase="import", require=require)
+    # SQLite TEXT affinity still permits blobs and embedded NULs.
+    require(not connection.exec_driver_sql("""
+        SELECT 1 FROM extension_notifications
+        WHERE typeof(recipient) <> 'text' OR instr(recipient, char(0)) > 0 LIMIT 1
+    """).first(), "invalid recipient")
+    # The existing whole-snapshot foreign_key_check below checks both validated references.
+
+
+def verify_notifications(source, connection):
+    query = "SELECT event_id, recipient FROM extension_notifications ORDER BY event_id"
+    expected = source.execute(query)
+    destination = Postgres(connection=connection.connection.driver_connection)
+    count = 0
+    with destination.search_cursor(query, ()) as copied:
+        for left, right in zip_longest(expected, copied):
+            if left is None or right is None or tuple(left) != tuple(right):
+                raise ValueError("Imported extension_notifications differ from the source snapshot.")
+            count += 1
+    return count
+
+
 def import_snapshot(path, dsn):
     engine = create_engine("sqlite+pysqlite://", creator=lambda: source_snapshot(path), poolclass=NullPool)
     with engine.connect() as connection:
+        connection.exec_driver_sql("BEGIN")
         source = connection.connection.driver_connection
         tables = {row[0] for row in source.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
@@ -106,6 +134,7 @@ def import_snapshot(path, dsn):
             raise ValueError("Snapshot import does not support private browser push storage, even when empty.")
         if not {"tasks", "events"} <= tables or tables - set(TABLES) - NON_PORTABLE_TABLES:
             raise ValueError("This snapshot does not have a supported Taskboard schema.")
+        require_notification_source(connection)
         reminder_layout.require_sqlite(source)
         require_goal_watch_columns(connection)
         missing_wake_subscriptions(connection)
@@ -195,9 +224,21 @@ def import_snapshot(path, dsn):
         if settings.get("marketplace_server_id"):
             raise ValueError("Marketplace ledgers are outside this PostgreSQL import.")
         revisions = AUDIT_REVISIONS if wake_audit else REFERENCE_REVISIONS if lookup else ()
+        counts = None
+
+        def finish(driver):
+            nonlocal counts
+            counts = copy_snapshot(source, tables, settings, revisions, driver)
+
+        def verify(destination):
+            reported = counts.get("extension_notifications") if isinstance(counts, dict) else None
+            if type(reported) is not int or reported != verify_notifications(source, destination):
+                raise ValueError("Missing or inconsistent extension_notifications count.")
+            return counts
+
         return prepare_postgres(dsn, None, None, snapshot_import=True, explicit_upgrade=lookup,
                                 attachments=attachments, fixed_server_import=bool(settings.get("raft_server_id")),
-                                finish=partial(copy_snapshot, source, tables, settings, revisions))
+                                finish=finish, verify=verify)
 
 
 def copy_snapshot(source, tables, settings, revisions, connection):
