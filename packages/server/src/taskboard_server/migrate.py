@@ -863,6 +863,10 @@ def check_project_number(connection, *, preparing=False, legacy=False):
     if not {"project_prefix", "project_number"} <= columns:
         if legacy and "project_number" not in columns:
             return  # Fresh or pre-project ledger. All added numbers start NULL.
+        # A number column alone rules out the original pre-registry seed.
+        # Diagnose missing owner history before reporting the incomplete key.
+        if sqlite and legacy and rollout_storage.standalone_cli(connection):
+            owner_grants.require_history(catalog.get_table_names())
         raise ValueError("Missing task_project_number columns.")
     # Default-project tickets use the task ID and may share NULL numbers.
     if connection.exec_driver_sql("""
