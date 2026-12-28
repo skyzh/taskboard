@@ -50,6 +50,24 @@ def work_ticket_context():
     return None
 
 
+def checkpoint_hint(action, params):
+    if action != "record-checkpoint" or not params or params.get("wait_review_key"):
+        return None
+    try:
+        project, number = projects.identifier(params.get("id"))
+    except ValueError:
+        return None
+    ticket = f"{project}-{number}"
+    return (
+        "Shared write outcome unknown. Keep the original signed command prefix and environment. "
+        f"Replace only `log` and its arguments with `show {ticket}`. Check signed Activity for a Checkpoint "
+        "with the same actor, time, exact note, details and links. For older entries, if supported, use "
+        f"`api '/api/v1/raft/task-activity?id={ticket}'` with that prefix. Append `&before=N` inside the "
+        "quotes using each next_cursor until null. Use the event ID of a unique match. If missing, "
+        "ambiguous or inaccessible, ask the board operator to verify. Do not resend."
+    )
+
+
 def write_retry_hint(action, params):
     if action == "create-task" and (params or {}).get("request_key"):
         return "Ticket creation outcome unknown. Retry the same fields with the original request key."
@@ -63,7 +81,7 @@ def write_retry_hint(action, params):
         return "Shared write outcome unknown. Read the schedules in goal-outcome before retrying."
     if action == "save-goal-work-setup":
         return "Shared write outcome unknown. Read the work setup in goal-outcome before retrying."
-    return None
+    return checkpoint_hint(action, params)
 
 
 def permission_denial(body, *, unselected_local=False):
@@ -92,10 +110,12 @@ def permission_denial(body, *, unselected_local=False):
     return "Permission denied. Check your signed identity with context and confirm project access."
 
 
-def postgres_write_error(status, body):
+def postgres_write_error(status, body, action, params):
     if status == 503:
         code = body.get("code")
         if code == "POSTGRES_WRITE_OUTCOME_UNKNOWN":
+            if hint := checkpoint_hint(action, params):
+                return f"PostgreSQL disconnected. {hint}"
             return "PostgreSQL disconnected and the write outcome is unknown. Check the saved ticket or receipt before retrying."
         if code == "POSTGRES_UNAVAILABLE":
             return "The Taskboard database is temporarily unavailable. Retry the write when it is available."
@@ -427,7 +447,7 @@ def rendered_action_response(message, action):
     return int(match[1]), body
 
 
-def invocation_failure(result, reply, failure, code, service, action, *, write):
+def invocation_failure(result, reply, failure, code, service, action, *, write, params=None):
     message = failure.get("message", "")
     details = failure.get("details", {})
     if not isinstance(details, dict):
@@ -499,7 +519,7 @@ def invocation_failure(result, reply, failure, code, service, action, *, write):
         if not isinstance(body, dict):
             body = {}
         if status == 503:
-            return postgres_write_error(status, body), status, "postgres", []
+            return postgres_write_error(status, body, action, params), status, "postgres", []
         feedback = response_feedback(body)
         if status == 401:
             reason = (
@@ -670,7 +690,7 @@ class SharedBoard:
                     carrier=carrier_diagnostic(result, reply, failure, code),
                 )
             reason, status, category, feedback = invocation_failure(
-                result, reply, failure, code, self.service, action, write=write,
+                result, reply, failure, code, self.service, action, write=write, params=params,
             )
             if reason and status in APP_REJECTION:
                 reference = failure.get("correlation_id")

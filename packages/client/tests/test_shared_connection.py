@@ -1,5 +1,6 @@
 """Check how the shared client reports Raft transport failures."""
 
+from http.client import IncompleteRead
 import json
 import subprocess
 import unittest
@@ -377,6 +378,71 @@ class SharedConnectionTest(unittest.TestCase):
                     self.assertIn(expected, str(failure.exception))
                 self.assertEqual(invoke.call_count, 1)
                 request.assert_called_once_with("/api/v1/raft/fetch-github", "POST", params)
+
+    def test_ordinary_checkpoint_reconciles_signed_activity_without_replay(self):
+        shared = SharedBoard("fixture-board")
+        direct = DirectBoard("https://board.example/tasks")
+        params = {"id": "OPS-7", "note": "private fixture", "details": "private details"}
+        body = {"code": "POSTGRES_WRITE_OUTCOME_UNKNOWN"}
+        failure = {"ok": False, "error": {
+            "code": "INTEGRATION_INVOKE_FAILED", "message": "service action failed (HTTP 503)",
+            "details": {"response_body": body},
+        }}
+        for carrier, response in (
+            (subprocess.TimeoutExpired(["raft"], 45), RuntimeError("Lost response")),
+            (subprocess.CompletedProcess([], 0, "", ""), ConnectionResetError()),
+            (subprocess.CompletedProcess([], 0, '{"ok":', ""), IncompleteRead(b"private")),
+            (subprocess.CompletedProcess([], 0, '{"ok":true,"data":{"result":{}}}', ""), (200, {})),
+            (subprocess.CompletedProcess([], 1, json.dumps(failure), ""), (503, body)),
+        ):
+            with (
+                self.subTest(carrier=carrier),
+                patch("taskboard_client.connection.subprocess.run", side_effect=[carrier]) as invoke,
+                patch.object(direct, "request", side_effect=[response]) as request,
+            ):
+                for board in (shared, direct):
+                    with self.assertRaises(RuntimeError) as caught:
+                        board.invoke("record-checkpoint", params, write=True)
+                    message = str(caught.exception)
+                    for part in ("signed Activity", "original signed command prefix", "`show OPS-7`",
+                                 "task-activity?id=OPS-7", "&before=N", "next_cursor",
+                                 "actor, time, exact note, details and links", "event ID",
+                                 "unique match", "ambiguous or inaccessible", "Do not resend"):
+                        self.assertIn(part, message)
+                    self.assertNotIn("private", message)
+                    self.assertNotIn("--shared", message)
+                    if response == (503, body):
+                        self.assertIn("PostgreSQL", message)
+                        self.assertIn("HTTP 503", message)
+                invoke.assert_called_once()
+                request.assert_called_once_with("/api/v1/raft/record-checkpoint", "POST", params)
+
+    def test_checkpoint_guidance_preserves_known_failures_and_keyed_wait_reviews(self):
+        params = {"id": "T-7", "note": "Fixture"}
+        direct = DirectBoard("https://board.example/tasks")
+        for status, body, expected in (
+            (409, {"error": "Already resolved."}, "Already resolved"),
+            (503, {"code": "POSTGRES_UNAVAILABLE"}, "database is temporarily unavailable"),
+            (503, {"code": "POSTGRES_WRITE_OUTCOME_UNKNOWN"}, "Check the saved ticket or receipt"),
+        ):
+            keyed = body.get("code") == "POSTGRES_WRITE_OUTCOME_UNKNOWN"
+            data = {**params, "wait_review_key": "fixture"} if keyed else params
+            reply = {"ok": False, "error": {
+                "code": "INTEGRATION_INVOKE_FAILED", "message": f"service action failed (HTTP {status})",
+                "details": {"response_body": body},
+            }}
+            result = subprocess.CompletedProcess([], 1, json.dumps(reply), "")
+            with (
+                self.subTest(status=status, keyed=keyed),
+                patch("taskboard_client.connection.subprocess.run", return_value=result) as invoke,
+                patch.object(direct, "request", return_value=(status, body)) as request,
+            ):
+                for board in (SharedBoard("fixture-board"), direct):
+                    with self.assertRaisesRegex(RuntimeError, expected) as caught:
+                        board.invoke("record-checkpoint", data, write=True)
+                    self.assertNotIn("signed Activity", str(caught.exception))
+                invoke.assert_called_once()
+                request.assert_called_once()
 
     def test_confirmed_postgres_write_outages_preserve_outcome_and_do_not_replay(self):
         shared = SharedBoard("fixture-board")

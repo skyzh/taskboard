@@ -18,6 +18,80 @@ from taskboard_client import SharedActionUnavailable, SharedReadError
 
 
 class TasksTest(unittest.TestCase):
+    def test_checkpoint_lookup_keeps_direct_board_and_local_identity(self):
+        url = "https://selected.example/tasks"
+        identity = "local-dri:00000000-0000-4000-8000-000000000007"
+        prefix = ["--url", url, "--local-dri", identity]
+        context = {"actor": {"kind": "agent", "id": identity, "dri_kind": "local", "name": "Avery"},
+                   "board": url, "project": "OPS"}
+        task = {"id": 17, "key": "OPS-7", "state": "ready", "title": "Fixture", "dri_profile": None,
+                "dri": "Avery", "waiting_on": None, "note": "Later update"}
+        event = {"id": 42, "task_key": "OPS-7", "actor": "Avery", "label": "Checkpoint", "action": "checkpoint",
+                 "at": "2026-12-01T00:00:00Z", "note": "Private fixture", "links": []}
+        page = {"items": [event], "next_cursor": 42}
+        replies = [
+            (200, context), ConnectionResetError(),
+            (200, context), (200, {"task": task, "brief": "", "workers": [], "checklist": []}), (200, page),
+            (200, context), (200, page),
+            (200, context), (200, {"items": [{**event, "id": 41}], "next_cursor": None}),
+        ]
+        with (
+            patch.dict("os.environ", {"TASKBOARD_URL": "https://other.example"}, clear=True),
+            patch("taskboard_cli.shared.DirectBoard.request", autospec=True, side_effect=replies) as request,
+            redirect_stderr(StringIO()) as error, redirect_stdout(StringIO()) as output,
+        ):
+            self.assertEqual(main([*prefix, "log", "ops-007", "Private fixture", "--checkpoint"]), 1)
+            hint = error.getvalue()
+            for private in (url, identity, "Private fixture", "--shared"):
+                self.assertNotIn(private, hint)
+            self.assertIn("Replace only `log` and its arguments with `show OPS-7`", hint)
+            self.assertEqual(main([*prefix, "show", "OPS-7"]), 0, error.getvalue())
+            self.assertIn("#event-42-log", output.getvalue())
+            path = "/api/v1/raft/task-activity?id=OPS-7"
+            self.assertIn(f"`api '{path}'`", hint)
+            for suffix in ("", "&before=42"):
+                output.seek(0)
+                output.truncate()
+                self.assertEqual(main([*prefix, "api", path + suffix]), 0)
+                self.assertEqual(request.call_args.args[1:3], (path + suffix, "GET"))
+                page = json.loads(output.getvalue())
+                self.assertEqual(page["next_cursor"], None if suffix else 42)
+                self.assertEqual(page["items"][0]["id"], 41 if suffix else 42)
+            self.assertIn("ambiguous", hint)
+            self.assertIn("Do not resend", hint)
+            self.assertEqual(sum(call.args[2] == "POST" for call in request.call_args_list), 1)
+            for call in request.call_args_list:
+                self.assertEqual((call.args[0].base, call.args[0].local_dri), (url, identity))
+
+    def test_checkpoint_lookup_uses_original_raft_service(self):
+        service = "private-fixture"
+        context = {"actor": {"kind": "agent", "name": "Avery"}, "board": "https://board.example/"}
+        task = {"id": 7, "key": "T-7", "state": "ready", "title": "Fixture", "dri_profile": None,
+                "dri": "Avery", "waiting_on": None, "note": "Later update"}
+        event = {"id": 42, "task_key": "T-7", "actor": "Avery", "label": "Checkpoint", "action": "checkpoint",
+                 "at": "2026-12-01T00:00:00Z", "note": "Private fixture", "links": []}
+
+        def reply(data):
+            return subprocess.CompletedProcess([], 0, json.dumps({"ok": True, "data": {"result": data}}), "")
+
+        replies = [reply(context), subprocess.TimeoutExpired(["raft"], 45), reply(context),
+                   reply({"task": task, "brief": "", "workers": [], "checklist": []}),
+                   reply({"items": [event], "next_cursor": None})]
+        with (
+            patch.dict("os.environ", {"TASKS_RAFT_SERVICE": service}, clear=True),
+            patch("taskboard_client.connection.subprocess.run", side_effect=replies) as invoke,
+            redirect_stderr(StringIO()) as error, redirect_stdout(StringIO()) as output,
+        ):
+            self.assertEqual(main(["--shared", "log", "7", "Private fixture", "--checkpoint"]), 1)
+            self.assertIn("`show T-7`", error.getvalue())
+            self.assertNotIn(service, error.getvalue())
+            self.assertEqual(main(["--shared", "show", "T-7"]), 0)
+            self.assertIn("#event-42-log", output.getvalue())
+            commands = [call.args[0] for call in invoke.call_args_list]
+            self.assertEqual([cmd[cmd.index("--action") + 1] for cmd in commands],
+                             ["context", "record-checkpoint", "context", "task", "task-activity"])
+            self.assertTrue(all(cmd[cmd.index("--service") + 1] == service for cmd in commands))
+
     def test_park_rejects_dependency_creation_before_contacting_the_board(self):
         with patch("taskboard_cli.shared.SharedBoard.invoke") as invoke, redirect_stderr(StringIO()) as error:
             with self.assertRaises(SystemExit) as stopped:
