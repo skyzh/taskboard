@@ -83,6 +83,21 @@ class GoalWorkCompatibilityTest(BackendTestCase):
                 self.assertEqual(result["changed"], changed)
             self.assertEqual(check(expected), manual)
 
+    def test_converted_store_refuses_missing_or_ordered_manual_pair(self):
+        with closing(self.board.connect()) as db, storage.write(db):
+            db.execute("DROP TABLE github_release_watches")
+            relationship_fixture(db)
+            db.execute("DROP INDEX task_relationships_pair")
+        for policy in ("validate-only", "auto"):
+            with self.assertRaisesRegex(ValueError, "Missing task_relationships_pair"):
+                self.restart(policy)
+        with closing(self.board.connect()) as db, storage.write(db):
+            db.execute("""CREATE UNIQUE INDEX task_relationships_pair ON task_relationships
+                          (source, target) WHERE kind <> 'contributes_to'""")
+        for policy in ("validate-only", "auto"):
+            with self.assertRaisesRegex(ValueError, "Conflicting task_relationships_pair"):
+                self.restart(policy)
+
     def test_converted_store_requires_and_repairs_the_source_index(self):
         self.check_index_repair("task_relationships_source")
 

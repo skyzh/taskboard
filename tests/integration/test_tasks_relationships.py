@@ -31,6 +31,59 @@ class RelationshipTest(fixtures.BackendTestCase):
     def save(self, key="T-1", client=None, status=200, **fields):
         return self.board.action(client or self.owner, "save-relationship", {"id": key, **fields}, status=status)
 
+    def test_nullable_relationship_columns_refused_even_without_null_rows(self):
+        self.save(target_id="T-2", kind="related_to")
+        for column in ("source", "target", "kind"):
+            with self.subTest(column=column):
+                with closing(self.board.connect()) as db, write(db):
+                    if self.postgres_dsn:
+                        db.execute(f"ALTER TABLE task_relationships ALTER COLUMN {column} DROP NOT NULL")
+                    else:
+                        self.rebuild_nullable(db, column)
+                try:
+                    for policy in ("validate-only", "auto"):
+                        with self.assertRaisesRegex(ValueError, "task_relationships requires NOT NULL"):
+                            self.board.app(portal_reader=True, schema_startup=policy)
+                finally:
+                    with closing(self.board.connect()) as db, write(db):
+                        if self.postgres_dsn:
+                            db.execute(f"ALTER TABLE task_relationships ALTER COLUMN {column} SET NOT NULL")
+                        else:
+                            self.rebuild_nullable(db, column, restore=True)
+
+    @staticmethod
+    def rebuild_nullable(db, column, *, restore=False):
+        table, *indexes = [row[0] for row in db.execute(
+            "SELECT sql FROM sqlite_schema WHERE tbl_name='task_relationships' "
+            "AND type IN ('table', 'index') AND sql IS NOT NULL ORDER BY type DESC"
+        )]
+        nullable = f"{column} TEXT"
+        required = nullable + " NOT NULL"
+        db.execute("ALTER TABLE task_relationships RENAME TO previous_relationships")
+        db.execute(table.replace(nullable, required) if restore else table.replace(required, nullable))
+        db.execute("INSERT INTO task_relationships SELECT * FROM previous_relationships")
+        db.execute("DROP TABLE previous_relationships")
+        for statement in indexes:
+            db.execute(statement)
+
+    def test_reverse_manual_link_after_pair_validation_and_repair(self):
+        first = self.save(target_id="T-2", kind="related_to")["relationship"]["id"]
+        with closing(self.board.connect()) as db, write(db):
+            db.execute("DROP INDEX task_relationships_pair")
+            db.execute("CREATE UNIQUE INDEX task_relationships_pair ON task_relationships (source, target)")
+        for policy in ("validate-only", "auto"):
+            with self.assertRaisesRegex(ValueError, "task_relationships_pair"):
+                self.board.app(portal_reader=True, schema_startup=policy)
+        with closing(self.board.connect()) as db, write(db):
+            db.execute("DROP INDEX task_relationships_pair")
+        with self.assertRaisesRegex(ValueError, "task_relationships_pair"):
+            self.board.app(portal_reader=True, schema_startup="validate-only")
+        self.board.provider = fixtures.FixtureRaft()
+        owner, _ = self.board.login(self.board.app(portal_reader=True), "Avery")
+        self.save("T-2", client=owner, target_id="T-1", kind="supported_by", status=409)
+        with closing(self.board.connect()) as db:
+            self.assertEqual([row[0] for row in db.execute("SELECT id FROM task_relationships")], [first])
+
     def test_wait_and_manual_link_warn_in_either_order_without_replacing_actions(self):
         for key in ("T-1", "T-2"):
             self.board.action(self.owner, "advance-task", {"id": key, "transition": "start", "note": "Check."})
