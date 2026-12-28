@@ -21,6 +21,7 @@ def relationship_fixture(db):
         id {identity}, source TEXT NOT NULL, target TEXT NOT NULL,
         kind TEXT NOT NULL CHECK (kind IN {kinds}), CHECK (source <> target)
     )""")
+    db.execute("CREATE INDEX task_relationships_source ON task_relationships (source)")
     db.execute("""CREATE UNIQUE INDEX task_relationships_pair ON task_relationships (
         (CASE WHEN source < target THEN source ELSE target END),
         (CASE WHEN source < target THEN target ELSE source END)
@@ -80,6 +81,22 @@ class GoalWorkCompatibilityTest(BackendTestCase):
                 result = self.act("change-goal-work", goal_ticket=goal, ticket=work, change=change)
                 self.assertEqual(result["changed"], changed)
             self.assertEqual(check(expected), manual)
+
+    def test_converted_store_requires_and_repairs_the_source_index(self):
+        with closing(self.board.connect()) as db, storage.write(db):
+            db.execute("DROP TABLE github_release_watches")
+            relationship_fixture(db)
+            db.execute("DROP INDEX task_relationships_source")
+
+        with self.assertRaisesRegex(ValueError, "Missing task_relationships_source"):
+            self.restart("validate-only")
+        self.restart("auto")
+        self.restart("validate-only")
+        with closing(self.board.connect()) as db:
+            self.assertTrue(goal_work.uses_relationships(db))
+            self.assertFalse(storage.has_table(db, "goal_outcome_work"))
+            self.assertEqual(db.execute("SELECT version_num FROM taskboard_schema_revision").fetchone()[0],
+                             goal_work.RELATIONSHIP_REVISION)
 
     def test_native_goal_writes_roll_back_with_the_caller(self):
         self.act("create-task", title="First work", step="Read the latest report.")
