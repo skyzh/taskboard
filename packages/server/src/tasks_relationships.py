@@ -11,6 +11,7 @@ KINDS = ("related_to", "supported_by", "originated_from", "part_of", "depends_on
 # Goal owners manage contributions through the Goal work endpoint only.
 CONTRIBUTION = "contributes_to"
 FIELDS = {"target_id", "relationship_id", "kind"}
+SOURCE_INDEX = "CREATE INDEX IF NOT EXISTS task_relationships_source ON task_relationships (source)"
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS task_relationships (
         id INTEGER PRIMARY KEY,
@@ -23,7 +24,7 @@ SCHEMA = (
         (CASE WHEN source < target THEN source ELSE target END),
         (CASE WHEN source < target THEN target ELSE source END)
     )""",
-    "CREATE INDEX IF NOT EXISTS task_relationships_source ON task_relationships (source)",
+    SOURCE_INDEX,
     "CREATE INDEX IF NOT EXISTS task_relationships_target ON task_relationships (target)",
 )
 
@@ -54,8 +55,10 @@ class Endpoint:
                 "record_kind": self.record_kind}
 
 
-def ensure_schema(db):
+def ensure_schema(db, *, versioned=False):
     for statement in SCHEMA:
+        if versioned and statement == SOURCE_INDEX:
+            continue
         db.execute(statement)
 
 

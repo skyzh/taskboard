@@ -286,7 +286,7 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
                    require_initial=False, legacy_preview=False, timing=None):
     with startup_phase(timing, "ledger_schema"):
         ledger.ensure_schema(db, seed_legacy_project=legacy_preview and initial_project is None, versioned=True)
-    relationships.ensure_schema(db)
+    relationships.ensure_schema(db, versioned=True)
     projects.bootstrap(db, initial_project, required=require_initial)
     if marketplace:
         db.execute("INSERT INTO board_settings VALUES ('marketplace_server_id', ?) ON CONFLICT (key) DO NOTHING", (server_id,))
@@ -372,7 +372,7 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         agent_delivery.ensure_schema(db)
         db.execute(unified_inbox.WATCHED_DEFERRALS)
         decision_edits.ensure_schema(db)
-        relationships.ensure_schema(db)
+        relationships.ensure_schema(db, versioned=True)
         projects.bootstrap(db, initial_project, required=require_initial)
         tasks_recurring.ensure_project_binding(db)
         projects.ensure_alias_schema(db)

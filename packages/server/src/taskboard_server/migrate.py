@@ -667,6 +667,7 @@ def install_retirements(connection):
 
 
 LEDGER_INDEXES = (
+    ("task_relationships_source", "task_relationships", "(source)", ""),
     ("extension_notifications_recipient", "extension_notifications", "(recipient, event_id)", ""),
     ("goal_outcomes_project", "goal_outcomes", "(project, goal_id)", ""),
     ("goal_outcome_runs_completion", "goal_outcome_runs", "(completed_event_id)", "completed_event_id IS NOT NULL"),
@@ -689,7 +690,7 @@ LEDGER_INDEXES = (
 )
 
 
-def missing_ledger_indexes(connection, *, allow_missing=False):
+def missing_ledger_indexes(connection, *, allow_missing=False, standalone_upgrade=False):
     """Only an unused name is repairable. Never replace a conflicting object."""
     sqlite = connection.dialect.name == "sqlite"
     missing = []
@@ -702,6 +703,9 @@ def missing_ledger_indexes(connection, *, allow_missing=False):
             lookup = ("SELECT name FROM main.sqlite_schema WHERE name = :name COLLATE NOCASE"
                       if sqlite else "SELECT to_regclass(:name)")
             if connection.execute(text(lookup), {"name": name}).scalar() is None:
+                # Without service preparation, 0008 creates an absent relationship table and its indexes.
+                if standalone_upgrade and table == "task_relationships" and not inspect(connection).has_table(table):
+                    continue
                 if not allow_missing:
                     if table == "inbox_wake_members":
                         if not inspect(connection).has_table(table):
@@ -1286,7 +1290,7 @@ def migration(engine, *, member_schema=None, apply=False, prepare=None, timing=N
                 owner_grants.require_history(tables)
         wake_width = goal_receipt_layout(connection, current, upgrade=apply,
                                          seed=new or (standalone and prepare is not None))
-        ledger_indexes = missing_ledger_indexes(connection, allow_missing=apply)
+        ledger_indexes = missing_ledger_indexes(connection, allow_missing=apply, standalone_upgrade=prepare is None)
         # Offers predate all revision stamps. An unversioned server may have lost history.
         cli_seed = (standalone and prepare is not None and not inspect(connection).has_table("task_goals"))
         if ticket_fields is None and not (new or cli_seed):
