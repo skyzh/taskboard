@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from hashlib import sha256
+from http.client import IncompleteRead
 import json
 import os
 from pathlib import Path
@@ -185,12 +186,16 @@ class DirectBoard(SharedBoard):
             raise ValueError("Provide an /api/v1/ path and an optional encoded query.")
         if parsed.path.startswith("/api/v1/personal-agents/cli-"):
             raise ValueError("Use the Taskboard login or logout command for CLI sign-in.")
-        retry_hint = (
-            write_retry_hint(parsed.path.removeprefix(self.action_prefix), body)
-            if method == "POST" and parsed.path.startswith(self.action_prefix) else None
-        )
+        action = None
+        if method == "POST" and parsed.path.startswith(self.action_prefix):
+            action = parsed.path.removeprefix(self.action_prefix)
+        retry_hint = write_retry_hint(action, body) if action else None
         try:
             status, result = self.request(path, method, body)
+        except (ConnectionError, IncompleteRead) as error:
+            if action == "record-checkpoint" and retry_hint:
+                raise RuntimeError(retry_hint) from error
+            raise
         except RuntimeError as error:
             if retry_hint:
                 raise RuntimeError(retry_hint) from error
@@ -213,7 +218,7 @@ class DirectBoard(SharedBoard):
                 raise SharedReadError(message, reason=f"http-{status}", retryable=status in TEMPORARY_READ_STATUS,
                                       status=status if feedback else None, feedback=feedback)
             if status not in APP_REJECTION:
-                reason = postgres_write_error(status, result) or retry_hint or (
+                reason = postgres_write_error(status, result, action, body) or retry_hint or (
                     "Shared write outcome unknown. Read the record before retrying."
                 )
                 raise RuntimeError(f"{reason} (HTTP {status})")
