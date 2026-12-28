@@ -4,7 +4,15 @@ import sys
 from pathlib import Path
 import unittest
 
-from tools.examples.experiment_report.report import DAY, report
+from tools.examples.experiment_report.report import DAY, report, reference_key
+
+
+TRUSTED = ("https://example.test/tasks/", "https://board.test/tasks/", "https://board.test/Tasks/",
+           "https://other.test/tasks/", "https://board.test:8443/tasks/")
+
+
+def evaluate(data):
+    return report(data, trusted_mounts=TRUSTED)
 
 
 class ReportTest(unittest.TestCase):
@@ -77,13 +85,150 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(metrics["cold"]["trigger"]["at"], DAY)
 
     def test_review_gaps_are_independent(self):
-        self.assertEqual(report(self.data)["review_gaps"], ["inception_cost"])
-        self.rows.append(dict(self.rows[0], id="self", scope="inception_cost",
+        self.assertEqual(evaluate(self.data)["review_gaps"], ["inception_cost"])
+        self.rows.append(dict(self.rows[0], id="self", scope="inception_cost", request="https://example.test/tasks/#event-32-log", pickup="https://example.test/tasks/#event-33-log", outcome="https://example.test/tasks/#event-34-log",
                               reviewer=self.data["owner"]))
         self.rows.remove(next(r for r in self.rows if r.get("scope") == "stall"))
-        self.assertEqual(report(self.data)["review_gaps"], ["inception_cost", "stall"])
-        self.rows[-1]["reviewer"] = "peer"
-        self.assertEqual(report(self.data)["review_gaps"], ["stall"])
+        self.assertEqual(evaluate(self.data)["review_gaps"], ["inception_cost", "stall"])
+        self.rows[-1].update(reviewer="peer", outcome_scope="inception_cost", finding="Checked costs.",
+                             outcome="https://example.test/tasks/#event-35-log")
+        self.assertEqual(evaluate(self.data)["review_gaps"], ["stall"])
+
+    def test_review_documentation(self):
+        for field in ("request", "pickup", "outcome", "pickup_at", "request_at", "finding", "outcome_scope"):
+            with self.subTest(field=field):
+                row = self.rows[0].copy()
+                del row[field]
+                result = evaluate(dict(self.data, evidence=[row]))
+                self.assertIn("inception_code", result["review_gaps"])
+        for changes in (dict(reviewer="@OPERATOR "), dict(independent=1), dict(reviewer=" "),
+                        dict(outcome_scope="inception_cost"), dict(request="unsupported"),
+                        dict(pickup_at=61), dict(pickup=self.rows[0]["request"])):
+            with self.subTest(changes=changes):
+                result = evaluate(dict(self.data, evidence=[dict(self.rows[0], **changes)]))
+                self.assertIn("inception_code", result["review_gaps"])
+        with self.assertRaisesRegex(ValueError, "Unknown review scope"):
+            evaluate(dict(self.data, evidence=[dict(self.rows[0], scope="approved")]))
+
+    def test_cost_timing_and_reused_outcome(self):
+        code = self.rows[0]
+        cost = dict(code, id="cost", request="https://example.test/tasks/#event-37-log", pickup="https://example.test/tasks/#event-38-log", scope="inception_cost", outcome_scope="inception_cost")
+        self.assertIn("inception_cost", evaluate(dict(self.data, evidence=[code, cost]))["review_gaps"])
+        cost.update(outcome="https://example.test/tasks/#event-36-log", finding="Reviewed the CPU breakdown.")
+        due = self.data["pilot_at"]
+        for at, expected in ((due, []), (due + 1, ["late"])):
+            cost.update(at=at, received=at)
+            result = evaluate(dict(self.data, evidence=self.rows + [cost]))
+            self.assertEqual(result["review_phases"][1]["records"][0]["issues"], expected)
+            self.assertEqual("inception_cost" in result["review_gaps"], bool(expected))
+            self.assertNotIn("inception_code", result["review_gaps"])
+            self.assertEqual(result["current"], evaluate(self.data)["current"])
+        cost.update(received=self.data["as_of"] + 1)
+        self.assertEqual(evaluate(dict(self.data, evidence=[cost]))["review_phases"][1]["status"], "missing")
+        result = evaluate(dict(self.data, pilot_ref=None))
+        self.assertIn("inception_code", result["review_gaps"])
+        stall = next(r for r in self.rows if r.get("scope") == "stall")
+        self.assertIn("stall", evaluate(dict(self.data, evidence=[dict(stall, stall_at=stall["at"])]))["review_gaps"])
+
+    def test_reference_identity_across_phases(self):
+        fields = ("request", "pickup", "outcome")
+        base = "https://board.test/tasks/#event-"
+        code = dict(self.rows[0], request=base+"701-log", pickup=base+"702-log",
+                    outcome=base+"703-log")
+        cost = dict(code, id="cost", scope="inception_cost", outcome_scope="inception_cost",
+                    request=base+"123-log", pickup=base+"124-log", outcome=base+"125-log",
+                    finding="Checked costs.")
+
+        def gaps(*rows):
+            result = evaluate(dict(self.data, evidence=list(rows)))
+            self.assertEqual(result, evaluate(dict(self.data, evidence=list(reversed(rows)))))
+            return result["review_gaps"]
+
+        self.assertEqual(gaps(code, cost, code.copy()), ["stall"])
+        for authority in ("HTTPS://board.test", "https://BOARD.test", "https://board.test:443"):
+            for source in fields:
+                alias = code[source].replace("https://board.test", authority)
+                for target in fields:
+                    with self.subTest(authority=authority, source=source, target=target):
+                        self.assertEqual(gaps(code, dict(cost, **{target: alias})),
+                                         ["inception_code", "inception_cost", "stall"])
+                        if source != target:
+                            self.assertEqual(gaps(dict(code, **{target: alias}), cost),
+                                             ["inception_code", "stall"])
+        for original, replacement in (("tasks", "Tasks"), ("board.test", "other.test"), ("test/", "test:8443/")):
+            changed = code["outcome"].replace(original, replacement)
+            self.assertEqual(gaps(code, dict(cost, outcome=changed)), ["stall"])
+
+    def test_activity_context_and_mount(self):
+        fields = ("request", "pickup", "outcome")
+        code = dict(self.rows[0])
+        for field, event in zip(fields, (701, 702, 703)):
+            code[field] = f"https://board.test/tasks/#event-{event}-log"
+        cost = dict(code, id="cost", scope="inception_cost", outcome_scope="inception_cost",
+                    request="https://example.test/tasks/#event-37-log", pickup="https://example.test/tasks/#event-38-log",
+                    outcome="https://example.test/tasks/#event-39-log", finding="Synthetic cost claim")
+        for source in fields:
+            link = code[source]
+            for alias in (link+"?project=T", link.replace("#", "?v=1#"),
+                          link.replace("/tasks/", "/tasks/./"),
+                          link.replace("board.test/tasks/", "BOARD.test:443/tmp/../tasks/./?x")
+                          + "?project=T"):
+                for target in fields:
+                    with self.subTest(source=source, target=target, alias=alias):
+                        other = dict(cost, **{target: alias})
+                        for rows in ([code, other], [other, code]):
+                            result = evaluate(dict(self.data, evidence=rows))
+                            self.assertEqual(result["review_gaps"], ["inception_code", "inception_cost", "stall"])
+                        if source != target:
+                            changed = dict(code, **{target: alias})
+                            self.assertIn("inception_code", evaluate(dict(self.data, evidence=[changed]))["review_gaps"])
+        for anchor in ("event-0-log", "event-01-log", "event-9007199254740992-log",
+                       "event-1-Log", "event-1-log-extra", "event-1", "event-%31-log", "%65vent-1-log"):
+            bad = dict(code, outcome="https://board.test/tasks/#"+anchor)
+            self.assertIn("inception_code", evaluate(dict(self.data, evidence=[bad]))["review_gaps"])
+        distinct = dict(cost, outcome=code["outcome"].replace("703", "704"))
+        self.assertEqual(evaluate(dict(self.data, evidence=[code, distinct]))["review_gaps"], ["stall"])
+
+    def test_documents_are_distinct_but_cannot_certify_review(self):
+        docs = ["https://docs.example/guide#"+a for a in ("event-notes", "event-Notes", "Notes", "notes")]
+        keys = {reference_key(v, set()) for v in docs}
+        self.assertEqual(len(keys), len(docs))
+        self.assertTrue(all(k and k[0] == "document" for k in keys))
+        for doc in docs:
+            row = dict(self.rows[0], outcome=doc)
+            result = evaluate(dict(self.data, evidence=[row]))
+            self.assertIn("inception_code", result["review_gaps"])
+            self.assertEqual(result["review_phases"][0]["records"][0]["outcome"], doc)
+
+    def test_declared_dns_only(self):
+        for host in ("127.0.0.1", "127.1", "0x7f000001", "2130706433", "0177.0.0.1",
+                     "[::1]", "[0:0:0:0:0:0:0:1]", "ex%61mple.test", "example.test."):
+            base = "https://"+host+"/tasks/"
+            row = dict(self.rows[0], outcome=base+"#event-333-log")
+            data = dict(self.data, evidence=[row])
+            self.assertIn("inception_code", report(data, trusted_mounts=(*TRUSTED, base))["review_gaps"])
+        for link in ("https://unknown.test/tasks/", "https://example.test/another/",
+                     "https://example.test/tasks//", "https://example.test/%74asks/"):
+            row = dict(self.rows[0], request=link+"#event-123-log")
+            self.assertIn("inception_code", evaluate(dict(self.data, evidence=[row]))["review_gaps"])
+        self.assertEqual(report(dict(self.data, board_mounts=list(TRUSTED)))["review_gaps"],
+                         ["inception_code", "inception_cost", "stall"])
+
+    def test_authority_is_separate_from_input(self):
+        primary = "https://example.test/tasks/"
+        other = "https://second.example/tasks/"
+        code = self.rows[0]
+        cost = dict(code, id="new", scope="inception_cost", outcome_scope="inception_cost",
+                    finding="Synthetic cost claim")
+        for role in ("request", "pickup", "outcome"):
+            cost[role] = code[role].replace(primary, other)
+        rows = self.rows + [cost]
+        for ordered in (rows, rows[::-1]):
+            for supplied in ([primary, other], [], None, other, {"mount": other}):
+                data = dict(self.data, evidence=ordered, board_mounts=supplied)
+                self.assertEqual(report(data)["review_gaps"], ["inception_code", "inception_cost", "stall"])
+                self.assertEqual(report(data, trusted_mounts=[primary])["review_gaps"], ["inception_cost"])
+                self.assertEqual(report(data, trusted_mounts=[primary, other])["review_gaps"], [])
 
     def test_unknown_cost_and_zero(self):
         self.assertEqual(report(self.data)["cost"]["other_cpu_points"], 0.6)

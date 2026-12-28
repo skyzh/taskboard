@@ -1,7 +1,11 @@
 """Assess one supplied experiment episode. Read JSON on stdin and print an owner report."""
 import json
 import math
+import argparse
 import sys
+from collections import Counter
+import re
+from urllib.parse import unquote, urlsplit
 
 DAY = 86400
 REVIEWS = ("inception_code", "inception_cost", "stall")
@@ -105,7 +109,109 @@ def snapshot(data, rows, now):
     return {"as_of": now, "first_trigger_at": first, "metrics": metrics}
 
 
-def report(data):
+def board_key(url):
+    """Supported board origins use plain ASCII DNS names and simple mounts."""
+    host = url.hostname
+    if (url.scheme != "https" or not host or url.username is not None
+            or "[" in url.netloc or not url.netloc.isascii() or len(host) > 253
+            or url.netloc.endswith(":") or url.port == 0):
+        return None
+    labels = host.split(".")
+    if len(labels) < 2 or not re.fullmatch(r"[a-z]+", labels[-1]):
+        return None
+    if any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", s) for s in labels):
+        return None
+    if "//" in url.path or not re.fullmatch(r"[A-Za-z0-9._~/-]*", url.path):
+        return None
+    mount = []
+    for part in url.path.split("/"):
+        if part == "..":
+            if mount:
+                mount.pop()
+        elif part not in ("", "."):
+            mount.append(part)
+    return (host, url.port or 443, tuple(mount))
+
+
+def reference_key(value, boards, *, declaration=False):
+    """Preserve opaque documentation references separately from Activity."""
+    if not isinstance(value, str) or any(c.isspace() or ord(c) < 32 for c in value):
+        return None
+    try:
+        url = urlsplit(value)
+        if url.scheme != "https" or not url.hostname or url.username is not None:
+            return None
+        board = board_key(url)
+        if declaration:
+            return board if "?" not in value and "#" not in value else None
+        anchor = url.fragment.partition("?")[0]
+        match = re.fullmatch(r"event-([1-9][0-9]{0,15})-log", anchor)
+        if match and board in boards and int(match[1]) <= 2**53 - 1:
+            return ("activity", board, int(match[1]))
+        if re.match(r"event-[0-9]", unquote(anchor), re.I) or not (url.path or url.fragment):
+            return None
+        return ("document", url.hostname, url.port, url.path, url.query, url.fragment)
+    except ValueError:
+        return None
+
+
+def activity_key(value, boards):
+    key = reference_key(value, boards)
+    return key if key and key[0] == "activity" else None
+
+
+def review_phases(data, known, mounts):
+    """Check supplied documentation, without attesting to the linked records."""
+    boards = {reference_key(v, (), declaration=True) for v in mounts} if isinstance(mounts, (list, tuple)) else set()
+    boards.discard(None)
+    owner = data["owner"]
+    pilot = data.get("pilot_at")
+    pilot_ref = data.get("pilot_ref")
+    phases = {scope: [] for scope in REVIEWS}
+    visible = [r for r in known if r["kind"] == "review"]
+    fields = ("request", "pickup", "outcome")
+    counts = Counter(activity_key(r.get(k), boards) for r in visible for k in fields)
+    for row in visible:
+        scope = row.get("scope")
+        if scope not in REVIEWS:
+            raise ValueError("Unknown review scope")
+        reviewer = row.get("reviewer")
+        refs = [row.get(k) for k in fields]
+        times = [row.get("request_at"), row.get("pickup_at"), row["at"]]
+        boundary, source = ((row.get("stall_at"), row.get("stall_ref"))
+                            if scope == "stall" else (pilot, pilot_ref))
+        issues = []
+        keys = [activity_key(v, boards) for v in refs]
+        if None in keys:
+            issues.append("missing or invalid reference")
+        if any(key is not None and counts[key] > 1 for key in keys):
+            issues.append("repeated review reference")
+        if not all(number(t) for t in times) or times != sorted(times):
+            issues.append("missing or unordered times")
+        names = [v.strip().lstrip("@").casefold() if isinstance(v, str) else "" for v in (owner, reviewer)]
+        if row.get("independent") is not True or not all(names) or names[0] == names[1]:
+            issues.append("independence unsupported")
+        finding = row.get("finding")
+        if row.get("outcome_scope") != scope or not isinstance(finding, str) or not finding.strip():
+            issues.append("scope or finding unsupported")
+        if activity_key(source, boards) is None or not number(boundary) or not data["start"] <= boundary <= data["as_of"]:
+            issues.append("phase timing unknown")
+        elif scope != "stall" and row["at"] > boundary:
+            issues.append("late")
+        elif scope == "stall" and number(times[0]) and times[0] < boundary:
+            issues.append("request before stall")
+        phases[scope].append({
+            "reviewer": reviewer, "request": refs[0], "request_at": times[0],
+            "pickup": refs[1], "pickup_at": times[1], "outcome": refs[2], "outcome_at": times[2],
+            "received": row["received"], "finding": finding, "boundary_at": boundary,
+            "boundary_ref": source, "issues": issues,
+        })
+    return [{"scope": scope, "owner": owner, "records": rows,
+             "status": "missing" if not rows else "documented" if any(not r["issues"] for r in rows) else "gap"}
+            for scope, rows in phases.items()]
+
+
+def report(data, *, trusted_mounts=()):
     start, now = data["start"], data["as_of"]
     if not number(start) or not number(now) or now < start or not data["metrics"]:
         raise ValueError("Invalid episode")
@@ -127,9 +233,7 @@ def report(data):
             raise ValueError("Unknown metric")
     known = sorted((r for r in rows if r["received"] <= now),
                    key=lambda r: (r["received"], r["id"]))
-    reviewed = {r["scope"] for r in known if r["kind"] == "review"
-                and r.get("independent") is True and r.get("reviewer")
-                and r["reviewer"] != data["owner"]}
+    phases = review_phases(data, known, trusted_mounts)
     decisions = [r for r in known if r["kind"] == "decision"]
     prior = data.get("previous_as_of")
     if prior is not None and (not number(prior) or not start <= prior <= now):
@@ -150,7 +254,9 @@ def report(data):
         "decisions": decisions,
         "review_evidence": [r for r in known if r["kind"] == "review"],
         "sample_ids": [r["id"] for r in known if r["kind"] == "sample"],
-        "review_gaps": [scope for scope in REVIEWS if scope not in reviewed],
+        "review_phases": phases,
+        "review_basis": "Supplied records only. Verify identity, scope, independence and linked contents separately.",
+        "review_gaps": [p["scope"] for p in phases if p["status"] != "documented"],
         "cost": {"total_cpu_pct": total, "sender_cpu_pct": sender,
                  "other_cpu_points": residual, "labor_hours": cost.get("labor_hours"),
                  "money": money},
@@ -159,4 +265,8 @@ def report(data):
 
 
 if __name__ == "__main__":
-    print(json.dumps(report(json.load(sys.stdin, object_pairs_hook=unique_keys)), indent=2, allow_nan=False))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--trusted-mount", action="append", default=[])
+    args = parser.parse_args()
+    data = json.load(sys.stdin, object_pairs_hook=unique_keys)
+    print(json.dumps(report(data, trusted_mounts=args.trusted_mount), indent=2, allow_nan=False))
