@@ -62,6 +62,9 @@ class Fixture:
     def observe(self):
         return contextlib.nullcontext(self)
 
+    def check_identity(self, manager, phase):
+        pass
+
     def pump(self):
         pass
 
