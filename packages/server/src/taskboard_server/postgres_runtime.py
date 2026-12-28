@@ -56,12 +56,20 @@ class PostgresRuntime:
             self.worker.start()
 
     def retry_startup(self, prepare, logger):
+        from taskboard_server.notification_history import Refused
+
         delay = 1
         while not self.stopping.wait(delay):
             try:
                 self.attempt(prepare)
             except PostgresUnavailable:
                 delay = min(delay * 2, 8)
+            except Refused:
+                logger.error(
+                    "TASKS_REQUIRE_NOTIFICATION_SCHEMA could not verify extension_notifications. "
+                    "Stop setup and verify the ledger, schema and known history before retrying."
+                )
+                return
             except Exception as error:
                 logger.error("Taskboard PostgreSQL startup requires operator attention (%s).", type(error).__name__)
                 return

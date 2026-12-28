@@ -254,7 +254,7 @@ def marketplace_marker(db):
     return None
 
 
-def prepare(database, url, server_id, *, marketplace=False, member_schema=None, oidc_issuer=None, initial_project=None,
+def prepare(database, url, server_id, *, marketplace=False, member_schema=None, history=None, oidc_issuer=None, initial_project=None,
             require_initial=False, legacy_preview=False, timing=None, finish=None, verify=None, explicit_upgrade=False,
             attachments=False, push_enabled=False):
     if marketplace and database.exists():
@@ -262,9 +262,12 @@ def prepare(database, url, server_id, *, marketplace=False, member_schema=None, 
             existing.row_factory = sqlite3.Row
             if marketplace_marker(existing) != server_id:
                 raise ValueError("The selected ledger is not a Marketplace ledger for this Server.")
-    strict = member_schema is not None
+    strict = member_schema is not None or history is not None
     if strict:
-        kh.need(database.is_file())
+        if history is not None:
+            history.require_file(database)
+        else:
+            kh.need(database.is_file())
     else:
         database.parent.mkdir(parents=True, exist_ok=True)
 
@@ -279,7 +282,7 @@ def prepare(database, url, server_id, *, marketplace=False, member_schema=None, 
     return prepare_and_upgrade(sqlite_engine(database, initialize=not strict), partial(
         prepare_ledger, url=url, server_id=server_id, marketplace=marketplace, oidc_issuer=oidc_issuer,
         initial_project=initial_project, require_initial=require_initial, legacy_preview=legacy_preview, timing=timing,
-    ), member_schema=member_schema, timing=timing, finish=finish_sqlite, verify=verify, explicit_upgrade=explicit_upgrade, attachments=attachments, push_enabled=push_enabled)
+    ), member_schema=member_schema, history=history, timing=timing, finish=finish_sqlite, verify=verify, explicit_upgrade=explicit_upgrade, attachments=attachments, push_enabled=push_enabled)
 
 
 def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, initial_project=None,
@@ -335,7 +338,7 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
         peer_asks.refresh_generated_titles(db)
 
 
-def prepare_postgres(dsn, url, server_id, *, member_schema=None, oidc_issuer=None, initial_project=None,
+def prepare_postgres(dsn, url, server_id, *, member_schema=None, history=None, oidc_issuer=None, initial_project=None,
                      require_initial=False, finish=None, verify=None, snapshot_import=False, fixed_server_import=False, explicit_upgrade=False,
                      attachments=False, push_enabled=False):
     def finish_postgres(connection):
@@ -348,7 +351,7 @@ def prepare_postgres(dsn, url, server_id, *, member_schema=None, oidc_issuer=Non
     return prepare_and_upgrade(postgres_engine(dsn), partial(
         prepare_postgres_ledger, url=url, server_id=server_id, oidc_issuer=oidc_issuer,
         initial_project=initial_project, require_initial=require_initial,
-    ), finish=finish_postgres, member_schema=member_schema, verify=verify, snapshot_import=snapshot_import, fixed_server_import=fixed_server_import,
+    ), finish=finish_postgres, member_schema=member_schema, history=history, verify=verify, snapshot_import=snapshot_import, fixed_server_import=fixed_server_import,
        explicit_upgrade=explicit_upgrade,
        attachments=attachments, push_enabled=push_enabled)
 
@@ -580,6 +583,11 @@ def create_app(
     validate_retained=False, retained_policy=None,
 ):
     """Configure the board with Raft, OIDC, or one deployment-provided login adapter."""
+    from taskboard_server import notification_history
+    history = notification_history.configured(
+        marketplace_root is not None or local_readonly or validate_retained
+        or schema_operation not in (None, 'check', 'check-upgrade', 'upgrade')
+    )
     if login_provider is not None and oidc_config is not None:
         raise ValueError("Configure one browser login provider.")
     if demo_review_config is not None:
@@ -879,6 +887,8 @@ def create_app(
         )
         check_policy()
         app.extensions["retained_policy_check"] = check_policy
+    if history is not None:
+        history.early(path, postgres_dsn)
     # Login constructors can initialize durable sessions before board preparation.
     # Retain the transactional recheck below even after this early inspection.
     if schema_operation is None and not (marketplace or local_readonly):
@@ -982,7 +992,7 @@ def create_app(
 
     def prepare_board(dsn):
         server = raft_config["server_id"] if raft_config else None
-        bindings = {"public_url": base + "/", "server_id": server, "issuer": issuer}
+        bindings = {"history": history, "public_url": base + "/", "server_id": server, "issuer": issuer}
 
         def prepare_optional_features(connection):
             prepare_features(tasks_storage.Postgres(connection=connection) if dsn else connection)
@@ -1002,17 +1012,17 @@ def create_app(
         required = startup_schema.reference_columns(reference_schema) if schema_operation == "upgrade" else None
 
         def verify_upgrade(connection):
-            report = startup_schema.validate_connection(connection, required, **bindings)
+            report = startup_schema.validate_connection(connection, required, post=True, **bindings)
             return {**report, "applied_revision": report["recorded_revision"]}
 
         verify = verify_upgrade if required is not None else None
         if dsn:
-            return prepare_postgres(dsn, base + "/", server, member_schema=kh.schema(), oidc_issuer=issuer, initial_project=initial_project,
+            return prepare_postgres(dsn, base + "/", server, member_schema=kh.schema(), history=history, oidc_issuer=issuer, initial_project=initial_project,
                                     require_initial=True, finish=prepare_optional_features, verify=verify, attachments=attachment_storage is not None,
                                     push_enabled=browser_push_config is not None, explicit_upgrade=schema_operation == "upgrade")
         timing = SQLiteStartupTiming() if not local_readonly and schema_operation is None else None
         with timing.report(app.logger) if timing is not None else nullcontext():
-            return prepare(path, base + "/", server, member_schema=kh.schema(), oidc_issuer=issuer, initial_project=initial_project,
+            return prepare(path, base + "/", server, member_schema=kh.schema(), history=history, oidc_issuer=issuer, initial_project=initial_project,
                            require_initial=not local_readonly, legacy_preview=local_readonly, timing=timing,
                            finish=prepare_optional_features, verify=verify, attachments=attachment_storage is not None,
                            push_enabled=browser_push_config is not None, explicit_upgrade=schema_operation == "upgrade")
