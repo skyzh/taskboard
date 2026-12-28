@@ -334,6 +334,7 @@ class StorageReplayTest(unittest.TestCase):
             dest.execute("DROP INDEX goal_outcomes_project")
             dest.execute("DROP INDEX goal_outcome_runs_completion")
             dest.execute("DROP INDEX notification_log_recipient")
+            dest.execute("DROP INDEX extension_notifications_recipient")
             dest.execute("DROP INDEX wake_log_recipient")
             dest.execute("DROP INDEX inbox_wake_members_receipt")
             dest.execute("DROP INDEX inbox_wake_members_recipient_history")
