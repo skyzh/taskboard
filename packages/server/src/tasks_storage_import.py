@@ -8,7 +8,7 @@ from sqlalchemy.pool import NullPool
 
 from taskboard_server import external_agents, github_wait_watcher, goal_work, personal_agents, storage_schema, wake_reports
 from taskboard_server.migrate import (
-    check_relationship_pair, REFERENCE_REVISIONS, AUDIT_REVISIONS, RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, SQLITE_RELEASE_LOOKUP,
+    check_project_number, check_relationship_pair, REFERENCE_REVISIONS, AUDIT_REVISIONS, RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, SQLITE_RELEASE_LOOKUP,
     SQLITE_WAKE_AUDIT, SQLITE_REFERENCE_CONFLICT, SQLITE_REFERENCE_LOOKUP,
     missing_wake_subscriptions, require_goal_watch_columns, watch_index_missing, goal_receipt_layout, missing_ledger_indexes, missing_cues, missing_handoffs, missing_interval_history, missing_postboards, missing_review_imports, IMPORT_REVISIONS, SOURCE_AND_LINK_REVISIONS, RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI, require_source_and_link_tables,
 )
@@ -170,6 +170,7 @@ def import_snapshot(path, dsn):
                 raise ValueError("Taskboard revision 0020 cannot retain a separate Goal work table.")
         elif "goal_outcomes" in tables and "goal_outcome_work" not in tables:
             raise ValueError("Missing goal_outcome_work. Verify Goal work history before importing.")
+        check_project_number(connection)
         check_relationship_pair(connection, receipt[0] if receipt else None)
         goal_receipt_layout(connection, receipt[0] if receipt else None, upgrade=True)
         goal_idle_offers.layout(connection, upgrade=True)

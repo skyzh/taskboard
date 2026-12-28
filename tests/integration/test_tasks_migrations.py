@@ -3121,6 +3121,19 @@ class VersionedProfileMigrationTest(unittest.TestCase):
 
         replay_stamped_intake_errors(self, restart, self.engine)
 
+    def test_import_refuses_missing_project_number_before_destination(self):
+        import tasks_storage_import
+
+        self.board.app()
+        with self.engine.begin() as db:
+            db.exec_driver_sql("DROP INDEX task_project_number")
+        before = self.board.database.read_bytes()
+        with patch.object(tasks_storage_import, "prepare_postgres") as prepare:
+            with self.assertRaisesRegex(ValueError, "Missing task_project_number"):
+                tasks_storage_import.import_snapshot(self.board.database, "unused")
+            prepare.assert_not_called()
+        self.assertEqual(before, self.board.database.read_bytes())
+
     def test_import_refuses_missing_relationship_pair_before_destination(self):
         import tasks_storage_import
 

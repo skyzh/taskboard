@@ -329,6 +329,7 @@ def enable_sqlite_wal(connection, *, explicit_upgrade):
             check_reference_uniqueness(connection)
     recorded = migration_receipt(connection)[1]
     check_relationship_pair(connection, recorded, upgrade=True)
+    check_project_number(connection, preparing=True, legacy=recorded is None)
     if recorded == TASKNOTE_SNAPSHOTS and recognize_through_snapshots(connection, recorded) != recorded:
         raise ValueError("Cannot verify the pre-0018 schema.")
     fyi_history.missing(connection, seed=seed, upgrading_requests=recorded == TASKNOTE_SNAPSHOTS,
@@ -835,6 +836,46 @@ PAIR_KEYS = (
 PAIR_INDEX = "CREATE UNIQUE INDEX task_relationships_pair ON task_relationships"
 
 
+def check_project_number(connection, *, preparing=False, legacy=False):
+    """Only project setup can supply an absent key, before aliases and Goal writes."""
+    sqlite = connection.dialect.name == "sqlite"
+    actual = index_definition(connection, "tasks", "task_project_number", unique=True)
+    if actual:
+        expected = ("CREATE UNIQUE INDEX task_project_number ON tasks (project_prefix, project_number)"
+                    if sqlite else "btree (project_prefix, project_number)")
+        if checklist.tokens(actual) != checklist.tokens(expected):
+            raise ValueError("Conflicting task_project_number definition.")
+        return
+
+    lookup = ("SELECT name FROM main.sqlite_schema WHERE name = 'task_project_number' COLLATE NOCASE"
+              if sqlite else "SELECT to_regclass('task_project_number')")
+    if connection.exec_driver_sql(lookup).scalar() is not None:
+        raise ValueError("Conflicting task_project_number object.")
+    if not preparing:
+        raise ValueError("Missing task_project_number. Verify project numbering before continuing.")
+
+    catalog = inspect(connection)
+    if not sqlite and catalog.has_table("taskboard_writer") and connection.exec_driver_sql(
+        "SELECT schema_version FROM taskboard_writer WHERE id = 1"
+    ).scalar() == 1:
+        raise ValueError("Missing task_project_number. PostgreSQL writer 1 skips project setup.")
+    columns = {c["name"] for c in catalog.get_columns("tasks")} if catalog.has_table("tasks") else set()
+    if not {"project_prefix", "project_number"} <= columns:
+        if legacy and "project_number" not in columns:
+            return  # Fresh or pre-project ledger. All added numbers start NULL.
+        # A number column alone rules out the original pre-registry seed.
+        # Diagnose missing owner history before reporting the incomplete key.
+        if sqlite and legacy and rollout_storage.standalone_cli(connection):
+            owner_grants.require_history(catalog.get_table_names())
+        raise ValueError("Missing task_project_number columns.")
+    # Default-project tickets use the task ID and may share NULL numbers.
+    if connection.exec_driver_sql("""
+        SELECT 1 FROM tasks WHERE project_number IS NOT NULL
+        GROUP BY project_prefix, project_number HAVING count(*) > 1 LIMIT 1
+    """).first():
+        raise ValueError("Duplicate project numbers. Resolve before rebuilding task_project_number.")
+
+
 def check_relationship_pair(connection, recorded, *, upgrade=False):
     """Return DDL only for a missing, rebuildable legacy key. Never repair a converted store."""
     converted = recorded == GOAL_RELATIONSHIPS
@@ -1287,6 +1328,7 @@ def revision_report(connection, *, upgrade_preflight=False, exhaustive=True):
     rollout_storage.require(connection)
     config, recorded = migration_receipt(connection)
     check_relationship_pair(connection, recorded, upgrade=upgrade_preflight)
+    check_project_number(connection, preparing=upgrade_preflight, legacy=recorded is None)
     source_storage.require(connection)
     source_storage.missing_intake(connection)
     field_receipts.missing(connection, exhaustive=exhaustive)
@@ -1339,6 +1381,7 @@ def migration(engine, *, history=None, member_schema=None, apply=False, prepare=
         has_attachments = attachment_storage.check(connection.connection.driver_connection)
         config, current = migration_receipt(connection)
         pair = check_relationship_pair(connection, current, upgrade=apply)
+        check_project_number(connection, preparing=prepare is not None, legacy=current is None)
         if ticket_fields is None and (current is not None or prepare is None):
             raise ValueError(ticket_watches.MISSING)
         install_watch_index = watch_index_missing(connection, allow_missing=explicit_upgrade or current is None)
@@ -1522,6 +1565,7 @@ def migration(engine, *, history=None, member_schema=None, apply=False, prepare=
             attachment_storage.install(connection.connection.driver_connection)
         # SQLite 0008 replaces the table. Check the final key before finish or snapshot copy.
         check_relationship_pair(connection, target)
+        check_project_number(connection)
         yield connection, {**report, "applied_revision": target}
         with startup_phase(timing, "commit"):
             connection.commit()
