@@ -584,7 +584,7 @@ def create_app(
 ):
     """Configure the board with Raft, OIDC, or one deployment-provided login adapter."""
     from taskboard_server import notification_history
-    history = notification_history.configured(
+    notification_guard = notification_history.configured(
         marketplace_root is not None or local_readonly or validate_retained
         or schema_operation not in (None, 'check', 'check-upgrade', 'upgrade')
     )
@@ -887,8 +887,8 @@ def create_app(
         )
         check_policy()
         app.extensions["retained_policy_check"] = check_policy
-    if history is not None:
-        history.early(path, postgres_dsn)
+    if notification_guard is not None:
+        notification_guard.early(path, postgres_dsn)
     # Login constructors can initialize durable sessions before board preparation.
     # Retain the transactional recheck below even after this early inspection.
     if schema_operation is None and not (marketplace or local_readonly):
@@ -992,7 +992,7 @@ def create_app(
 
     def prepare_board(dsn):
         server = raft_config["server_id"] if raft_config else None
-        bindings = {"history": history, "public_url": base + "/", "server_id": server, "issuer": issuer}
+        bindings = {"history": notification_guard, "public_url": base + "/", "server_id": server, "issuer": issuer}
 
         def prepare_optional_features(connection):
             prepare_features(tasks_storage.Postgres(connection=connection) if dsn else connection)
@@ -1017,12 +1017,12 @@ def create_app(
 
         verify = verify_upgrade if required is not None else None
         if dsn:
-            return prepare_postgres(dsn, base + "/", server, member_schema=kh.schema(), history=history, oidc_issuer=issuer, initial_project=initial_project,
+            return prepare_postgres(dsn, base + "/", server, member_schema=kh.schema(), history=notification_guard, oidc_issuer=issuer, initial_project=initial_project,
                                     require_initial=True, finish=prepare_optional_features, verify=verify, attachments=attachment_storage is not None,
                                     push_enabled=browser_push_config is not None, explicit_upgrade=schema_operation == "upgrade")
         timing = SQLiteStartupTiming() if not local_readonly and schema_operation is None else None
         with timing.report(app.logger) if timing is not None else nullcontext():
-            return prepare(path, base + "/", server, member_schema=kh.schema(), history=history, oidc_issuer=issuer, initial_project=initial_project,
+            return prepare(path, base + "/", server, member_schema=kh.schema(), history=notification_guard, oidc_issuer=issuer, initial_project=initial_project,
                            require_initial=not local_readonly, legacy_preview=local_readonly, timing=timing,
                            finish=prepare_optional_features, verify=verify, attachments=attachment_storage is not None,
                            push_enabled=browser_push_config is not None, explicit_upgrade=schema_operation == "upgrade")

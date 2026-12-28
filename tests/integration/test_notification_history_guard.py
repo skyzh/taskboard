@@ -103,6 +103,39 @@ class NotificationHistoryGuard(fixture.BackendTestCase):
             self.assertEqual([tuple(row) for row in rows.fetchall()], [(1, "Alpha")])
 
     @patch.dict(os.environ)
+    def test_version_visibility_after_edit(self):
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                board, expected = self.board_and_schema()
+                os.environ.pop(OPTION, None)
+                board.app(schema_operation="upgrade")
+                if enabled:
+                    os.environ[OPTION] = expected
+                app = board.app(portal_reader=True)
+                owner, _ = board.login(app, "Avery")
+                board.action(owner, "create-task", {
+                    "title": "Original", "brief": "First draft.", "step": "Collect evidence.",
+                })
+                route = "/api/v1/tasks/T-1"
+                created = board.call(owner, route + "/activity").json["items"][0]["id"]
+                board.call(owner, route + "/details", method="POST", json={
+                    "title": "Corrected", "brief": "Second draft.", "reason": "Clarify the title.",
+                })
+                self.assertEqual(board.call(owner, route).json["brief"], "Second draft.")
+                version = f"{route}/history/{created}"
+                original = board.call(owner, version).json
+                self.assertEqual(original["event"]["id"], created)
+                self.assertEqual((original["title"], original["brief"], original["note"]),
+                                 ("Original", "First draft.", "Collect evidence."))
+
+                board.action(owner, "task-tag", {"id": "T-1", "action": "add", "tag": "decision-record"})
+                board.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Review."})
+                board.action(owner, "advance-task", {"id": "T-1", "transition": "done", "note": "Publish Knowledge."})
+                public = board.call(app.test_client(), version).json
+                self.assertEqual((public["title"], public["brief"]), ("Original", "First draft."))
+                self.assertNotIn("note", public)
+
+    @patch.dict(os.environ)
     def test_retry_diagnostic(self):
         if not self.postgres_dsn:
             self.skipTest("PostgreSQL startup retry requires the PostgreSQL backend")
