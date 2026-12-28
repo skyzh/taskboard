@@ -1,0 +1,76 @@
+name: Synthetic user supervisor rehearsal
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: synthetic-supervisor-rehearsal
+  cancel-in-progress: false
+
+jobs:
+  rehearse:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out only the synthetic probe and fixtures
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            /tools/ci/supervisor/
+          sparse-checkout-cone-mode: false
+
+      - name: Verify the reviewed files and offline fixtures
+        working-directory: tools/ci/supervisor
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          sha256sum --check --strict <<'SUMS'
+          c8b83a05fd7c724b88185976d98613913a11bf5152234b94489d19e53c83a740  supervisor.py
+          ec20053e42f62ab5ec36791bb7db3a9f89d7e2f7d37ed3957b2f969c4fd141c2  test_supervisor.py
+          c68af2e3a9640ab124fb4faadc98d36fef6007e5079d4059c92e5e6fe991a1fe  report_check.py
+          0451c7adc368d955466c24afd9fa905f0a3eed859956490fb2a6649e54c17e27  test_report_check.py
+          SUMS
+          env -i PATH=/usr/bin:/bin /usr/bin/python3 -B -m unittest -q test_supervisor test_report_check
+
+      - name: Verify restart limits, recovery exit and collection
+        working-directory: tools/ci/supervisor
+        timeout-minutes: 3
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        shell: /usr/bin/python3 -IB {0}
+        run: |
+          import json
+          import os
+          import subprocess
+          import sys
+
+          sys.path.insert(0, os.getcwd())
+          import report_check
+          import supervisor
+
+          # The probe owns its unique unit and cleans it up within the step budget.
+          keys = ("HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
+                  "GITHUB_ACTIONS", "RUNNER_ENVIRONMENT")
+          env = {key: os.environ[key] for key in keys if key in os.environ}
+          env["PATH"] = "/usr/bin:/bin"
+          start_ns = report_check.clock_ns()
+          result = subprocess.run(
+              [sys.executable, "-IB", "supervisor.py", "--disposable-hosted-runner"],
+              env=env, stdout=subprocess.PIPE, text=True,
+          )
+          end_ns = report_check.clock_ns()
+          try:
+              report = report_check.check(result.stdout, result.returncode,
+                                          start_ns=start_ns, end_ns=end_ns)
+          except (ValueError, OverflowError, RecursionError, supervisor.Failure, supervisor.Unsupported):
+              sys.exit("Invalid or incomplete supervisor evidence.")
+          print(json.dumps(report, sort_keys=True))
+          if result.returncode == 77:
+              print("::error title=Unsupported::Manager capability or evidence unavailable. Qualification incomplete.")
+          sys.exit(result.returncode)
