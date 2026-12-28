@@ -25,6 +25,32 @@ VALID = b'{"synthetic":true}\n'
 INVALID = b'{"synthetic":false}\n'
 
 
+# Exact public reason strings only. Never include argv, host values or command output.
+UTILITIES = ("systemctl", "systemd-run", "journalctl", "busctl")
+COMMANDS = ("version", "list-units", "list-jobs", "bus-identity", "launch", "attest", "exit-state")
+UNSUPPORTED = {
+    "runner.mode", "runner.platform", "runner.root", "runner.actions", "runner.hosted",
+    *("missing." + name for name in UTILITIES),
+    *(stage + "." + cause for stage in COMMANDS for cause in ("unavailable", "timeout", "nonzero")),
+    "relaunch.unavailable", "relaunch.timeout", "attest.missing-id", "rows.missing-id",
+    "journal denied", "journal visibility unproven", "journal discontinuous",
+    "journal event missing", "journal warning only", "journal invocation unverified",
+    "journal reader unavailable", "manager identity unverified", "manager owner unverified",
+    "boot identity unverified", "missing recovery exit evidence",
+}
+FAILED = {
+    "relaunch.nonzero", "journal reader forced cleanup", "journal reader cleanup unverified",
+    "duplicate manager denial", "duplicate control", "inconsistent manager evidence",
+    "unrelated or early manager denial", "cleanup could not be verified",
+    "forced cleanup after recovery", "rehearsal deadline reached",
+}
+
+
+def public_reason(status, reason):
+    allowed = UNSUPPORTED if status == "unsupported" else FAILED
+    return reason if reason in allowed else "other probe " + status
+
+
 def require(ok, message):
     if not ok:
         raise Failure(message)
@@ -90,7 +116,7 @@ def validate(rows, expected, recovered=False):
     for i, row in enumerate(rows):
         ident = row["invocation"]
         if not ident:
-            raise Unsupported("missing INVOCATION_ID")
+            raise Unsupported("rows.missing-id")
         require(re.fullmatch("[0-9a-f]{32}", ident) and ident not in seen,
                 "invalid or repeated invocation")
         seen.add(ident)
@@ -120,45 +146,47 @@ class Manager:
         self.started = False
         self.forced_cleanup = False
 
-    def call(self, args, optional=False):
+    def call(self, args, *, stage, optional=False):
         try:
             result = subprocess.run(args, timeout=6, capture_output=True, text=True,
                                     env=dict(os.environ, LC_ALL="C"))
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise Unsupported(args[0] + " unavailable or timed out") from exc
+        except subprocess.TimeoutExpired:
+            raise Unsupported(stage + ".timeout") from None
+        except OSError:
+            raise Unsupported(stage + ".unavailable") from None
         if result.returncode:
             error = Unsupported if optional else Failure
-            raise error(args[0] + " failed during " + args[2])
+            raise error(stage + ".nonzero")
         return result.stdout
 
-    def ctl(self, *args):
-        return self.call(["systemctl", "--user", *args], optional=True)
+    def ctl(self, *args, stage):
+        return self.call(["systemctl", "--user", *args], stage=stage, optional=True)
 
     def observe(self):
         return journal_reader.follow(self)
 
     def absent(self):
         return not self.ctl("list-units", "--all", "--plain", "--no-legend",
-                            "--no-pager", self.unit).strip() and not any(
+                            "--no-pager", self.unit, stage="list-units").strip() and not any(
             self.unit in line.split() for line in
-            self.ctl("list-jobs", "--no-legend", "--no-pager").splitlines())
+            self.ctl("list-jobs", "--no-legend", "--no-pager", stage="list-jobs").splitlines())
 
     def preflight(self):
-        self.ctl("show", "--property=Version", "--value")
+        self.ctl("show", "--property=Version", "--value", stage="version")
         require(self.absent(), "unit name already in use")
 
     def launch(self, expected):
         args = command(self.root, self.unit, expected)
-        self.call(args, optional=not self.started)
+        self.call(args, stage="relaunch" if self.started else "launch", optional=not self.started)
         self.started = True
         self.argv = args[args.index(sys.executable):]
 
     def attest(self, row):
         raw = self.ctl("show", self.unit, "-p", "MainPID", "-p", "InvocationID",
-                       "-p", "ActiveState")
+                       "-p", "ActiveState", stage="attest")
         state = dict(line.split("=", 1) for line in raw.splitlines() if "=" in line)
         if not row["invocation"] or not state.get("InvocationID"):
-            raise Unsupported("manager invocation evidence unavailable")
+            raise Unsupported("attest.missing-id")
         require(state.get("ActiveState") == "active" and
                 state["InvocationID"] == row["invocation"] and
                 state.get("MainPID") == str(row["pid"]), "manager identity mismatch")
@@ -168,13 +196,13 @@ class Manager:
     def exit_state(self):
         fields = ("InvocationID", "SubState", "ExecMainPID", "ExecMainCode",
                   "ExecMainStatus", "ExecMainExitTimestampMonotonic", "Result")
-        raw = self.ctl("show", self.unit, "--property=" + ",".join(fields))
+        raw = self.ctl("show", self.unit, "--property=" + ",".join(fields), stage="exit-state")
         return dict(line.split("=", 1) for line in raw.splitlines() if "=" in line)
 
     def cleanup(self):
         if not self.absent():
             self.forced_cleanup = True
-            self.ctl("stop", self.unit)
+            self.ctl("stop", self.unit, stage="cleanup")
             require(self.absent(), "unit cleanup incomplete")
 
 
@@ -293,16 +321,23 @@ def main(args):
     manager = None
 
     def result(status, reason):
-        print(json.dumps(dict(status=status, reason=reason,
+        print(json.dumps(dict(status=status, reason=public_reason(status, reason),
                               forced_cleanup=bool(manager and manager.forced_cleanup))))
 
     try:
-        if args != ["--disposable-hosted-runner"] or sys.platform != "linux" or os.geteuid() == 0:
-            raise Unsupported("requires explicit disposable Linux runner mode as non-root")
-        if os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted":
-            raise Unsupported("requires a GitHub-hosted runner")
-        if not all(shutil.which(x) for x in ("systemctl", "systemd-run", "journalctl", "busctl")):
-            raise Unsupported("missing systemd utilities")
+        if args != ["--disposable-hosted-runner"]:
+            raise Unsupported("runner.mode")
+        if sys.platform != "linux":
+            raise Unsupported("runner.platform")
+        if os.geteuid() == 0:
+            raise Unsupported("runner.root")
+        if os.getenv("GITHUB_ACTIONS") != "true":
+            raise Unsupported("runner.actions")
+        if os.getenv("RUNNER_ENVIRONMENT") != "github-hosted":
+            raise Unsupported("runner.hosted")
+        for tool in UTILITIES:
+            if not shutil.which(tool):
+                raise Unsupported("missing." + tool)
         with tempfile.TemporaryDirectory() as d:
             signal.signal(signal.SIGALRM, deadline)
             signal.alarm(145)

@@ -53,17 +53,7 @@ def check(stdout, code, *, start_ns=None, end_ns=None):
         require(type(report["forced_cleanup"]) is bool)
         require(report["status"] == ("unsupported" if code == 77 else "fail"))
         require(isinstance(report["reason"], str) and report["reason"].strip())
-        # Only fixed categories may reach hosted logs, never journal text.
-        if report["reason"] not in {
-            "journal denied", "journal visibility unproven", "journal discontinuous",
-            "journal event missing", "journal warning only", "journal invocation unverified",
-            "journal reader forced cleanup", "journal reader unavailable", "journal reader cleanup unverified",
-            "manager identity unverified", "manager owner unverified", "boot identity unverified",
-            "duplicate manager denial", "duplicate control", "inconsistent manager evidence", "unrelated or early manager denial",
-            "missing recovery exit evidence", "cleanup could not be verified",
-            "forced cleanup after recovery", "rehearsal deadline reached",
-        }:
-            report["reason"] = "other probe " + report["status"]
+        report["reason"] = probe.public_reason(report["status"], report["reason"])
         return report
 
     require(code == 0 and report.keys() == {"status", "base", "limit", "collected", "invocations", "journal"})
