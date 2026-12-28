@@ -72,7 +72,6 @@ SCHEMA = (
         event_id INTEGER PRIMARY KEY REFERENCES events (id),
         recipient TEXT NOT NULL REFERENCES board_principals (ledger_key)
     )""",
-    "CREATE INDEX IF NOT EXISTS extension_notifications_recipient ON extension_notifications (recipient, event_id)",
     """CREATE TABLE IF NOT EXISTS stamp_review_health (
         project TEXT NOT NULL REFERENCES projects (prefix),
         repository TEXT NOT NULL,

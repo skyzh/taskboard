@@ -13,6 +13,7 @@ from test_review_import_storage import seed
 import test_tasks_service as fixture
 
 
+EXTENSION = "extension_notifications_recipient"
 PROJECT = "goal_outcomes_project"
 COMPLETION = "goal_outcome_runs_completion"
 NOTICE = "notification_log_recipient"
@@ -32,6 +33,7 @@ EXPIRY = "reports_presence_expiry"
 SCOPE = "reports_presence_project"
 PUBLICATION = "knowledge_publication_order"
 INDEXES = (
+    EXTENSION,
     PUBLICATION, EXPIRY, SCOPE, PROVIDER, GOAL_WATCH, PROJECT, COMPLETION, NOTICE, WAKE, STAGE, RECURRING,
     MAINTENANCE, ALIAS, FIFO, RECEIPT, HISTORY, READY_MATCH, GOAL_MATCH,
 )
@@ -99,6 +101,10 @@ class GoalIndexTest(fixture.BackendTestCase):
             self.start(schema_operation="upgrade")
             install.assert_not_called()
         self.assertEqual(self.definitions(), before)
+
+    def test_extension_recipient_lookup(self):
+        self.check_upgrade((EXTENSION,), "(recipient, event_id)")
+        self.check_unique_conflict(EXTENSION, "extension_notifications (recipient, event_id)")
 
     def test_recipient_indexes_are_preserved_or_installed_only_on_upgrade(self):
         self.check_upgrade((NOTICE, WAKE), "(recipient, source_event_id DESC)")
@@ -228,6 +234,9 @@ class GoalIndexTest(fixture.BackendTestCase):
     def test_conflicts_stop_before_writer_wal_or_destination(self):
         self.change(*(f"DROP INDEX {name}" for name in INDEXES))
         for name, definition in (
+            (EXTENSION, "extension_notifications (event_id, recipient)"),
+            (EXTENSION, "extension_notifications (recipient, event_id) WHERE event_id > 0"),
+            (EXTENSION, "events (id)"),
             (PUBLICATION, "knowledge_publications (published_at, active, public_id)"),
             (PUBLICATION, "knowledge_publication_files (publication_id)"),
             (EXPIRY, "reports_presence (expires_at DESC)"),

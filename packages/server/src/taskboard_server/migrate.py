@@ -667,6 +667,7 @@ def install_retirements(connection):
 
 
 LEDGER_INDEXES = (
+    ("extension_notifications_recipient", "extension_notifications", "(recipient, event_id)", ""),
     ("goal_outcomes_project", "goal_outcomes", "(project, goal_id)", ""),
     ("goal_outcome_runs_completion", "goal_outcome_runs", "(completed_event_id)", "completed_event_id IS NOT NULL"),
     ("notification_log_recipient", "notification_log", "(recipient, source_event_id DESC)", ""),
