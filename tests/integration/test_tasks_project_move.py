@@ -193,3 +193,27 @@ class ProjectMoveTest(service.BackendTestCase):
         self.addCleanup(board.doCleanups)
         app = board.app(portal_reader=True, project_admin_subject=board.provider.people["Sam"]["sub"])
         replay_move(self, board, app, lambda: closing(board.connect()))
+
+    def test_project_number_requires_the_full_unique_key(self):
+        board = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        board.app(portal_reader=True)
+        with closing(board.connect()) as db, write(db):
+            db.execute("DROP INDEX task_project_number")
+            db.execute("CREATE INDEX task_project_number ON tasks (project_prefix, project_number)")
+        for policy in ("validate-only", "auto"):
+            with self.assertRaisesRegex(ValueError, "task_project_number"):
+                board.app(portal_reader=True, schema_startup=policy)
+        with closing(board.connect()) as db, write(db):
+            db.execute("DROP INDEX task_project_number")
+        with self.assertRaisesRegex(ValueError, "task_project_number"):
+            board.app(portal_reader=True, schema_startup="validate-only")
+        if self.postgres_dsn:
+            # Writer 1 skips project setup, so it cannot repair the missing key.
+            with self.assertRaisesRegex(ValueError, "task_project_number"):
+                board.app(portal_reader=True)
+            with closing(board.connect()) as db, write(db):
+                db.execute("CREATE UNIQUE INDEX task_project_number ON tasks (project_prefix, project_number)")
+        board.app(portal_reader=True)
+        board.app(portal_reader=True, schema_startup="validate-only")
