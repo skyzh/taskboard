@@ -31,10 +31,10 @@ jobs:
         shell: bash
         run: |
           sha256sum --check --strict <<'SUMS'
-          ba169b04646dba42c4ee502445a6a9a326f31ba0c9519fd67d034cf524ce48d1  journal_reader.py
-          3028e4cab7fe7905ba23e5ee61440e035eef484187157320bf37db581def9e7d  report_check.py
-          bd3113ac4ca5dce6961d7c0f255dffb4f3e8224468f4754d6ce4090b229767db  supervisor.py
-          36ed2114ce4f80741a1b6539240e07f8fd18bfbcfaaf975ff81e7cf996d57cff  test_journal_reader.py
+          50001205bab4932f535326c5b57a96e2ca0a272d27a3ab03d46895817285a067  journal_reader.py
+          067088829ff5b6bd23b84105714f3c2feef8ed5db7f2e22e102926b7a356bdd6  report_check.py
+          4490081e06c89eac9e47f6082176ca7c17709471bbd630c8ab9bfd5996be91a6  supervisor.py
+          d691014aba48666ed7ec13b8217a47fa0b88ae9a719993f17eaee9553b708d95  test_journal_reader.py
           c92af9cd79aacb1472b44a111532204ca28cf032011b5b49bb0a7ba40b296076  test_report_check.py
           5b3e0dc03979a87ba93510403d8cd4ccd46956676584d6c35d1a67bec52f403b  test_supervisor.py
           SUMS

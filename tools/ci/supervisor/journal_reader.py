@@ -34,7 +34,7 @@ def fingerprint(value):
 def manager_identity(call):
     def query(method, name, kind):
         result = call(["busctl", "--user", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus",
-                       "org.freedesktop.DBus", method, "s", name], optional=True)
+                       "org.freedesktop.DBus", method, "s", name], stage="bus-identity", optional=True)
         prefix, _, value = result.strip().partition(" ")
         if prefix != kind:
             raise Unsupported("manager identity unverified")

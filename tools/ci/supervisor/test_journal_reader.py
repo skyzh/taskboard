@@ -272,7 +272,7 @@ class JournalTests(unittest.TestCase):
         manager.absent = Mock(side_effect=[False, True])
         manager.ctl = Mock()
         manager.cleanup()
-        manager.ctl.assert_called_once_with("stop", manager.unit)
+        manager.ctl.assert_called_once_with("stop", manager.unit, stage="cleanup")
         self.assertTrue(manager.forced_cleanup)
 
     def test_filters_and_capacity(self):
@@ -327,3 +327,99 @@ class WrapperJournalTests(unittest.TestCase):
                                       collected=True, invocations=rows, journal=bad))
                 with self.assertRaises(j.Failure):
                     report_check.check(raw, 0, start_ns=0, end_ns=56000000000)
+
+
+class DiagnosticTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(s.sys, "platform", "linux"))
+        self.enterContext(patch.object(s.os, "geteuid", return_value=1000))
+        self.enterContext(patch.dict(s.os.environ, GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted"))
+        self.enterContext(patch.object(s.signal, "alarm"))
+        self.enterContext(patch.object(s.signal, "signal"))
+        self.enterContext(patch.object(subprocess, "Popen", side_effect=AssertionError("offline only")))
+        self.run_command = self.enterContext(patch.object(subprocess, "run", side_effect=AssertionError("offline only")))
+        self.which = self.enterContext(patch.object(s.shutil, "which", return_value="fixture"))
+
+    def check_case(self, reason, *, code=77, args=None, forced=False):
+        with redirect_stdout(io.StringIO()) as output:
+            actual = s.main(["--disposable-hosted-runner"] if args is None else args)
+        self.assertEqual(actual, code)
+        expected = dict(status="unsupported" if code == 77 else "fail", reason=reason, forced_cleanup=forced)
+        raw = output.getvalue()
+        self.assertEqual(json.loads(raw), expected)
+        self.assertEqual(report_check.check(raw, code), expected)
+        return actual, raw
+
+    def test_runner_and_utility_guards(self):
+        with patch.object(s, "exercise", side_effect=AssertionError("unexpected exercise")):
+            self.check_case("runner.mode", args=["private fixture"])
+            with patch.object(s.sys, "platform", "private fixture"):
+                self.check_case("runner.platform")
+            with patch.object(s.os, "geteuid", return_value=0):
+                self.check_case("runner.root")
+            for key, reason in (("GITHUB_ACTIONS", "runner.actions"), ("RUNNER_ENVIRONMENT", "runner.hosted")):
+                with patch.dict(s.os.environ, {key: "private fixture"}):
+                    self.check_case(reason)
+            for missing in ("systemctl", "systemd-run", "journalctl", "busctl"):
+                self.which.side_effect = lambda name: None if name == missing else "fixture"
+                self.check_case("missing." + missing)
+        self.run_command.assert_not_called()
+
+    def test_command_categories(self):
+        def relaunch(root, manager):
+            manager.started = True
+            manager.launch(s.seed(root))
+
+        for stage, action in (
+            ("version", lambda root, m: m.preflight()),
+            ("list-units", lambda root, m: m.absent()),
+            ("list-jobs", lambda root, m: m.absent()),
+            ("bus-identity", lambda root, m: j.manager_identity(m.call)),
+            ("launch", lambda root, m: m.launch(s.seed(root))),
+            ("attest", lambda root, m: m.attest({"pid": 1, "invocation": "fixture"})),
+            ("exit-state", lambda root, m: m.exit_state()),
+            ("relaunch", relaunch),
+        ):
+            for cause in ("unavailable", "timeout", "nonzero"):
+                def command(argv, **kwargs):
+                    if stage == "list-jobs" and argv[2] == "list-units":
+                        return subprocess.CompletedProcess([], 0, "")
+                    if cause == "unavailable":
+                        raise OSError("private fixture")
+                    if cause == "timeout":
+                        raise subprocess.TimeoutExpired("private fixture", 6)
+                    return subprocess.CompletedProcess([], 1, "private fixture", "private fixture")
+
+                self.run_command.side_effect = command
+                with self.subTest(stage=stage, cause=cause), patch.object(s, "exercise", action):
+                    code = 1 if (stage, cause) == ("relaunch", "nonzero") else 77
+                    self.check_case(stage + "." + cause, code=code)
+
+    def test_missing_evidence(self):
+        def attest(root, manager):
+            with patch.object(manager, "ctl", return_value=""):
+                manager.attest({"pid": 1, "invocation": "fixture"})
+
+        def rows(root, manager):
+            s.validate([{"invocation": ""}] * 5, {})
+
+        with patch.object(s, "exercise", attest):
+            self.check_case("attest.missing-id")
+        with patch.object(s, "exercise", rows):
+            self.check_case("rows.missing-id")
+
+    def test_cleanup_overrides_unsupported(self):
+        with (patch.object(s.Manager, "preflight"), patch.object(s.Manager, "absent", return_value=False),
+              patch.object(s.Manager, "observe", side_effect=j.Unsupported("bus-identity.timeout"))):
+            self.run_command.side_effect = OSError("private fixture")
+            self.check_case("cleanup could not be verified", code=1, forced=True)
+
+    def test_unknown_and_mismatched_categories(self):
+        for code, error, wrong in ((77, j.Unsupported, "relaunch.nonzero"), (1, j.Failure, "launch.nonzero")):
+            status = "unsupported" if code == 77 else "fail"
+            for reason in (wrong, "version.missing-id", "runner.timeout", "missing.private",
+                           "launch.timeout\nprivate fixture", "private fixture"):
+                with self.subTest(reason=reason), patch.object(s, "exercise", side_effect=error(reason)):
+                    self.check_case("other probe " + status, code=code)
+                    raw = json.dumps(dict(status=status, reason=reason, forced_cleanup=False))
+                    self.assertEqual(report_check.check(raw, code)["reason"], "other probe " + status)
