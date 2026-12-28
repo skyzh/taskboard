@@ -12,6 +12,7 @@ KINDS = ("related_to", "supported_by", "originated_from", "part_of", "depends_on
 CONTRIBUTION = "contributes_to"
 FIELDS = {"target_id", "relationship_id", "kind"}
 SOURCE_INDEX = "CREATE INDEX IF NOT EXISTS task_relationships_source ON task_relationships (source)"
+TARGET_INDEX = "CREATE INDEX IF NOT EXISTS task_relationships_target ON task_relationships (target)"
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS task_relationships (
         id INTEGER PRIMARY KEY,
@@ -25,7 +26,7 @@ SCHEMA = (
         (CASE WHEN source < target THEN target ELSE source END)
     )""",
     SOURCE_INDEX,
-    "CREATE INDEX IF NOT EXISTS task_relationships_target ON task_relationships (target)",
+    TARGET_INDEX,
 )
 
 
@@ -57,7 +58,7 @@ class Endpoint:
 
 def ensure_schema(db, *, versioned=False):
     for statement in SCHEMA:
-        if versioned and statement == SOURCE_INDEX:
+        if versioned and statement in (SOURCE_INDEX, TARGET_INDEX):
             continue
         db.execute(statement)
 

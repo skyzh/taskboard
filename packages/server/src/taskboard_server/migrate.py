@@ -668,6 +668,7 @@ def install_retirements(connection):
 
 LEDGER_INDEXES = (
     ("task_relationships_source", "task_relationships", "(source)", ""),
+    ("task_relationships_target", "task_relationships", "(target)", ""),
     ("extension_notifications_recipient", "extension_notifications", "(recipient, event_id)", ""),
     ("goal_outcomes_project", "goal_outcomes", "(project, goal_id)", ""),
     ("goal_outcome_runs_completion", "goal_outcome_runs", "(completed_event_id)", "completed_event_id IS NOT NULL"),
