@@ -4,6 +4,7 @@ from copy import deepcopy
 import io
 import json
 from pathlib import Path
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -16,7 +17,7 @@ from test_report_check import wrapper_rows
 from test_supervisor import Fixture, proof
 
 
-IDENTITY = (":1.12", "1000", "42", "a"*32)
+IDENTITY = (":1.12", "1000", "42", "a"*32, "b"*32)
 
 
 def record(n, result="exit-code", **changes):
@@ -30,6 +31,14 @@ FIRST = record(1)
 LAST = record(5, "start-limit-hit")
 WARNING = record(5, "exit-code", CODE_FUNC="unit_test_start_limit",
                  MESSAGE="fixture.service: Start request repeated too quickly.")
+
+
+BUS_REPLIES = ['s "' + "b"*32 + '"', 's ":1.12"', "u 1000", "u 42", 's ":1.12"']
+read_text = Path.read_text
+
+
+def fixture_boot(path, *args, **kwargs):
+    return "a"*32 if path.name == "boot_id" else read_text(path, *args, **kwargs)
 
 
 class JournalTests(unittest.TestCase):
@@ -54,7 +63,7 @@ class JournalTests(unittest.TestCase):
         self.process.stdout.read.return_value = None
         self.spawn = self.enterContext(patch.object(j.subprocess, "Popen", return_value=self.process))
 
-    def run_case(self, data=FIRST+LAST, exercise=s.exercise):
+    def run_case(self, data=FIRST+LAST, exercise=s.exercise, pause=lambda _: None):
         # Start the reader before manager.launch. Deliver bytes after the fifth row.
         live = iter([None, None, None, data, None, None])
 
@@ -73,7 +82,7 @@ class JournalTests(unittest.TestCase):
         self.process.stdout.read.side_effect = stdout
         self.process.stderr.read.side_effect = stderr
         try:
-            return exercise(self.root, self.manager, self.manager.wait, lambda _: None, lambda _: True)
+            return exercise(self.root, self.manager, self.manager.wait, pause, lambda _: True)
         finally:
             if self.process.poll.return_value is None:
                 self.process.terminate.assert_called_once()
@@ -82,10 +91,10 @@ class JournalTests(unittest.TestCase):
             self.process.stderr.close.assert_called_once()
             self.assertTrue(self.manager.cleaned)
 
-    def shutdown_case(self, code, reason=None):
+    def shutdown_case(self, code, reason=None, *, launches=None, pause=lambda _: None):
         # Use the actual probe serializer and the hosted step validator.
         def replay(root, manager):
-            return self.run_case()
+            return self.run_case(pause=pause)
 
         with (patch.object(s.sys, "platform", "linux"), patch.object(s.os, "geteuid", return_value=1000),
               patch.dict(s.os.environ, GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted"),
@@ -97,7 +106,7 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(actual, code, raw)
         checked = report_check.check(raw, actual, start_ns=4000000000, end_ns=56000000000)
         self.assertEqual(checked.get("reason"), reason)
-        self.assertEqual(len(self.manager.commands), 1 if code else 2)
+        self.assertEqual(len(self.manager.commands), launches or (1 if code else 2))
         self.assertNotIn("private fixture", raw)
         return actual, raw
 
@@ -223,8 +232,36 @@ class JournalTests(unittest.TestCase):
 
     def test_manager_replaced(self):
         self.identity.side_effect = [IDENTITY, (":1.99", *IDENTITY[1:])]
-        with self.assertRaisesRegex(j.Unsupported, "discontinuous"):
-            self.run_case()
+        self.shutdown_case(77, "post-drain.owner.changed")
+
+    def test_bus_failure_before_reader(self):
+        self.identity.side_effect = j.Unsupported("preflight.owner.no-owner")
+        with self.assertRaisesRegex(j.Unsupported, "preflight.owner.no-owner"):
+            s.exercise(self.root, self.manager, self.manager.wait, lambda _: None, lambda _: True)
+        self.spawn.assert_not_called()
+        self.assertFalse(self.manager.commands)
+        self.assertTrue(self.manager.cleaned)
+
+    def test_bus_missing_after_drain(self):
+        self.identity.side_effect = [IDENTITY, j.Unsupported("post-drain.bus.missing")]
+        self.shutdown_case(77, "post-drain.bus.missing")
+        self.assertFalse(self.tail or self.diagnostics)
+
+    def test_broker_replaced(self):
+        self.identity.side_effect = [IDENTITY, (*IDENTITY[:-1], "c"*32)]
+        self.shutdown_case(77, "post-drain.broker.changed")
+
+    def test_pid_replaced(self):
+        self.identity.side_effect = [IDENTITY, (*IDENTITY[:2], "43", *IDENTITY[3:])]
+        self.shutdown_case(77, "post-drain.pid.changed")
+
+    def test_boot_replaced(self):
+        self.identity.side_effect = [IDENTITY, (*IDENTITY[:3], "c"*32, IDENTITY[-1])]
+        self.shutdown_case(77, "post-drain.boot.changed")
+
+    def test_uid_replaced(self):
+        self.identity.side_effect = [IDENTITY, (IDENTITY[0], "1001", *IDENTITY[2:])]
+        self.shutdown_case(77, "post-drain.uid.changed")
 
     def test_wrong_invocation(self):
         with self.assertRaisesRegex(j.Failure, "unrelated"):
@@ -287,14 +324,78 @@ class JournalTests(unittest.TestCase):
         with self.assertRaisesRegex(j.Unsupported, "discontinuous"):
             reader.pump()
 
+    def test_quiet_interval_replaced(self):
+        def switch(seconds):
+            self.assertEqual(seconds, 6)
+            self.assertEqual(self.identity.call_count, 2)
+            self.identity.return_value = (":1.22", "1000", "77", IDENTITY[3], "c"*32)
+
+        self.shutdown_case(77, "pre-relaunch.owner.changed", pause=switch)
+        self.assertEqual(self.manager.attested, [1001])
+
+    def test_recovery_replaced(self):
+        exit_state = self.manager.exit_state
+
+        def switch():
+            self.assertEqual(self.identity.call_count, 3)
+            self.identity.return_value = (*IDENTITY[:-1], "c"*32)
+            return exit_state()
+
+        self.manager.exit_state = switch
+        self.shutdown_case(77, "post-recovery.broker.changed", launches=2)
+        self.assertEqual(self.manager.attested, [1001, 1006])
+
+    def test_shutdown_final_verification_failed(self):
+        reason = "post-recovery.owner-recheck.timeout"
+        self.identity.side_effect = [IDENTITY]*3 + [j.Unsupported(reason)]
+        self.shutdown_case(77, reason, launches=2)
+
+    def test_shutdown_cleanup_overrides_final_verification(self):
+        self.identity.side_effect = [IDENTITY]*3 + [j.Unsupported("post-recovery.bus.missing")]
+
+        def cleanup():
+            self.manager.cleaned = True
+            self.manager.forced_cleanup = True
+            raise OSError("private fixture")
+
+        self.manager.cleanup = cleanup
+        _, raw = self.shutdown_case(1, "cleanup could not be verified", launches=2)
+        self.assertTrue(json.loads(raw)["forced_cleanup"])
+
     def test_bus_identity(self):
-        with patch.object(j.os, "getuid", return_value=1000), patch.object(Path, "read_text", return_value="a"*32):
-            def query(uid="1000", owner=":1.12"):
-                return Mock(side_effect=['s ":1.12"', "u "+uid, "u 42", f's "{owner}"'])
-            self.assertEqual(self.identity_original(query()), IDENTITY)
-            for call in (query(uid="2"), query(owner=":1.13")):
-                with self.assertRaises(j.Unsupported):
-                    self.identity_original(call)
+        # Exercise the real parser at all four observation boundaries.
+        def snapshot(call, phase):
+            if phase == "post-drain":
+                self.process.wait.assert_called_once()
+                self.assertFalse(self.tail or self.diagnostics)
+                self.assertEqual(len(self.manager.commands), 1)
+            if phase == "pre-relaunch":
+                self.assertEqual(self.manager.count, 5)
+                self.assertEqual(s.checks(self.root), self.manager.expected)
+            if phase == "post-recovery":
+                self.assertEqual(self.manager.attested, [1001, 1006])
+                self.assertTrue((self.root / "finish").exists())
+            return self.identity_original(call, phase)
+
+        self.identity.side_effect = snapshot
+        self.manager.call.side_effect = [*BUS_REPLIES, "42"] * 4
+        with (patch.object(j.os, "getuid", return_value=1000), patch.object(j, "user_bus", return_value="fixture"),
+              patch.object(Path, "read_text", autospec=True, side_effect=fixture_boot)):
+            self.shutdown_case(0)
+        calls = self.manager.call.call_args_list
+        self.assertEqual([item.args[1] for item in self.identity.call_args_list],
+                         ["preflight", "post-drain", "pre-relaunch", "post-recovery"])
+        for index, phase in enumerate(j.PHASES):
+            offset = 6 * index
+            queries = calls[offset:offset+5]
+            self.assertEqual([item.kwargs["stage"] for item in queries],
+                             [phase + "." + key for key in j.QUERIES])
+            self.assertEqual([item.args[0][6] for item in queries],
+                             ["GetId", "GetNameOwner", "GetConnectionUnixUser",
+                              "GetConnectionUnixProcessID", "GetNameOwner"])
+            self.assertEqual(len(queries[0].args[0]), 7)
+            self.assertTrue(all(item.args[0][1] == "--address=fixture" for item in queries))
+            self.assertEqual([item.args[0][-1] for item in queries[2:4]], [":1.12", ":1.12"])
 
     identity_original = staticmethod(j.manager_identity)
 
@@ -374,7 +475,7 @@ class DiagnosticTests(unittest.TestCase):
             ("version", lambda root, m: m.preflight()),
             ("list-units", lambda root, m: m.absent()),
             ("list-jobs", lambda root, m: m.absent()),
-            ("bus-identity", lambda root, m: j.manager_identity(m.call)),
+            ("preflight.broker", lambda root, m: j.manager_identity(m.call, "preflight")),
             ("launch", lambda root, m: m.launch(s.seed(root))),
             ("attest", lambda root, m: m.attest({"pid": 1, "invocation": "fixture"})),
             ("exit-state", lambda root, m: m.exit_state()),
@@ -391,7 +492,8 @@ class DiagnosticTests(unittest.TestCase):
                     return subprocess.CompletedProcess([], 1, "private fixture", "private fixture")
 
                 self.run_command.side_effect = command
-                with self.subTest(stage=stage, cause=cause), patch.object(s, "exercise", action):
+                with (self.subTest(stage=stage, cause=cause), patch.object(s, "exercise", action),
+                      patch.object(j, "user_bus", return_value="fixture")):
                     code = 1 if (stage, cause) == ("relaunch", "nonzero") else 77
                     self.check_case(stage + "." + cause, code=code)
 
@@ -410,7 +512,7 @@ class DiagnosticTests(unittest.TestCase):
 
     def test_cleanup_overrides_unsupported(self):
         with (patch.object(s.Manager, "preflight"), patch.object(s.Manager, "absent", return_value=False),
-              patch.object(s.Manager, "observe", side_effect=j.Unsupported("bus-identity.timeout"))):
+              patch.object(s.Manager, "observe", side_effect=j.Unsupported("preflight.broker.timeout"))):
             self.run_command.side_effect = OSError("private fixture")
             self.check_case("cleanup could not be verified", code=1, forced=True)
 
@@ -418,8 +520,95 @@ class DiagnosticTests(unittest.TestCase):
         for code, error, wrong in ((77, j.Unsupported, "relaunch.nonzero"), (1, j.Failure, "launch.nonzero")):
             status = "unsupported" if code == 77 else "fail"
             for reason in (wrong, "version.missing-id", "runner.timeout", "missing.private",
+                           "preflight.uid.no-owner", "post-drain.owner.denied private fixture",
+                           "preflight.broker.changed", "bus-identity.nonzero",
                            "launch.timeout\nprivate fixture", "private fixture"):
                 with self.subTest(reason=reason), patch.object(s, "exercise", side_effect=error(reason)):
                     self.check_case("other probe " + status, code=code)
                     raw = json.dumps(dict(status=status, reason=reason, forced_cleanup=False))
                     self.assertEqual(report_check.check(raw, code)["reason"], "other probe " + status)
+
+    def test_runtime_and_bus(self):
+        directory = Mock(st_uid=1000, st_mode=stat.S_IFDIR | 0o700)
+        socket = Mock(st_uid=1000, st_mode=stat.S_IFSOCK | 0o600)
+        with (patch.object(j.os, "getuid", return_value=1000),
+              patch.dict(j.os.environ, XDG_RUNTIME_DIR="/run/user/1000", DBUS_SESSION_BUS_ADDRESS="private fixture")):
+            with patch.object(Path, "lstat", side_effect=[directory, socket]):
+                self.assertEqual(j.user_bus("preflight"), "unix:path=/run/user/1000/bus")
+            for phase in j.PHASES:
+                for cause, replies in (
+                    ("runtime.missing", [FileNotFoundError()]),
+                    ("runtime.invalid", [Mock(st_uid=1001, st_mode=directory.st_mode)]),
+                    ("runtime.invalid", [Mock(st_uid=1000, st_mode=stat.S_IFDIR | 0o755)]),
+                    ("bus.missing", [directory, FileNotFoundError()]),
+                    ("bus.invalid", [directory, Mock(st_uid=1001, st_mode=socket.st_mode)]),
+                    ("bus.invalid", [directory, Mock(st_uid=1000, st_mode=stat.S_IFLNK)]),
+                ):
+                    def check(root, manager):
+                        with patch.object(Path, "lstat", side_effect=replies):
+                            j.manager_identity(manager.call, phase)
+
+                    with self.subTest(phase=phase, cause=cause), patch.object(s, "exercise", check):
+                        self.check_case(phase + "." + cause)
+            for path, cause in (("", "missing"), ("/private/fixture", "invalid")):
+                with patch.dict(j.os.environ, XDG_RUNTIME_DIR=path):
+                    self.check_case("preflight.runtime." + cause)
+            self.run_command.assert_not_called()
+
+    def test_bus_diagnostics(self):
+        for phase in j.PHASES:
+            def check(root, manager):
+                j.manager_identity(manager.call, phase)
+
+            with (patch.object(s, "exercise", check), patch.object(j, "user_bus", return_value="fixture"),
+                  patch.object(j.os, "getuid", return_value=1000)):
+                def reply(stdout="", stderr="", code=0):
+                    return subprocess.CompletedProcess([], code, stdout, stderr)
+
+                for index, label in enumerate(j.QUERIES):
+                    for cause, result in (
+                        ("transport", reply("", "Failed to connect to bus: private fixture", 1)),
+                        ("denied", reply("", "Call failed: Access denied", 1)),
+                        ("nonzero", reply("", "private fixture", 1)),
+                        ("nonzero", reply("", "", 1)),
+                        ("invalid", reply("private fixture")),
+                        ("unavailable", OSError("private fixture")),
+                        ("timeout", subprocess.TimeoutExpired("private fixture", 6)),
+                        ("no-owner" if label in ("owner", "owner-recheck") else "nonzero",
+                         reply("", "Call failed: org.freedesktop.DBus.Error.NameHasNoOwner", 1)),
+                    ):
+                        with self.subTest(phase=phase, label=label, cause=cause):
+                            self.run_command.side_effect = [reply(x) for x in BUS_REPLIES[:index]] + [result]
+                            self.check_case(f"{phase}.{label}.{cause}")
+                for cause, index, value in (
+                    ("uid.mismatch", 2, "u 1001"), ("pid.invalid", 3, "u 0"),
+                    ("owner-recheck.changed", 4, 's ":1.13"'), ("main-pid.mismatch", 5, "43"),
+                ):
+                    self.run_command.side_effect = [reply(x) for x in BUS_REPLIES[:index]] + [reply(value)]
+                    self.check_case(phase + "." + cause)
+                self.run_command.side_effect = [reply(x) for x in BUS_REPLIES] + [reply("42")]
+                with patch.object(Path, "read_text", return_value="private fixture"):
+                    self.check_case(phase + ".boot.invalid")
+
+    def test_unavailable_system_record_never_replaces_bus(self):
+        with (patch.object(j, "user_bus", return_value="fixture"),
+              patch.object(j.os, "getuid", return_value=1000),
+              patch.object(Path, "read_text", return_value="a"*32)):
+            call = Mock(side_effect=[*BUS_REPLIES, j.Unsupported("main-pid.nonzero")])
+            self.assertEqual(j.manager_identity(call, "preflight"), IDENTITY)
+            self.assertEqual(call.call_args.args[0], ["systemctl", "--system", "show",
+                                                      "user@1000.service", "--property=MainPID", "--value"])
+
+    def test_recovery_identity_fields(self):
+        for phase in ("pre-relaunch", "post-recovery"):
+            for index, field in enumerate(("owner", "uid", "pid", "boot", "broker")):
+                changed = list(IDENTITY)
+                changed[index] = "private fixture"
+
+                def check(root, manager):
+                    reader = j.Reader(Fixture.unit, IDENTITY)
+                    reader.check_identity(manager, phase)
+
+                with (self.subTest(phase=phase, field=field), patch.object(s, "exercise", check),
+                      patch.object(j, "manager_identity", return_value=tuple(changed))):
+                    self.check_case(f"{phase}.{field}.changed")

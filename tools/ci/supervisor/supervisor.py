@@ -27,8 +27,9 @@ INVALID = b'{"synthetic":false}\n'
 
 # Exact public reason strings only. Never include argv, host values or command output.
 UTILITIES = ("systemctl", "systemd-run", "journalctl", "busctl")
-COMMANDS = ("version", "list-units", "list-jobs", "bus-identity", "launch", "attest", "exit-state")
+COMMANDS = ("version", "list-units", "list-jobs", "launch", "attest", "exit-state")
 UNSUPPORTED = {
+    *journal_reader.BUS_REASONS,
     "runner.mode", "runner.platform", "runner.root", "runner.actions", "runner.hosted",
     *("missing." + name for name in UTILITIES),
     *(stage + "." + cause for stage in COMMANDS for cause in ("unavailable", "timeout", "nonzero")),
@@ -143,20 +144,25 @@ class Manager:
     def __init__(self, root):
         self.root = root
         self.unit = "synthetic-" + uuid.uuid4().hex + ".service"
+        self.bus_address = None
         self.started = False
         self.forced_cleanup = False
 
     def call(self, args, *, stage, optional=False):
+        env = dict(os.environ, LC_ALL="C")
+        if self.bus_address:
+            env["DBUS_SESSION_BUS_ADDRESS"] = self.bus_address
         try:
             result = subprocess.run(args, timeout=6, capture_output=True, text=True,
-                                    env=dict(os.environ, LC_ALL="C"))
+                                    env=env)
         except subprocess.TimeoutExpired:
             raise Unsupported(stage + ".timeout") from None
         except OSError:
             raise Unsupported(stage + ".unavailable") from None
         if result.returncode:
             error = Unsupported if optional else Failure
-            raise error(stage + ".nonzero")
+            cause = journal_reader.bus_error(stage, result.stderr) if args[0] == "busctl" else "nonzero"
+            raise error(stage + "." + cause)
         return result.stdout
 
     def ctl(self, *args, stage):
@@ -172,6 +178,7 @@ class Manager:
             self.ctl("list-jobs", "--no-legend", "--no-pager", stage="list-jobs").splitlines())
 
     def preflight(self):
+        self.bus_address = journal_reader.user_bus("preflight")
         self.ctl("show", "--property=Version", "--value", stage="version")
         require(self.absent(), "unit name already in use")
 
@@ -283,6 +290,7 @@ def exercise(root, manager, wait=wait_for, pause=time.sleep, gone=no_children):
         require(stores(root) == original, "store changed during exhaustion")
         (root / "policy").write_bytes(VALID)
         require(checks(root) == expected, "restore inputs differ")
+        reader.check_identity(manager, "pre-relaunch")
         manager.launch(expected)
         wait(lambda: len(read_rows(root)) >= 6, 12, "explicit recovery missing")
         rows = read_rows(root)
@@ -304,6 +312,7 @@ def exercise(root, manager, wait=wait_for, pause=time.sleep, gone=no_children):
         wait(manager.absent, 12, "recovered unit still present")
         require(gone(rows) and read_rows(root) == rows and stores(root) == original,
                 "unexpected final process, retry or store change")
+        reader.check_identity(manager, "post-recovery")
         rows[-1]["manager_exit"] = proof
         return rows
     finally:

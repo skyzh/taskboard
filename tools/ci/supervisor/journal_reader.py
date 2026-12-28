@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import stat
 import subprocess
 import time
 import uuid
@@ -31,31 +32,97 @@ def fingerprint(value):
     return sha256(value.encode()).hexdigest()
 
 
-def manager_identity(call):
-    def query(method, name, kind):
-        result = call(["busctl", "--user", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus",
-                       "org.freedesktop.DBus", method, "s", name], stage="bus-identity", optional=True)
-        prefix, _, value = result.strip().partition(" ")
-        if prefix != kind:
-            raise Unsupported("manager identity unverified")
-        return value
+PHASES = ("preflight", "post-drain", "pre-relaunch", "post-recovery")
+QUERIES = ("broker", "owner", "uid", "pid", "owner-recheck")
+FIELDS = ("owner", "uid", "pid", "boot", "broker")
+BUS_REASONS = {
+    *(f"{phase}.{query}.{cause}" for phase in PHASES for query in QUERIES
+      for cause in ("unavailable", "timeout", "transport", "denied", "nonzero", "invalid")),
+    *(f"{phase}.{query}.no-owner" for phase in PHASES for query in ("owner", "owner-recheck")),
+    *(f"{phase}.{cause}" for phase in PHASES
+      for cause in ("runtime.missing", "runtime.invalid", "bus.missing", "bus.invalid",
+                    "owner-recheck.changed", "uid.mismatch", "main-pid.mismatch", "boot.invalid")),
+    *(f"{phase}.{field}.changed" for phase in PHASES[1:] for field in FIELDS),
+}
 
-    def owner():
-        name = query("GetNameOwner", "org.freedesktop.systemd1", "s")
-        if not re.fullmatch(r'":[0-9]+\.[0-9]+"', name):
-            raise Unsupported("manager owner unverified")
-        return name[1:-1]
 
-    name = owner()
-    uid = query("GetConnectionUnixUser", name, "u")
-    pid = query("GetConnectionUnixProcessID", name, "u")
-    if uid != str(os.getuid()) or not re.fullmatch("[1-9][0-9]*", pid) or owner() != name:
-        raise Unsupported("manager identity unverified")
+def user_bus(phase):
+    uid = os.getuid()
+    runtime = Path("/run/user") / str(uid)
+    if not os.environ.get("XDG_RUNTIME_DIR"):
+        raise Unsupported(phase + ".runtime.missing")
+    if os.environ["XDG_RUNTIME_DIR"] != str(runtime):
+        raise Unsupported(phase + ".runtime.invalid")
+    socket = runtime / "bus"
+    for label, path in (("runtime", runtime), ("bus", socket)):
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            raise Unsupported(f"{phase}.{label}.missing") from None
+        except OSError:
+            raise Unsupported(f"{phase}.{label}.invalid") from None
+        valid = (stat.S_ISDIR(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o700
+                 if label == "runtime" else stat.S_ISSOCK(info.st_mode))
+        if not valid or info.st_uid != uid:
+            raise Unsupported(f"{phase}.{label}.invalid")
+    return "unix:path=" + str(socket)
+
+
+def bus_error(stage, diagnostic):
+    # Only classify explicit, known C-locale diagnostics. Silence proves nothing.
+    text = diagnostic.strip()
+    if text in ("Call failed: Access denied", "Call failed: Permission denied",
+                "Failed to connect to bus: Permission denied"):
+        return "denied"
+    if text.startswith("Failed to connect to bus: "):
+        return "transport"
+    if stage.endswith((".owner", ".owner-recheck")) and text in (
+        "Call failed: org.freedesktop.DBus.Error.NameHasNoOwner",
+        "Call failed: Could not get owner of name 'org.freedesktop.systemd1': no such name",
+    ):
+        return "no-owner"
+    return "nonzero"
+
+
+def manager_identity(call, phase):
+    address = user_bus(phase)
+
+    def query(label, method, pattern, *args):
+        stage = phase + "." + label
+        raw = call(["busctl", "--address=" + address, "call", "org.freedesktop.DBus",
+                    "/org/freedesktop/DBus", "org.freedesktop.DBus", method, *args],
+                   stage=stage, optional=True)
+        match = re.fullmatch(pattern, raw.strip())
+        if not match:
+            raise Unsupported(stage + ".invalid")
+        return match[1]
+
+    def owner(label):
+        return query(label, "GetNameOwner", r's "(:[0-9]+\.[0-9]+)"', "s", "org.freedesktop.systemd1")
+
+    broker = query("broker", "GetId", r's "([0-9a-f]{32})"')
+    name = owner("owner")
+    uid = query("uid", "GetConnectionUnixUser", r"u ([0-9]+)", "s", name)
+    if uid != str(os.getuid()):
+        raise Unsupported(phase + ".uid.mismatch")
+    pid = query("pid", "GetConnectionUnixProcessID", r"u ([1-9][0-9]*)", "s", name)
+    if owner("owner-recheck") != name:
+        raise Unsupported(phase + ".owner-recheck.changed")
+    # A system manager record is corroboration only, never a fallback for the bus.
+    try:
+        main_pid = call(["systemctl", "--system", "show", "user@" + uid + ".service",
+                         "--property=MainPID", "--value"], stage="main-pid", optional=True)
+    except Unsupported as exc:
+        if str(exc) not in ("main-pid.nonzero", "main-pid.timeout", "main-pid.unavailable"):
+            raise
+    else:
+        if main_pid.strip() != pid:
+            raise Unsupported(phase + ".main-pid.mismatch")
     try:
         boot = uuid.UUID(Path("/proc/sys/kernel/random/boot_id").read_text().strip()).hex
     except (OSError, ValueError):
-        raise Unsupported("boot identity unverified") from None
-    return name, uid, pid, boot
+        raise Unsupported(phase + ".boot.invalid") from None
+    return name, uid, pid, boot, broker
 
 
 def verify(proof, rows):
@@ -85,14 +152,21 @@ class Reader:
     def __init__(self, unit, identity):
         self.unit = unit
         self.identity = identity
-        owner, uid, pid, boot = identity
+        owner, uid, pid, boot, broker = identity
         self.filters = dict(_BOOT_ID=boot, _UID=uid, _PID=pid, _COMM="systemd", USER_UNIT=unit)
-        self.scope = fingerprint(json.dumps([owner, self.filters], sort_keys=True))
+        self.scope = fingerprint(json.dumps([broker, owner, self.filters], sort_keys=True))
         self.seen = set()
         self.events = []
         self.buffer = b""
         self.total = 0
         self.last = time.monotonic_ns() // 1000
+
+    def check_identity(self, manager, phase):
+        # Compare each snapshot to the original, even after the pipes close.
+        current = manager_identity(manager.call, phase)
+        for label, before, after in zip(FIELDS, self.identity, current, strict=True):
+            if before != after:
+                raise Unsupported(f"{phase}.{label}.changed")
 
     def ingest(self, line):
         try:
@@ -244,7 +318,7 @@ def stop(proc):
 
 @contextmanager
 def follow(manager):
-    reader = Reader(manager.unit, manager_identity(manager.call))
+    reader = Reader(manager.unit, manager_identity(manager.call, "preflight"))
     args = ["journalctl", "--user", "--follow", "--no-tail", "--no-pager", "--output=json",
             "--since=@" + str(int(time.time())), "--output-fields=" +
             ",".join([*reader.filters, "UNIT_RESULT", "USER_INVOCATION_ID", "CODE_FUNC", "MESSAGE"]),
@@ -274,8 +348,9 @@ def follow(manager):
         # The writer is reaped. A blocked writer that needed a kill already
         # failed above. Never accept would-block as EOF on either pipe.
         reader.drain(time.monotonic() + 2)
-        if not expected_stop or manager_identity(manager.call) != reader.identity:
+        if not expected_stop:
             raise Unsupported("journal discontinuous")
+        reader.check_identity(manager, "post-drain")
         if missing:
             raise missing
         if not reader.validate_events(reader.rows):
