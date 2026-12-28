@@ -5,6 +5,7 @@ import json
 from urllib.parse import urlencode
 
 from taskboard_server import goal_work
+from taskboard_server.migrations import relationship_pair
 
 
 KINDS = ("related_to", "supported_by", "originated_from", "part_of", "depends_on")
@@ -21,10 +22,7 @@ SCHEMA = (
         kind TEXT NOT NULL CHECK (kind IN ('related_to', 'supported_by')),
         CHECK (source <> target)
     )""",
-    """CREATE UNIQUE INDEX IF NOT EXISTS task_relationships_pair ON task_relationships (
-        (CASE WHEN source < target THEN source ELSE target END),
-        (CASE WHEN source < target THEN target ELSE source END)
-    )""",
+    relationship_pair.PAIR_INDEX,
     SOURCE_INDEX,
     TARGET_INDEX,
 )
@@ -57,9 +55,7 @@ class Endpoint:
 
 
 def ensure_schema(db, *, versioned=False):
-    for statement in SCHEMA:
-        if versioned and statement in (SOURCE_INDEX, TARGET_INDEX):
-            continue
+    for statement in SCHEMA[:1] if versioned else SCHEMA:
         db.execute(statement)
 
 

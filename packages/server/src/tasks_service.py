@@ -117,7 +117,7 @@ from taskboard_client.connection import exact_person_id
 from taskboard_client.wake_text import INBOX_BATCH_GUIDANCE
 from taskboard_server.login import BrowserLogin, external_issuer
 from taskboard_server.migrations.ask_rechecks import RECHECK_TABLES
-from taskboard_server.migrations import admin_grants, owner_grants, assignee_watches, attachment_storage as attachment_schema, browser_push as push_schema, checklist, notification_preferences, publishing_instructions, review_receipts, rollout_storage
+from taskboard_server.migrations import relationship_pair, admin_grants, owner_grants, assignee_watches, attachment_storage as attachment_schema, browser_push as push_schema, checklist, notification_preferences, publishing_instructions, review_receipts, rollout_storage
 from taskboard_server.migrations.decision_reminders import DECISION_REMINDER_SCHEMA
 from taskboard_server.migrations.merge_queue import CREATE_QUEUE
 from taskboard_server.migrations.source_storage import INTAKE_ERRORS
@@ -290,6 +290,7 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
     with startup_phase(timing, "ledger_schema"):
         ledger.ensure_schema(db, seed_legacy_project=legacy_preview and initial_project is None, versioned=True)
     relationships.ensure_schema(db, versioned=True)
+    relationship_pair.install(db)
     projects.bootstrap(db, initial_project, required=require_initial)
     if marketplace:
         db.execute("INSERT INTO board_settings VALUES ('marketplace_server_id', ?) ON CONFLICT (key) DO NOTHING", (server_id,))
@@ -376,6 +377,7 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         db.execute(unified_inbox.WATCHED_DEFERRALS)
         decision_edits.ensure_schema(db)
         relationships.ensure_schema(db, versioned=True)
+        relationship_pair.install(db)
         projects.bootstrap(db, initial_project, required=require_initial)
         tasks_recurring.ensure_project_binding(db)
         projects.ensure_alias_schema(db)
