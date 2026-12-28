@@ -1,6 +1,8 @@
 """Replay an authorized move through the signed board and past ticket links."""
 
 from contextlib import closing
+import sqlite3
+from unittest.mock import patch
 
 import test_tasks_service as service
 import tasks_core as ledger
@@ -187,6 +189,29 @@ def replay_move(test, board, app, open_board):
 
 
 class ProjectMoveTest(service.BackendTestCase):
+    def test_project_number_installer_runs_between_seed_and_aliases(self):
+        from taskboard_server.migrations import project_numbers
+
+        install = project_numbers.install
+        for versioned in (False, True):
+            with self.subTest(versioned=versioned), closing(sqlite3.connect(":memory:")) as db:
+                db.row_factory = sqlite3.Row
+                db.execute("CREATE TABLE tasks (id INTEGER PRIMARY KEY)")
+
+                def checked_install(connection):
+                    self.assertEqual(connection.execute("SELECT prefix FROM projects").fetchone()[0], "T")
+                    self.assertIsNone(connection.execute(
+                        "SELECT name FROM sqlite_schema WHERE name IN ('task_project_number', 'task_project_aliases')"
+                    ).fetchone())
+                    install(connection)
+
+                with patch.object(project_numbers, "install", side_effect=checked_install) as installer:
+                    projects.ensure_schema(db, versioned=versioned)
+                    installer.assert_called_once_with(db)
+                self.assertEqual([row[2] for row in db.execute("PRAGMA index_info(task_project_number)")],
+                                 ["project_prefix", "project_number"])
+                self.assertIsNotNone(db.execute("SELECT 1 FROM sqlite_schema WHERE name='task_project_aliases'").fetchone())
+
     def test_signed_project_move(self):
         board = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         board.setUp()

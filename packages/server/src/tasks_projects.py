@@ -9,7 +9,7 @@ from uuid import UUID
 import tasks_ring1 as ring1
 import tasks_storage
 from taskboard_server import storage_schema
-from taskboard_server.migrations import owner_grants
+from taskboard_server.migrations import owner_grants, project_numbers
 
 from taskboard_client.references import DEFAULT, MAX_ID, identifier, prefix
 
@@ -211,9 +211,7 @@ def ensure_schema(db, *, seed_legacy=True, versioned=False):
         seed_legacy or db.execute("SELECT 1 FROM tasks WHERE project_prefix = ? LIMIT 1", (DEFAULT,)).fetchone()
     ):
         db.execute("INSERT INTO projects VALUES (?, ?, NULL)", (DEFAULT, DEFAULT_TITLE))
-    db.execute(
-        "CREATE UNIQUE INDEX IF NOT EXISTS task_project_number ON tasks (project_prefix, project_number)"
-    )
+    project_numbers.install(db)
     ensure_alias_schema(db)
 
 
