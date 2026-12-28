@@ -123,6 +123,81 @@ def wake_member_layout(db, expected, *, locked, need):
     return sqlite, cols, links, identity
 
 
+def notification_layout(connection, schema, *, phase, require):
+    """Verify the notification table and return its catalog change marker."""
+    db = connection.connection.driver_connection
+    if connection.dialect.name == "sqlite":
+        _sqlite_notification_layout(db, require)
+        return db.execute("PRAGMA main.schema_version").fetchone()[0]
+    if phase in ("before", "locked"):
+        require(db.execute("SHOW transaction_isolation").fetchone()[0] == "read committed",
+                "writer needs read committed")
+    return _postgres_notification_layout(db, schema, phase, require)
+
+
+def _notification_columns(db, relation, expected, require):
+    fields = db.execute("""
+        SELECT attname, format_type(atttypid,atttypmod), attnotnull,
+               attgenerated::text, attidentity::text, atthasdef
+        FROM pg_attribute WHERE attrelid=%s::regclass AND attnum>0 AND NOT attisdropped
+        ORDER BY attnum
+    """, (relation,)).fetchall()
+    require(fields == [(*field, '', '', False) for field in expected])
+
+
+def _sqlite_notification_layout(db, require):
+    from tasks_extensions import SCHEMA
+    from taskboard_server.migrations.checklist import tokens
+
+    tables = db.execute("""
+        SELECT schema, type FROM pragma_table_list WHERE name='extension_notifications' COLLATE NOCASE
+    """)
+    require([tuple(row) for row in tables] == [("main", "table")], "missing or unsupported table")
+    row = db.execute("""
+        SELECT sql FROM main.sqlite_schema
+        WHERE type='table' AND name='extension_notifications'
+    """).fetchone()
+    ddl = next(s for s in SCHEMA if 'CREATE TABLE IF NOT EXISTS extension_notifications (' in s)
+    require(row and tokens(row[0]) == tokens(ddl.replace(' IF NOT EXISTS', '')))
+
+
+def _postgres_notification_layout(db, schema, phase, require):
+    from psycopg import errors, sql
+
+    require(db.execute("SELECT current_schema()").fetchone()[0] == schema, "wrong schema")
+    if phase == "locked":
+        try:
+            db.execute(sql.SQL("LOCK TABLE {}.extension_notifications IN ACCESS SHARE MODE").format(
+                sql.Identifier(schema)
+            ))
+        except errors.UndefinedTable:
+            missing = True
+        else:
+            missing = False
+        require(not missing, "missing table")
+    row = db.execute("""
+        SELECT oid FROM pg_class WHERE oid=to_regclass('extension_notifications')
+          AND relnamespace=(SELECT oid FROM pg_namespace WHERE nspname=current_schema()) AND relkind='r'
+          AND relpersistence='p' AND NOT relispartition AND NOT relrowsecurity
+    """).fetchone()
+    require(row, "missing or unsupported table")
+    oid = row[0]
+    _notification_columns(db, oid, [('event_id', 'bigint', True), ('recipient', 'text', True)], require)
+    keys = db.execute("""
+        SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid=%s
+    """, (oid,)).fetchall()
+    require(sorted(x[0] for x in keys) == [
+        'FOREIGN KEY (event_id) REFERENCES events(id)',
+        'FOREIGN KEY (recipient) REFERENCES board_principals(ledger_key)',
+        'PRIMARY KEY (event_id)'])
+    require(db.execute("""
+        SELECT count(*) FROM pg_constraint k JOIN pg_class c ON c.oid=k.confrelid
+        WHERE k.conrelid=%s AND k.contype='f' AND k.convalidated
+          AND c.relnamespace=(SELECT oid FROM pg_namespace WHERE nspname=current_schema())
+    """, (oid,)).fetchone()[0] == 2)
+    return oid
+
+
 def retained_sqlite_layout(db):
     """Fingerprint the complete main schema, excluding physical page locations."""
     def rows(sql, *params):
