@@ -22,6 +22,7 @@ def relationship_fixture(db):
         kind TEXT NOT NULL CHECK (kind IN {kinds}), CHECK (source <> target)
     )""")
     db.execute("CREATE INDEX task_relationships_source ON task_relationships (source)")
+    db.execute("CREATE INDEX task_relationships_target ON task_relationships (target)")
     db.execute("""CREATE UNIQUE INDEX task_relationships_pair ON task_relationships (
         (CASE WHEN source < target THEN source ELSE target END),
         (CASE WHEN source < target THEN target ELSE source END)
@@ -83,12 +84,18 @@ class GoalWorkCompatibilityTest(BackendTestCase):
             self.assertEqual(check(expected), manual)
 
     def test_converted_store_requires_and_repairs_the_source_index(self):
+        self.check_index_repair("task_relationships_source")
+
+    def test_converted_store_requires_and_repairs_the_target_index(self):
+        self.check_index_repair("task_relationships_target")
+
+    def check_index_repair(self, index):
         with closing(self.board.connect()) as db, storage.write(db):
             db.execute("DROP TABLE github_release_watches")
             relationship_fixture(db)
-            db.execute("DROP INDEX task_relationships_source")
+            db.execute(f"DROP INDEX {index}")
 
-        with self.assertRaisesRegex(ValueError, "Missing task_relationships_source"):
+        with self.assertRaisesRegex(ValueError, f"Missing {index}"):
             self.restart("validate-only")
         self.restart("auto")
         self.restart("validate-only")
