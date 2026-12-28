@@ -313,6 +313,9 @@ def exercise(root, manager, wait=wait_for, pause=time.sleep, gone=no_children):
         require(gone(rows) and read_rows(root) == rows and stores(root) == original,
                 "unexpected final process, retry or store change")
         reader.check_identity(manager, "post-recovery")
+        if "warnings" in manager.evidence:
+            journal_reader.verify(manager.evidence, rows)
+            require(len(manager.evidence["binding"]["samples"]) == 5, "inconsistent manager evidence")
         rows[-1]["manager_exit"] = proof
         return rows
     finally:
@@ -356,7 +359,8 @@ def main(args):
             finally:
                 signal.alarm(0)
         require(not manager.forced_cleanup, "forced cleanup after recovery")
-        print(json.dumps(dict(status="pass", base=BASE, limit="start-limit-hit",
+        print(json.dumps(dict(status="pass", base=BASE,
+                              limit="manager-warning" if "warnings" in manager.evidence else "start-limit-hit",
                               collected=True, invocations=rows, journal=manager.evidence)))
         return 0
     except Unsupported as exc:

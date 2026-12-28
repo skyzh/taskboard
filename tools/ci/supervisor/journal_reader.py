@@ -11,6 +11,7 @@ import stat
 import subprocess
 import time
 import uuid
+import warning_model as model
 
 
 class Unsupported(Exception):
@@ -126,24 +127,61 @@ def manager_identity(call, phase):
 
 
 def verify(proof, rows):
-    """Check the same sanitized proof at collection and at the workflow boundary."""
+    """Check sanitized observations before accepting the denial."""
     def need(ok):
         if not ok:
             raise Failure("inconsistent manager evidence")
 
-    need(isinstance(proof, dict) and proof.keys() == {"scope", "control", "limit"})
+    if isinstance(proof, dict) and "warnings" in proof:
+        need(model.REVIEW is not None and proof.keys() == {"scope", "control", "warnings", "binding", "exits"})
+        manifest, pin, _ = model.REVIEW
+        binding = proof["binding"]
+        need(isinstance(binding, dict) and binding.keys() == {"manifest", "variant", "scope", "source", "samples"})
+        need(binding["manifest"] == pin == model.digest(model.canonical(manifest))
+             and binding["source"] == manifest["source"] and binding["variant"] == manifest["variant"]
+             and binding["scope"] == proof["scope"])
+        samples = binding["samples"]
+        need(isinstance(samples, list) and len(samples) in ((4, 5) if len(rows) == 6 else (2, 3)))
+        for phase, item in zip(model.PHASES, samples):
+            need(isinstance(item, dict) and item == dict(phase=phase, anchor=samples[0].get("anchor"),
+                                                       objects=manifest["objects"]))
+            need(isinstance(item["anchor"], str) and re.fullmatch("[0-9a-f]{64}", item["anchor"]))
+        need(isinstance(proof["warnings"], list) and len(proof["warnings"]) == 1)
+        proof = dict(scope=proof["scope"], control=proof["control"], limit=proof["warnings"][0], exits=proof["exits"])
+        expected = "manager-warning"
+    else:
+        need(isinstance(proof, dict) and proof.keys() == {"scope", "control", "limit", "exits"})
+        expected = "start-limit-hit"
+    exits = proof["exits"]
+    need(isinstance(exits, list) and len(exits) <= 4)
     scope = proof["scope"]
     need(isinstance(scope, str) and re.fullmatch("[0-9a-f]{64}", scope))
-    for key, index, result in (("control", 0, "exit-code"), ("limit", 4, "start-limit-hit")):
+    for key, index, result in (("control", 0, "exit-code"), ("limit", 4, expected)):
         event = proof[key]
         need(isinstance(event, dict) and event.keys() == {"scope", "invocation", "result", "us", "cursor"})
         need(event["scope"] == scope and event["invocation"] == rows[index]["invocation"]
              and event["result"] == result and type(event["us"]) is int and event["us"] > 0)
         need(isinstance(event["cursor"], str) and re.fullmatch("[0-9a-f]{64}", event["cursor"]))
-        need(event["us"] >= int(Fraction(str(rows[index]["at"])) * 10**6))
     first, last = proof["control"], proof["limit"]
     need(first["cursor"] != last["cursor"] and first["us"] < last["us"])
-    need(first["us"] < Fraction(str(rows[1]["at"])) * 10**6)
+    # Journal timestamps identify buckets. A shared bucket supplies no order.
+    starts = [int(Fraction(str(row["at"])) * 10**6) for row in rows[:5]]
+    need(starts[0] < first["us"] < starts[1] and starts[4] < last["us"])
+    cursors = {first["cursor"], last["cursor"]}
+    indices = {row["invocation"]: i for i, row in enumerate(rows[:5])}
+    previous = 0
+    for event in exits:
+        need(isinstance(event, dict) and event.keys() == first.keys())
+        need(event["scope"] == scope and event["result"] == "exit-code"
+             and isinstance(event["invocation"], str))
+        index = indices.get(event["invocation"], -1)
+        need(index > previous and type(event["us"]) is int)
+        end = starts[index + 1] if index < 4 else last["us"]
+        need(starts[index] < event["us"] < end)
+        cursor = event["cursor"]
+        need(isinstance(cursor, str) and re.fullmatch("[0-9a-f]{64}", cursor) and cursor not in cursors)
+        cursors.add(cursor)
+        previous = index
     if len(rows) == 6:
         need(last["us"] + 6_000_000 <= Fraction(str(rows[5]["at"])) * 10**6)
 
@@ -155,11 +193,23 @@ class Reader:
         owner, uid, pid, boot, broker = identity
         self.filters = dict(_BOOT_ID=boot, _UID=uid, _PID=pid, _COMM="systemd", USER_UNIT=unit)
         self.scope = fingerprint(json.dumps([broker, owner, self.filters], sort_keys=True))
+        self.review = None
+        if model.REVIEW is not None:
+            self.sample("preflight")
         self.seen = set()
         self.events = []
         self.buffer = b""
         self.total = 0
         self.last = time.monotonic_ns() // 1000
+
+    def sample(self, phase):
+        try:
+            if phase == "preflight":
+                self.review = model.Observation(self.identity, self.scope, self.unit)
+            else:
+                self.review.observe(phase)
+        except (OSError, LookupError, TypeError, ValueError, AttributeError):
+            raise Unsupported("manager identity unverified") from None
 
     def check_identity(self, manager, phase):
         # Compare each snapshot to the original, even after the pipes close.
@@ -167,6 +217,9 @@ class Reader:
         for label, before, after in zip(FIELDS, self.identity, current, strict=True):
             if before != after:
                 raise Unsupported(f"{phase}.{label}.changed")
+
+        if self.review and len(self.review.binding["samples"]) > 1:
+            self.sample(phase)
 
     def ingest(self, line):
         try:
@@ -185,12 +238,30 @@ class Reader:
             self.last = us
         except (ValueError, KeyError, TypeError, RecursionError):
             raise Unsupported("journal discontinuous") from None
+        # This stream ends before recovery. Only refusal exits and a literal
+        # denial are valid results, including bytes read during final drain.
+        present = "UNIT_RESULT" in event
         result = event.get("UNIT_RESULT")
+        if present and (type(result) is not str or result not in ("exit-code", "start-limit-hit")):
+            raise Failure("inconsistent manager evidence")
         if (event.get("CODE_FUNC") == "unit_test_start_limit"
                 and event.get("MESSAGE") in ("Start request repeated too quickly.",
                                              self.unit + ": Start request repeated too quickly.")):
-            result = "warning"
-        elif result not in ("exit-code", "start-limit-hit"):
+            if present:
+                raise Failure("inconsistent manager evidence")
+            if self.review:
+                if event["CODE_FUNC"] != self.review.function or event["MESSAGE"] != self.review.message:
+                    raise Failure("inconsistent manager evidence")
+                if any(e["result"] == "manager-warning" for e in self.events):
+                    raise Failure("duplicate manager denial")
+                self.sample("capture")
+                result = "manager-warning"
+            else:
+                result = "warning"
+        elif self.review and (event.get("CODE_FUNC") == self.review.function
+                              or event.get("MESSAGE") == self.review.message):
+            raise Failure("inconsistent manager evidence")
+        elif not present:
             return
         invocation = event.get("USER_INVOCATION_ID")
         if not isinstance(invocation, str) or not re.fullmatch("[0-9a-f]{32}", invocation):
@@ -266,6 +337,8 @@ class Reader:
         warning = False
         for event in self.events:
             if event["result"] == "exit-code":
+                if limit:
+                    raise Failure("inconsistent manager evidence")
                 if event["invocation"] == rows[0]["invocation"]:
                     if control:
                         raise Failure("duplicate control")
@@ -287,7 +360,12 @@ class Reader:
         elif not limit:
             self.reason = "journal warning only" if warning else "journal event missing"
         else:
-            proof = dict(scope=self.scope, control=control, limit=limit)
+            exits = [e for e in self.events if e["result"] == "exit-code" and e is not control]
+            if limit["result"] == "manager-warning":
+                proof = dict(scope=self.scope, control=control, warnings=[limit],
+                             binding=self.review.binding, exits=exits)
+            else:
+                proof = dict(scope=self.scope, control=control, limit=limit, exits=exits)
             verify(proof, rows)
             self.rows = rows
             self.proof = proof

@@ -31,14 +31,16 @@ jobs:
         shell: bash
         run: |
           sha256sum --check --strict <<'SUMS'
-          0695a808fb2094df8042eb66f60ab7b45e76beac00cda3ebb90e5e34b65b7f14  journal_reader.py
-          067088829ff5b6bd23b84105714f3c2feef8ed5db7f2e22e102926b7a356bdd6  report_check.py
-          b831160b002a4231408cb85d2df4f54d5c41a84f9e01e1e1183f4e2fb81a6391  supervisor.py
-          22fa2bdadaddcce70efa06175bfffeb79338f729e3dab13c886334eed8ac7bd6  test_journal_reader.py
-          c92af9cd79aacb1472b44a111532204ca28cf032011b5b49bb0a7ba40b296076  test_report_check.py
-          cc152e5c3f36023c38447e77120d8823f9bc81db5a43df292c7bade8e89af834  test_supervisor.py
+          cbfc94e00a7d768541729553027a5555ac1863b4196020ba6878481b5556687b  journal_reader.py
+          12175031b1f6f7b3c2c24e60dbd37b0ec471d4871454c485760e500c9cc3b294  report_check.py
+          6cd7e3154c189bd0f3268340ea2cb694101a4533aec000285a700dcd7bf4dc5e  supervisor.py
+          06a1d10afcc3a92fcb70cc9f5615d36d65f547579fd8f9df1b93802e1b905a99  test_journal_reader.py
+          8e69df39b1c21060e46b542e564d11c4869974e3913af484c36ab16b02a0dcdd  test_report_check.py
+          478014cf91c744d5feec101b00d271dc8da34a6953b4dc93354b5e86d3b0ccb9  test_supervisor.py
+          6f3fd906b132072cd708fed66ac349d6adf74ca68b363dcabbae716eaad46901  test_warning.py
+          746cce6d745ee53eeef4ac1e90954d79d9c013b6c4545d6e8da9791b701c435c  warning_model.py
           SUMS
-          env -i PATH=/usr/bin:/bin /usr/bin/python3 -B -m unittest -q test_supervisor test_report_check test_journal_reader
+          env -i PATH=/usr/bin:/bin /usr/bin/python3 -B -m unittest -q test_supervisor test_report_check test_journal_reader test_warning
 
       - name: Verify restart limits, recovery exit and collection
         working-directory: tools/ci/supervisor
