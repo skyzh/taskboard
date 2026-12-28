@@ -328,6 +328,7 @@ def enable_sqlite_wal(connection, *, explicit_upgrade):
         if migration_receipt(connection)[1] not in SOURCE_AND_LINK_REVISIONS:
             check_reference_uniqueness(connection)
     recorded = migration_receipt(connection)[1]
+    check_relationship_pair(connection, recorded, upgrade=True)
     if recorded == TASKNOTE_SNAPSHOTS and recognize_through_snapshots(connection, recorded) != recorded:
         raise ValueError("Cannot verify the pre-0018 schema.")
     fyi_history.missing(connection, seed=seed, upgrading_requests=recorded == TASKNOTE_SNAPSHOTS,
@@ -823,13 +824,71 @@ def require_goal_relationships(connection):
     )
     if index_definition(connection, "task_relationships", "goal_contributions", unique=True) != expected:
         raise ValueError("Taskboard revision 0020 requires the exact goal_contributions index.")
-    pair = index_definition(connection, "task_relationships", "task_relationships_pair", unique=True)
-    predicate = ("WHERE kind <> 'contributes_to'" if connection.dialect.name == "sqlite"
-                 else "WHERE (kind <> 'contributes_to'::text)")
-    if not pair or not pair.endswith(predicate):
-        raise ValueError("Taskboard revision 0020 requires an independent manual relationship index.")
     if inspect(connection).has_table("goal_outcome_work"):
         raise ValueError("Taskboard revision 0020 cannot retain a separate Goal work table.")
+
+
+PAIR_KEYS = (
+    "CASE WHEN source < target THEN source ELSE target END",
+    "CASE WHEN source < target THEN target ELSE source END",
+)
+PAIR_INDEX = "CREATE UNIQUE INDEX task_relationships_pair ON task_relationships"
+
+
+def check_relationship_pair(connection, recorded, *, upgrade=False):
+    """Return DDL only for a missing, rebuildable legacy key. Never repair a converted store."""
+    converted = recorded == GOAL_RELATIONSHIPS
+    sqlite = connection.dialect.name == "sqlite"
+    name = "task_relationships_pair"
+    actual = index_definition(connection, "task_relationships", name, unique=True)
+    present = bool(actual) or inspect(connection).has_table("task_relationships")
+    if present:
+        # NULL endpoints bypass pair uniqueness. A NULL kind escapes both converted predicates.
+        columns = connection.exec_driver_sql(
+            "SELECT name FROM pragma_table_info('task_relationships') WHERE [notnull] = 1"
+            if sqlite else
+            "SELECT attname FROM pg_attribute WHERE attrelid = to_regclass('task_relationships') "
+            "AND attnum > 0 AND NOT attisdropped AND attnotnull"
+        ).scalars()
+        if not {"source", "target", "kind"}.issubset(columns):
+            raise ValueError("task_relationships requires NOT NULL source, target and kind.")
+    if converted:
+        require_goal_relationships(connection)
+    before_kinds = recorded in (*THROUGH_WATCHED_FYI, EVENTS_TASK_CURRENT, TASKS_DRI)
+    if present and not before_kinds and recorded in IMPORT_REVISIONS:
+        require_relationship_kinds(connection, contributions=converted)
+    if actual:
+        if sqlite:
+            expected = f"{PAIR_INDEX} (({PAIR_KEYS[0]}), ({PAIR_KEYS[1]}))"
+            if converted:
+                expected += " WHERE kind <> 'contributes_to'"
+        else:
+            # pg_get_indexdef parenthesizes the comparison in each CASE.
+            low, high = (key.replace("source < target", "(source < target)") for key in PAIR_KEYS)
+            expected = f"btree (({low}), ({high}))"
+            if converted:
+                expected += " WHERE (kind <> 'contributes_to'::text)"
+        if checklist.tokens(actual) != checklist.tokens(expected):
+            raise ValueError("Conflicting task_relationships_pair definition.")
+        return None
+
+    lookup = ("SELECT name FROM main.sqlite_schema WHERE name = :name COLLATE NOCASE"
+              if sqlite else "SELECT to_regclass(:name)")
+    if connection.execute(text(lookup), {"name": name}).scalar() is not None:
+        raise ValueError("Conflicting task_relationships_pair object.")
+    if not present:
+        # Bootstrap and standalone 0008 can create the table, never replace later history.
+        if before_kinds:
+            return None
+        raise ValueError("Missing task_relationships. Verify relationship history before upgrading.")
+    if converted or not upgrade:
+        raise ValueError("Missing task_relationships_pair. Verify relationship history.")
+    duplicate = connection.exec_driver_sql(
+        f"SELECT 1 FROM task_relationships GROUP BY {PAIR_KEYS[0]}, {PAIR_KEYS[1]} HAVING count(*) > 1 LIMIT 1"
+    ).first()
+    if duplicate:
+        raise ValueError("Duplicate manual relationships. Resolve before rebuilding task_relationships_pair.")
+    return f"{PAIR_INDEX} (({PAIR_KEYS[0]}), ({PAIR_KEYS[1]}))"
 
 
 def require_events_action_index(connection):
@@ -1227,6 +1286,7 @@ def revision_report(connection, *, upgrade_preflight=False, exhaustive=True):
     missing_wake_subscriptions(connection)
     rollout_storage.require(connection)
     config, recorded = migration_receipt(connection)
+    check_relationship_pair(connection, recorded, upgrade=upgrade_preflight)
     source_storage.require(connection)
     source_storage.missing_intake(connection)
     field_receipts.missing(connection, exhaustive=exhaustive)
@@ -1278,6 +1338,7 @@ def migration(engine, *, history=None, member_schema=None, apply=False, prepare=
         push_width = browser_push.layout(connection.connection.driver_connection)
         has_attachments = attachment_storage.check(connection.connection.driver_connection)
         config, current = migration_receipt(connection)
+        pair = check_relationship_pair(connection, current, upgrade=apply)
         if ticket_fields is None and (current is not None or prepare is None):
             raise ValueError(ticket_watches.MISSING)
         install_watch_index = watch_index_missing(connection, allow_missing=explicit_upgrade or current is None)
@@ -1343,6 +1404,12 @@ def migration(engine, *, history=None, member_schema=None, apply=False, prepare=
         if not new and current not in SOURCE_AND_LINK_REVISIONS:
             check_reference_uniqueness(connection)
         bootstrap_writer(connection, initialize=prepare is not None)
+        # Service preparation already installs the key before Goal writes. Standalone
+        # PostgreSQL 0008 only alters the existing table and cannot supply a missing key.
+        if pair and connection.dialect.name == "postgresql":
+            pair = check_relationship_pair(connection, current, upgrade=apply)  # writer row now locked
+        if apply and prepare is None and pair:
+            connection.exec_driver_sql(pair)
         if apply and runs != len(worker_runs.CURRENT):
             worker_runs.install(connection, runs)
         if prepare is not None:
@@ -1453,6 +1520,8 @@ def migration(engine, *, history=None, member_schema=None, apply=False, prepare=
             browser_push.install(connection.connection.driver_connection, push_width)
         if attachments and not has_attachments:
             attachment_storage.install(connection.connection.driver_connection)
+        # SQLite 0008 replaces the table. Check the final key before finish or snapshot copy.
+        check_relationship_pair(connection, target)
         yield connection, {**report, "applied_revision": target}
         with startup_phase(timing, "commit"):
             connection.commit()
