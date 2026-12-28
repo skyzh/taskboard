@@ -27,6 +27,12 @@ def record(n, result="exit-code", **changes):
     return (json.dumps({**raw, **changes})+"\n").encode()
 
 
+def without_result(line):
+    event = json.loads(line)
+    del event["UNIT_RESULT"]
+    return (json.dumps(event) + "\n").encode()
+
+
 FIRST = record(1)
 LAST = record(5, "start-limit-hit")
 WARNING = record(5, "exit-code", CODE_FUNC="unit_test_start_limit",
@@ -111,7 +117,7 @@ class JournalTests(unittest.TestCase):
         return actual, raw
 
     def test_shutdown_success(self):
-        self.tail = [None, record(5, "other", __CURSOR="extra"), b""]
+        self.tail = [None, without_result(record(5, __CURSOR="extra")), b""]
         self.diagnostics = [None, b""]
         self.shutdown_case(0)
         self.assertFalse(self.tail or self.diagnostics)
@@ -211,6 +217,10 @@ class JournalTests(unittest.TestCase):
 
     def test_warning_only(self):
         with self.assertRaisesRegex(j.Unsupported, "warning only"):
+            self.run_case(FIRST+without_result(WARNING))
+
+    def test_mixed_warning_only(self):
+        with self.assertRaisesRegex(j.Failure, "inconsistent manager evidence"):
             self.run_case(FIRST+WARNING)
 
     def test_text_is_not_denial(self):
@@ -426,7 +436,7 @@ class WrapperJournalTests(unittest.TestCase):
                     j.verify(bad, rows)
                 raw = json.dumps(dict(status="pass", base=s.BASE, limit="start-limit-hit",
                                       collected=True, invocations=rows, journal=bad))
-                with self.assertRaises(j.Failure):
+                with self.assertRaises(ValueError):
                     report_check.check(raw, 0, start_ns=0, end_ns=56000000000)
 
 

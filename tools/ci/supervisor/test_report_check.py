@@ -46,8 +46,8 @@ class ReportTests(unittest.TestCase):
     def test_quiet_interval_boundaries(self):
         rows = self.report["invocations"]
         rows[-2]["at"] = 37.1234567
-        for at, ok in ((37.1334567, False), (43.1234566, False),
-                       (43.1234567, True), (43.1234568, True)):
+        for at, ok in ((37.1334567, False), (43.1234569, False),
+                       (43.123457, True), (43.1234571, True)):
             with self.subTest(at=at):
                 rows[-1]["at"] = at
                 self.report["journal"] = proof(rows)

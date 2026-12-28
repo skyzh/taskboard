@@ -3,6 +3,7 @@ from fractions import Fraction
 from hashlib import sha256
 import json
 import math
+import re
 import sys
 import time
 
@@ -37,6 +38,53 @@ def require(ok):
         raise ValueError("invalid supervisor evidence")
 
 
+# Independently supplied fixture pins only. No real build is accepted.
+WARNING_PIN = None
+
+
+def check_journal(journal, rows, seconds, kind):
+    require(isinstance(journal, dict))
+    common = {"scope", "control", "exits"}
+    if kind == "manager-warning":
+        require(WARNING_PIN is not None and journal.keys() == common | {"warnings", "binding"})
+        scope, binding = WARNING_PIN
+        require(journal["scope"] == scope and journal["binding"] == binding)
+        warnings = journal["warnings"]
+        require(isinstance(warnings, list) and len(warnings) == 1)
+        last = warnings[0]
+    else:
+        require(kind == "start-limit-hit" and journal.keys() == common | {"limit"})
+        scope = journal["scope"]
+        require(isinstance(scope, str) and re.fullmatch("[0-9a-f]{64}", scope))
+        last = journal["limit"]
+    first = journal["control"]
+    exits = journal["exits"]
+    require(isinstance(exits, list) and len(exits) <= 4)
+    starts = [int(at * 1000000) for at in seconds[:5]]
+    ids = [r["invocation"] for r in rows[:5]]
+    cursors = set()
+    previous = -1
+    for event in [first, *exits, last]:
+        require(isinstance(event, dict) and event.keys() == {"scope", "invocation", "result", "us", "cursor"})
+        require(event["scope"] == scope and event["invocation"] in ids
+                and type(event["us"]) is int and event["us"] > 0)
+        cursor = event["cursor"]
+        require(isinstance(cursor, str) and re.fullmatch("[0-9a-f]{64}", cursor) and cursor not in cursors)
+        cursors.add(cursor)
+        index = ids.index(event["invocation"])
+        require(event["us"] > starts[index])
+        if event is last:
+            require(index == 4 and event["result"] == kind)
+        else:
+            require(event["result"] == "exit-code" and index > previous)
+            require(index == 0 if event is first else index > 0)
+            if index < 4:
+                require(event["us"] < starts[index + 1])
+            previous = index
+    require((exits or [first])[-1]["us"] < last["us"]
+            and last["us"] + 6000000 <= seconds[5] * 1000000)
+
+
 def clock_ns():
     # Only the direct Linux hosted VM is in scope. The probe's user manager
     # and its ordinary transient children must share the host time namespace.
@@ -58,7 +106,7 @@ def check(stdout, code, *, start_ns=None, end_ns=None):
 
     require(code == 0 and report.keys() == {"status", "base", "limit", "collected", "invocations", "journal"})
     require(report["status"] == "pass" and report["base"] == BASE
-            and report["limit"] == "start-limit-hit" and report["collected"] is True)
+            and report["collected"] is True)
     rows = report["invocations"]
     require(isinstance(rows, list) and len(rows) == 6)
     fields = {"invocation", "pid", "at", "expected", "actual", "ready"}
@@ -73,7 +121,7 @@ def check(stdout, code, *, start_ns=None, end_ns=None):
     require(seconds[-1] - seconds[-2] >= 6)
     require(start_ns <= seconds[0] * 10**9 and seconds[-1] * 10**9 <= end_ns)
     probe.validate(rows, expected_inputs(), recovered=True)
-    probe.journal_reader.verify(report["journal"], rows)
+    check_journal(report["journal"], rows, seconds, report["limit"])
     proof = rows[-1]["manager_exit"]
     require(isinstance(proof, dict) and proof.keys() == {
         "InvocationID", "SubState", "ExecMainPID", "ExecMainCode", "ExecMainStatus",

@@ -19,8 +19,8 @@ def proof(rows):
     def event(index, result):
         row = rows[index]
         return dict(scope="a"*64, invocation=row["invocation"], result=result,
-                    us=int(row["at"] * 1000000), cursor=str(index+1)*64)
-    return dict(scope="a"*64, control=event(0, "exit-code"), limit=event(4, "start-limit-hit"))
+                    us=int(row["at"] * 1000000) + 1, cursor=str(index+1)*64)
+    return dict(scope="a"*64, exits=[], control=event(0, "exit-code"), limit=event(4, "start-limit-hit"))
 
 
 class Fixture:
