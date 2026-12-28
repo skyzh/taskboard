@@ -105,6 +105,30 @@ class GoalWorkCompatibilityTest(BackendTestCase):
             self.assertEqual(db.execute("SELECT version_num FROM taskboard_schema_revision").fetchone()[0],
                              goal_work.RELATIONSHIP_REVISION)
 
+    def test_legacy_work_lookup_repairs_without_changing_links(self):
+        self.act("create-task", title="Keep work", step="Read the latest report.")
+        with closing(self.board.connect()) as db, storage.write(db):
+            db.execute("""INSERT INTO goal_outcomes (goal_id, project, owner, author, title, state)
+                          VALUES ('native', 'T', 'Avery', 'Avery', 'Check activity', 'open')""")
+            self.assertTrue(goal_work.change(db, "native", 1, "link"))
+            db.execute("DROP INDEX goal_outcome_work_ticket")
+        with self.assertRaisesRegex(ValueError, "Missing goal_outcome_work_ticket"):
+            self.restart("validate-only")
+        self.restart()
+        self.restart("validate-only")
+        with closing(self.board.connect()) as db, storage.write(db):
+            self.assertFalse(goal_work.change(db, "native", 1, "link"))
+            self.assertTrue(goal_work.change(db, "native", 1, "unlink"))
+
+    def test_missing_work_table_is_not_an_empty_store(self):
+        with closing(self.board.connect()) as db, storage.write(db):
+            db.execute("DROP TABLE goal_outcome_work")
+        for mode in ("validate-only", "auto"):
+            with self.assertRaisesRegex(ValueError, r"Missing goal_outcome_work\."):
+                self.restart(mode)
+        with closing(self.board.connect()) as db:
+            self.assertFalse(storage.has_table(db, "goal_outcome_work"))
+
     def test_native_goal_writes_roll_back_with_the_caller(self):
         self.act("create-task", title="First work", step="Read the latest report.")
         with closing(self.board.connect()) as db, storage.write(db):
