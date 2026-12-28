@@ -57,8 +57,10 @@ def reference_columns(prepare):
         return columns_by_table(reference.execute(SQLITE_COLUMNS))
 
 
-def validate_connection(connection, required, *, public_url, server_id, issuer, upgrade_preflight=False, exhaustive=True):
+def validate_connection(connection, required, *, history=None, post=False, public_url, server_id, issuer, upgrade_preflight=False, exhaustive=True):
     postgres = connection.dialect.name == "postgresql"
+    if history is not None:
+        history.check(connection, "post" if post else "validate")
     from taskboard_server import known_history
     if (expected := known_history.schema()) is not None:
         known_history.require(connection.connection.driver_connection, expected)
@@ -131,7 +133,7 @@ def validate_connection(connection, required, *, public_url, server_id, issuer, 
     return report
 
 
-def validate(path, dsn, prepare_reference, *, public_url, server_id, issuer, upgrade_preflight=False, exhaustive=True,
+def validate(path, dsn, prepare_reference, *, history=None, public_url, server_id, issuer, upgrade_preflight=False, exhaustive=True,
              retained=None):
     if not dsn and not path.is_file():
         raise ValueError(f"Taskboard ledger is missing. {UPGRADE}")
@@ -144,7 +146,7 @@ def validate(path, dsn, prepare_reference, *, public_url, server_id, issuer, upg
             )
             if retained is not None:
                 retained(connection.connection.driver_connection)
-            return validate_connection(connection, required, public_url=public_url, server_id=server_id,
+            return validate_connection(connection, required, history=history, public_url=public_url, server_id=server_id,
                                        issuer=issuer, upgrade_preflight=upgrade_preflight, exhaustive=exhaustive)
     except SQLAlchemyError as error:
         underlying = getattr(error, "orig", error)

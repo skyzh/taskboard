@@ -6,6 +6,48 @@ operator upgrade. Fresh setup runs the revisions and records the target
 revision before accepting requests. Use `taskboard-migrate` from the target
 release to check or apply those revisions ahead of startup.
 
+## Require existing extension notification history
+
+For one existing shared board, independently verify the ledger, its expected
+notification recipients and the deployment configuration before enabling
+this check. Set `TASKS_REQUIRE_NOTIFICATION_SCHEMA=main` for SQLite. For
+PostgreSQL set it to the exact, case-sensitive name of the expected schema.
+It must equal `current_schema()` and contain the visible table. Empty and
+space-padded settings fail. Use the same environment for every serving
+process and configured migration command. Restart to change the expectation.
+
+An unset option preserves existing behavior. Preparation can recreate a
+missing `extension_notifications` table empty. Leave it unset for deliberate
+fresh setup or an independently verified predecessor that never installed
+the table. Never clear it to get past a refusal. The separate
+`TASKS_REQUIRE_MEMBER_SCHEMA` protects Inbox delivery history. When both
+are set, both checks must pass.
+
+Run the configured migration check first. Automatic and validate-only
+service startup and configured check, upgrade preview and upgrade inspect
+the table before login or preparation. A missing or unsupported table
+stops setup. If **only** the recipient index is missing, check and
+validate-only refuse. Preview leaves it unchanged. After verifying history
+and excluding other writers, run the configured upgrade and check again.
+Automatic preparation can also repair that index.
+
+If inspection cannot reach PostgreSQL, verify connectivity and restart.
+A notification refusal during a PostgreSQL startup retry stops that retry
+loop. Stop setup and verify the selected ledger, schema and known history
+before retrying. Later refusals can follow session initialization or a
+SQLite journal change.
+
+**This check cannot recover history.** It checks the catalog. Empty tables
+and tables containing orphaned rows can pass. Verify recipient pairs and
+referential integrity independently. Keep the database, SQLite path,
+configuration and search path under continuous control through handoff.
+Exclude replacements, older initializers and competing schema changes.
+Neither a schema version nor a relation identifier proves board identity.
+
+Marketplace, local preview and retained validation reject this option.
+It does not protect bare migrations, imports, restores, extension tools,
+older releases or services already running.
+
 ## Require existing Inbox delivery history before service preparation
 
 For an existing single shared board whose operator has independently verified
