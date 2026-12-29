@@ -96,9 +96,10 @@ class DurableSessions:
     def validate_retained(self, expected):
         from taskboard_server import retained_guard
         self._check_private(self.path.parent, stat.S_ISDIR, 0o700)
-        retained_guard.identity(self.path, expected)
+        pin, layout = expected
+        retained_guard.identity(self.path, pin)
         self._check_private(self.path, stat.S_ISREG, 0o600)
-        retained_guard.check_session(self.path, expected)
+        retained_guard.check_session(self.path, pin, layout)
 
     @staticmethod
     def _check_private(path, expected_type, mode):
