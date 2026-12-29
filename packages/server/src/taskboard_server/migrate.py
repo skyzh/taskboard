@@ -67,7 +67,8 @@ SUMMARY_OWNER = summary_owner.REVISION
 REQUESTER_REVIEWS = requester_reviews.REVISION
 DROP_CREATE_RECEIPTS = "0028_drop_create_receipts"
 SECONDARY_STORES = "0029_secondary_stores"
-AUDIT_REVISIONS = (WAKE_AUDIT, RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS, SECONDARY_STORES)
+LEGACY_CREATES = ticket_receipts.RESTORED
+AUDIT_REVISIONS = (WAKE_AUDIT, RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS, SECONDARY_STORES, LEGACY_CREATES)
 REFERENCE_REVISIONS = (REFERENCE_LOOKUP, *AUDIT_REVISIONS)
 WAIT_LINK_REVISIONS = (ATTENTION_WAIT_LINKS, RELEASE_WATCHES, GOAL_RELATIONSHIPS, *REFERENCE_REVISIONS)
 # Retirement history, decision reminders and ask rechecks both first shipped during 0005.
@@ -381,9 +382,9 @@ def enable_sqlite_wal(connection, *, explicit_upgrade):
     if recorded == TASKNOTE_SNAPSHOTS and recognize_through_snapshots(connection, recorded) != recorded:
         raise ValueError("Cannot verify the pre-0018 schema.")
     fyi_history.missing(connection, seed=seed, upgrading_requests=recorded == TASKNOTE_SNAPSHOTS,
-                        tagged_required=recorded in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS, SECONDARY_STORES),
+                        tagged_required=recorded in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS, SECONDARY_STORES, LEGACY_CREATES),
                         exhaustive=explicit_upgrade)
-    if recorded in (SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS, SECONDARY_STORES):
+    if recorded in (SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS, SECONDARY_STORES, LEGACY_CREATES):
         require_settings(connection)
         require_startup_registry(connection)
     connection.exec_driver_sql("PRAGMA journal_mode = WAL").close()
@@ -621,19 +622,19 @@ def migration_receipt(connection):
         require_queue_uniqueness(connection)
     if recorded in AUDIT_REVISIONS:
         require_wake_audit(connection)
-    if recorded == SECONDARY_STORES:
+    if recorded in (SECONDARY_STORES, LEGACY_CREATES):
         secondary_stores.require(connection)
-    if recorded in (REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS, SECONDARY_STORES):
+    if recorded in (REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS, SECONDARY_STORES, LEGACY_CREATES):
         requester_reviews.require(connection)
-    if recorded in (SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS, SECONDARY_STORES):
+    if recorded in (SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS, SECONDARY_STORES, LEGACY_CREATES):
         summary_owner.require(connection)
-    if recorded in (TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS):
+    if recorded in (TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS, LEGACY_CREATES):
         ticket_receipts.require(connection)
     if recorded in (DROP_CREATE_RECEIPTS, SECONDARY_STORES) and inspect(connection).has_table(ticket_receipts.TABLE):
         raise ValueError("Unexpected ticket_create_receipts after revision 0028.")
-    if recorded in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS, SECONDARY_STORES):
+    if recorded in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS, SECONDARY_STORES, LEGACY_CREATES):
         require_request_tags(connection)
-    if recorded in (RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS, SECONDARY_STORES):
+    if recorded in (RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS, SECONDARY_STORES, LEGACY_CREATES):
         require_release_lookup(connection)
     if recorded not in THROUGH_WATCHED_FYI:
         require_retirements(connection)
@@ -1404,7 +1405,7 @@ def revision_report(connection, *, upgrade_preflight=False, exhaustive=True):
     source_storage.require(connection)
     source_storage.missing_intake(connection)
     field_receipts.missing(connection, exhaustive=exhaustive)
-    fyi_history.missing(connection, tagged_required=recorded in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS, SECONDARY_STORES),
+    fyi_history.missing(connection, tagged_required=recorded in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS, SECONDARY_STORES, LEGACY_CREATES),
                         exhaustive=exhaustive)
     reference_storage.layout(connection)
     goal_receipt_layout(connection, recorded, upgrade=upgrade_preflight)
@@ -1518,14 +1519,14 @@ def migration(engine, *, history=None, member_schema=None, apply=False, prepare=
         )
         upgrading_requests = apply and current == TASKNOTE_SNAPSHOTS and not snapshot_import
         install_fyi = fyi_history.missing(
-            connection, upgrading_requests=upgrading_requests, seed=new or cli_seed, tagged_required=current in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS, SECONDARY_STORES),
+            connection, upgrading_requests=upgrading_requests, seed=new or cli_seed, tagged_required=current in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS, SECONDARY_STORES, LEGACY_CREATES),
             exhaustive=explicit_upgrade or prepare is None or snapshot_import,
         )
         add_icon = reference_storage.layout(connection, fresh=new)
         if not new and current not in SOURCE_AND_LINK_REVISIONS:
             check_reference_uniqueness(connection)
         bootstrap_writer(connection, initialize=prepare is not None)
-        if prepare is not None and current in (SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS, SECONDARY_STORES) and not snapshot_import:
+        if prepare is not None and current in (SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS, SECONDARY_STORES, LEGACY_CREATES) and not snapshot_import:
             require_startup_registry(connection)
         # Service preparation already installs the key before Goal writes. Standalone
         # PostgreSQL 0008 only alters the existing table and cannot supply a missing key.
@@ -1603,10 +1604,9 @@ def migration(engine, *, history=None, member_schema=None, apply=False, prepare=
                 report["target_revision"] = SUMMARY_OWNER
             elif apply and explicit_upgrade and current == SUMMARY_OWNER:
                 report["target_revision"] = REQUESTER_REVIEWS
-            elif apply and explicit_upgrade and current == REQUESTER_REVIEWS:
-                report["target_revision"] = DROP_CREATE_RECEIPTS
-            elif apply and explicit_upgrade and current == DROP_CREATE_RECEIPTS:
-                report["target_revision"] = SECONDARY_STORES
+            elif apply and explicit_upgrade and current in (REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS, SECONDARY_STORES):
+                # Never stop between the historical drop and receipt restoration.
+                report["target_revision"] = LEGACY_CREATES
             baseline = report["recognized_revision"]
             target = report["target_revision"]
             if not compatible_revision(current, baseline):
@@ -1638,7 +1638,18 @@ def migration(engine, *, history=None, member_schema=None, apply=False, prepare=
                 command.upgrade(config, ATTENTION_INDEXES)
                 fyi_history.missing(connection, exhaustive=True)
             if (current or baseline) != target:
+                # 0028 is published and drops the table. Carry its rows across
+                # that step inside this same transaction, including app-upgrade.
+                preserve = (target == LEGACY_CREATES and current not in (DROP_CREATE_RECEIPTS, SECONDARY_STORES)
+                            and inspect(connection).has_table(ticket_receipts.TABLE))
+                if preserve:
+                    ticket_receipts.require(connection)
+                    columns = "actor, key_digest, payload_digest, task_id, ticket_key, receipt"
+                    connection.exec_driver_sql(f"CREATE TEMP TABLE upgrade_creates AS SELECT {columns} FROM ticket_create_receipts")
                 command.upgrade(config, target)
+                if preserve:
+                    connection.exec_driver_sql(f"INSERT INTO ticket_create_receipts ({columns}) SELECT {columns} FROM upgrade_creates")
+                    connection.exec_driver_sql("DROP TABLE upgrade_creates")
             if legacy:
                 require_merge_queue_index(connection)
         if (app_from is not None or (automatic and current != target)) and migration_receipt(connection)[1] != target:

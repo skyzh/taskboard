@@ -133,7 +133,7 @@ class FenceTest(unittest.TestCase):
             with closing(sqlite3.connect(self.db)) as db, db:
                 db.execute("DROP TABLE requester_reviews")
                 db.execute("DROP INDEX events_summary_owner")
-                self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE name='ticket_create_receipts'").fetchone())
+                db.execute("DROP TABLE ticket_create_receipts")
                 db.execute("UPDATE taskboard_schema_revision SET version_num='0024_request_tags'")
             root = Path(__file__).resolve().parents[2]
             for rel in ["tools/checkout.py", "tools/migrate_database.py"]:
@@ -178,7 +178,7 @@ else:
                           launcher=plan.file_hash(Path(managed_start.__file__)))
             self.host.source = dict(common, epoch="before", schema="0024_request_tags",
                                     roles={"4397": str(f.previous), "sender": str(f.previous)})
-            self.host.target = dict(common, epoch="after", schema="0029_secondary_stores",
+            self.host.target = dict(common, epoch="after", schema="0030_legacy_create_receipts",
                                     roles={"4398": str(f.candidate), "sender": str(f.candidate)})
             self.host.rendered = self.db.parent / digest(self.host.target)
             generation.render(self.host.rendered, digest(self.host.target), f.settings)
@@ -270,7 +270,7 @@ sys.exit(1)"""
         with patch.object(f.slots.writer_fence, "closed_probe", fail_after_check), self.assertRaises(RuntimeError):
             f.release()
         self.assertEqual(seen, ["closed"])
-        self.assertEqual(plan.committed_schema(self.db)[1], "0029_secondary_stores")
+        self.assertEqual(plan.committed_schema(self.db)[1], "0030_legacy_create_receipts")
         self.assertTrue(self.gate.hold.exists())
         self.assertEqual(f.slots.selected(), fixture.PRIOR_PORT)
         self.assertFalse(any(e[0] == "start" for e in f.events))
@@ -296,7 +296,7 @@ sys.exit(1)"""
             launch = Mock()
             exec_notification_worker({"slots": dict(f.settings, writer_generation=f.slots.generation)},
                                      f.layout, self.host.scope, self.db.parent / "status", exec_worker=launch)
-            run(launch.call_args.args[1][2:], "sender-0029_secondary_stores")
+            run(launch.call_args.args[1][2:], "sender-0030_legacy_create_receipts")
             return f.smoke(candidate)
 
         f.slots.run = dispatch
@@ -306,7 +306,7 @@ sys.exit(1)"""
             return original(*args, **kwargs)
         with patch.object(plan, "staged_schema", forbid_repeat):
             self.assertEqual(f.release(smoke=normal_health)["status"], "released")
-        self.assertEqual(seen, ["closed", "app-checked", "sender-0029_secondary_stores"])
+        self.assertEqual(seen, ["closed", "app-checked", "sender-0030_legacy_create_receipts"])
 
     def test_structured_binding_through_real_upgrade(self):
         self.prepare(real=True)
@@ -330,7 +330,7 @@ sys.exit(1)"""
         with patch.object(plan, "staged_schema", interrupt):
             with self.assertRaises(RuntimeError):
                 self.f.release()
-            self.assertEqual(calls, ["0029_secondary_stores"])
+            self.assertEqual(calls, ["0030_legacy_create_receipts"])
             self.blocked()
             self.assertEqual(self.f.slots.selected(), fixture.PRIOR_PORT)
             with self.assertRaises((ValueError, RuntimeError)):

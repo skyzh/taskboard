@@ -30,8 +30,10 @@ class ApplicationUpgradeTest(fixture.BackendTestCase):
 
     def source(self, revision):
         with closing(self.board.connect()) as db, write(db):
-            for table in reversed(secondary_stores.TABLES):
-                db.execute(f"DROP TABLE {table}")
+            db.execute("DROP TABLE ticket_create_receipts")
+            if revision < migrate.SECONDARY_STORES:
+                for table in reversed(secondary_stores.TABLES):
+                    db.execute(f"DROP TABLE {table}")
             if revision < migrate.REQUESTER_REVIEWS:
                 db.execute("DROP TABLE requester_reviews")
             if revision < migrate.SUMMARY_OWNER and not self.postgres_dsn:
@@ -54,6 +56,7 @@ class ApplicationUpgradeTest(fixture.BackendTestCase):
 
     def test_missing_sender_slot_constraint_stops_upgrade(self):
         with closing(self.board.connect()) as db, write(db):
+            db.execute("DROP TABLE ticket_create_receipts")
             db.execute("DROP TABLE sender_journal")
             statement = next(sql for sql in secondary_stores.SCHEMA if "CREATE TABLE sender_journal (" in sql)
             db.execute(statement.replace(",\n        UNIQUE (scope, slot)", ""))
@@ -96,6 +99,9 @@ class ApplicationUpgradeTest(fixture.BackendTestCase):
     def test_0028(self):
         self.chain(migrate.DROP_CREATE_RECEIPTS)
 
+    def test_0029(self):
+        self.chain(migrate.SECONDARY_STORES)
+
     def chain(self, revision):
         self.source(revision)
         self.check(revision)
@@ -103,7 +109,8 @@ class ApplicationUpgradeTest(fixture.BackendTestCase):
             self.app()
             self.check(self.head)
             with closing(self.board.connect()) as db:
-                self.assertFalse(has_table(db, "ticket_create_receipts"))
+                expected = ["original"] if migrate.TICKET_CREATES <= revision < migrate.DROP_CREATE_RECEIPTS else []
+                self.assertEqual([r[0] for r in db.execute("SELECT receipt FROM ticket_create_receipts")], expected)
                 self.assertEqual(db.execute("SELECT title FROM tasks WHERE id=1").fetchone()[0], "Keep")
             self.app()
             self.app(schema_startup="validate-only")

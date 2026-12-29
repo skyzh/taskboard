@@ -159,7 +159,7 @@ class FallbackTest(TestCase):
             self.assertEqual(rows(), watches)
             self.assertEqual(db.execute("SELECT title FROM tasks WHERE id=2").fetchone()[0], "During")
             self.assertEqual(db.execute("SELECT version_num FROM taskboard_schema_revision").fetchone()[0],
-                             "0029_secondary_stores")
+                             "0030_legacy_create_receipts")
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
         self.invoke()
         self.assertEqual(self.case.slots.selected(), 4397)
@@ -208,7 +208,7 @@ class FallbackTest(TestCase):
 
     def test_two_compatible_slots_retain_ticket_receipts_revision(self):
         with closing(sqlite3.connect(self.layout.database)) as db, db:
-            db.execute("""CREATE TABLE ticket_create_receipts (
+            db.execute("""CREATE TABLE IF NOT EXISTS ticket_create_receipts (
                 actor TEXT NOT NULL, key_digest TEXT NOT NULL, payload_digest TEXT NOT NULL,
                 task_id BIGINT NOT NULL REFERENCES tasks(id), ticket_key TEXT NOT NULL, receipt TEXT NOT NULL,
                 PRIMARY KEY (actor, key_digest)

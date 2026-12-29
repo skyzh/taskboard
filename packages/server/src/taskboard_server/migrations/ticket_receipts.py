@@ -5,6 +5,7 @@ from sqlalchemy import inspect
 
 TABLE = "ticket_create_receipts"
 REVISION = "0025_ticket_creates"
+RESTORED = "0030_legacy_create_receipts"
 COLUMNS = {"actor": "TEXT", "key_digest": "TEXT", "payload_digest": "TEXT",
            "task_id": "BIGINT", "ticket_key": "TEXT", "receipt": "TEXT"}
 PRIMARY = ["actor", "key_digest"]

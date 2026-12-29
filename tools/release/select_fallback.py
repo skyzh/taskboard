@@ -156,7 +156,7 @@ def check_writer(layout):
     revision = writer_revision(layout)
     supported = ("0020_release_watches", "0021_reference_lookup", "0022_wake_audit",
                  "0023_release_lookup", "0024_request_tags", "0025_ticket_creates", "0026_summary_owner",
-                 "0027_requester_reviews", "0028_drop_create_receipts", "0029_secondary_stores")
+                 "0027_requester_reviews", "0028_drop_create_receipts", "0029_secondary_stores", "0030_legacy_create_receipts")
     if revision not in supported:
         raise ValueError("Unsupported retained ledger revision.")
     return revision

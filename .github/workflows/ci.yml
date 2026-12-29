@@ -75,7 +75,7 @@ jobs:
       - name: Check synthetic server and client compatibility
         run: >-
           env PYTHONPATH=tools/release uv run --no-sync python -B -W error::ResourceWarning -m unittest
-          test_release_compatibility test_hosted_compatibility test_qualify_public_ci test_verify_pi_browser_archives
+          test_release_compatibility test_preview_compatibility test_hosted_compatibility test_qualify_public_ci test_verify_pi_browser_archives
 
       - name: Check the staged app with the launcher and pinned fixtures
         run: |
@@ -168,18 +168,70 @@ jobs:
           uv run --no-sync python -B -W error::ResourceWarning tools/test_python.py
           --backend sqlite --require-no-skips --durations 12 --matrix-summary "$GITHUB_STEP_SUMMARY"
 
+  preview:
+    name: Release compatibility on the merge preview
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services: &postgres-service
+      postgres:
+        image: postgres@sha256:dd2bf3ce2dc83a81674cf7f217fcfd8a5009a4b325dda5b843bfee82a06cff6f # 16.16, published by November 15
+        env:
+          POSTGRES_DB: taskboard_test
+          POSTGRES_USER: taskboard_test
+          POSTGRES_PASSWORD: taskboard_test
+        ports:
+          # Preserve the connection address across the required container restart.
+          - 127.0.0.1:15432:5432
+        options: >-
+          --health-cmd "pg_isready -U taskboard_test -d taskboard_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    outputs:
+      revision: ${{ steps.pair.outputs.preview }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - *portable-node
+      - *portable-python-setup
+      - *portable-install
+      - run: web/node_modules/.bin/playwright install --with-deps --only-shell chromium
+      - name: Exercise both CLI directions and the predecessor browser
+        id: pair
+        env:
+          TASKBOARD_TEST_POSTGRES_DSN: postgresql://taskboard_test:taskboard_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/taskboard_test
+        run: uv run --no-sync python -B tools/release/preview_compatibility.py
+
   portable:
     name: Portable checks
-    needs: [portable-support, portable-python]
+    needs: [portable-support, portable-python, preview, public-release-qualification]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - name: Require both portable jobs to pass
+      - name: Require portable checks and the exact preview
         env:
           SUPPORT_RESULT: ${{ needs.portable-support.result }}
           PYTHON_RESULT: ${{ needs.portable-python.result }}
-        run: test "$SUPPORT_RESULT" = success && test "$PYTHON_RESULT" = success
+          MAIN_RESULT: ${{ needs.public-release-qualification.result }}
+          MAIN_REVISION: ${{ needs.public-release-qualification.outputs.revision }}
+          PREVIEW_RESULT: ${{ needs.preview.result }}
+          PREVIEW_REVISION: ${{ needs.preview.outputs.revision }}
+        run: |
+          set -eu
+          test "$SUPPORT_RESULT" = success
+          test "$PYTHON_RESULT" = success
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            test "$MAIN_RESULT" = success
+            test "$MAIN_REVISION" = "$GITHUB_SHA"
+          else
+            test "$PREVIEW_RESULT" = success
+            test "$PREVIEW_REVISION" = "$GITHUB_SHA"
+          fi
 
   postgres-tests:
     name: ${{ matrix.name }}
@@ -206,21 +258,7 @@ jobs:
             name: Signed workflows and upgrades (2 of 2)
           - suite: deployment
             name: PostgreSQL mounted clients and restart
-    services:
-      postgres:
-        image: postgres@sha256:dd2bf3ce2dc83a81674cf7f217fcfd8a5009a4b325dda5b843bfee82a06cff6f # 16.16, published by November 15
-        env:
-          POSTGRES_DB: taskboard_test
-          POSTGRES_USER: taskboard_test
-          POSTGRES_PASSWORD: taskboard_test
-        ports:
-          # Preserve the connection address across the required container restart.
-          - 127.0.0.1:15432:5432
-        options: >-
-          --health-cmd "pg_isready -U taskboard_test -d taskboard_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
+    services: *postgres-service
     steps:
       - name: Check out the event revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -320,7 +358,8 @@ jobs:
     if: >-
       github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected &&
       github.event.created == false && github.event.deleted == false && github.event.forced == false
-    continue-on-error: true
+    outputs:
+      revision: ${{ steps.qualify.outputs.revision }}
     permissions:
       contents: read
     runs-on: ubuntu-24.04-arm
@@ -347,7 +386,9 @@ jobs:
           python3 -B sre38-fixture/tools/release/sre38/stage.py stage "$RUNNER_TEMP/public-qualification"
 
       - name: Qualify public release pairings
+        id: qualify
         run: |
+          set -euo pipefail
           docker run --rm --platform linux/arm64 \
             --volume "$GITHUB_WORKSPACE/candidate:/candidate:ro" \
             --volume "$GITHUB_WORKSPACE/sre38-fixture:/fixture:ro" \
@@ -356,4 +397,18 @@ jobs:
             --env GITHUB_EVENT_NAME --env GITHUB_REF --env GITHUB_REF_PROTECTED \
             --env GITHUB_SHA --env GITHUB_REPOSITORY --env GITHUB_EVENT_PATH=/push.json \
             debian@sha256:65d15c0ac2dd6639a130a05ffaf36b9d60697ef8d07125d79aecaaa9871bc97b \
-            /bin/bash /candidate/tools/release/replay_public_ci.sh /candidate /state /fixture/tools/release/sre38 --notice
+            /bin/bash /candidate/tools/release/replay_public_ci.sh /candidate /state /fixture/tools/release/sre38 --notice |
+            tee "$RUNNER_TEMP/public-qualification.log"
+          sed -n 's/^::notice title=Taskboard public compatibility:://p' "$RUNNER_TEMP/public-qualification.log" |
+            jq -se --slurpfile event "$GITHUB_EVENT_PATH" '
+              length == 1 and .[0].before == $event[0].before and .[0].after == $event[0].after and
+              .[0].proof.schema == "taskboard-public-compatibility/v1" and .[0].proof.status == "pass" and
+              (.[0].proof | . as $p |
+                (.candidate | test("^[a-f0-9]{64}$")) and (.base | test("^[a-f0-9]{64}$")) and
+                (.pairings | length) == 2 and
+                any(.pairings[]; .client == $p.candidate and .server == $p.base and .roles == ["candidate"]
+                    and .workflow == "start-wait-resume") and
+                any(.pairings[]; .client == $p.base and .server == $p.candidate and .roles == ["predecessor"]
+                    and .workflow == "start-wait-resume") and
+                .browser.client == .base and .browser.server == .candidate and .browser.rendered == true)'
+          echo "revision=$GITHUB_SHA" >> "$GITHUB_OUTPUT"

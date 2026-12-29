@@ -34,4 +34,47 @@ Extend the existing release admission path with a required compatibility policy 
 
 The private receipt records the candidate and predecessor digests, client and browser artifact pins, the observed operations for each pairing, and the result. Bind the receipt to the same candidate and active base as the queue record. The release maintainer owns the first real release designation and any promotion of the compatibility-enabled launcher.
 
-Once the compatibility-enabled launcher is in use, a manual release needs the same passing receipt for the exact candidate and active base before activation. Public CI exercises the compatibility contract with synthetic fixtures. The exact release gate uses the approved private artifacts.
+Once the compatibility-enabled launcher is in use, a manual release needs the same passing receipt for the exact candidate and active base before activation. Public CI exercises real builds on disposable fixtures. The exact release gate uses the approved private artifacts.
+
+## Before merging into main
+
+For pull requests and merge groups, **Portable checks** requires a successful
+**Release compatibility on the merge preview** job for the exact event SHA.
+The job builds the checked-out merge result and each predecessor from Git with
+their locked web dependencies. It exercises both CLI directions, checks the
+action contract and runs the old browser against the new server on disposable
+boards. It checks main before and after the replay. Refresh the preview when
+main moves. At landing compare the latest main SHA with the tested base and
+supply both the head and base to Stamp. A change after CI finished requires a
+fresh preview.
+
+### Supported downstream clients
+
+Compare each distinct CLI and server source combination on main’s first-parent
+history for seven days. Include the commit in use at the cutoff, even if no
+commit landed that day. For each combination check the mounted signed manifest
+and API routes and methods. Run each distinct client source against the new
+server through the signed start, wait, resume and completion workflow. These
+checks sample behavior and cannot detect every change to response semantics.
+
+Run the full public matrix against the immediate base and both deployment
+pins in `tools/release/preview_compatibility.py`. The initial live pin is
+`4fe9bac0` and the last qualified pin is `cc03cbbb`, before #1693 removed
+`create-task.request_key`. Keep these explicit even when main already
+contains a regression. Review pin updates against deployment and protected
+qualification records. Updating a pin never shortens the seven-day window.
+
+On SQLite and PostgreSQL 16, populate each predecessor, stop it, migrate its
+ledger forward, check the current schema and then start the candidate. Confirm
+the signed identity, ticket, history, queue and refusal of an anonymous write.
+For callers with a creation key, replay a lost reply on a separate board.
+The wire window imposes no requirement to run an old server on a new schema.
+
+The only job output is the tested preview SHA. The job publishes no artifacts
+or release notices. Protected main qualification and private release admission
+remain separate.
+
+On a main push, **Portable checks** requires **Public release qualification**
+to succeed and report the exact push SHA. A failed or skipped job, a missing
+notice or a different revision fails the run. Only the protected job emits
+the release notice.

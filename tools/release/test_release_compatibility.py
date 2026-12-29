@@ -39,20 +39,21 @@ def fixture_receipt(base=BASE):
 
 
 class ReleaseCompatibilityTest(unittest.TestCase):
-    def test_hosted_qualification_workflow_is_optional_and_uses_pinned_public_inputs(self):
+    def test_hosted_qualification_workflow_is_required_and_uses_pinned_public_inputs(self):
         workflow = (SOURCE / WORKFLOW).read_text(encoding="utf-8")
         match = re.search(r"(?ms)^  public-release-qualification:\n(.*?)(?=^  \S|\Z)", workflow)
         self.assertIsNotNone(match)
         job = match.group(1)
         header, steps = job.split("\n    steps:\n", 1)
-        guard = header.split("\n    if: >-\n", 1)[1].split("\n    continue-on-error:", 1)[0]
+        guard = header.split("\n    if: >-\n", 1)[1].split("\n    outputs:", 1)[0]
         self.assertEqual(" ".join(guard.split()),
                          "github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected && "
                          "github.event.created == false && github.event.deleted == false && github.event.forced == false")
         self.assertIn(f"name: {QUALIFICATION}\n", header)
-        self.assertIn("\n    continue-on-error: true\n    permissions:\n      contents: read\n", header)
+        self.assertNotIn("continue-on-error:", header)
+        self.assertIn("\n    permissions:\n      contents: read\n", header)
         self.assertNotIn("continue-on-error:", steps)
-        self.assertNotIn("public-release-qualification", workflow[:match.start()] + workflow[match.end():])
+        self.assertIn("needs.public-release-qualification.outputs.revision", workflow[:match.start()])
         self.assertEqual(steps.count("persist-credentials: false"), 2)
         self.assertNotIn("GITHUB_TOKEN", steps)
         self.assertNotIn("secrets.", steps)

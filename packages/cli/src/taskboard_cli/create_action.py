@@ -15,7 +15,7 @@ def digest(value):
     return sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
-def create(board, context, fields, action_id):
+def create(board, context, fields, action_id, *, legacy=False):
     # Reserve durably before invoking either transport. Interruption leaves
     # the action unresolved, including if the server committed but never replied.
     identity = digest([context["board"].rstrip("/"), context["actor"]["id"], action_id])
@@ -25,6 +25,13 @@ def create(board, context, fields, action_id):
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
         with closing(sqlite3.connect(folder / "actions.sqlite")) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS actions (
+                identity TEXT PRIMARY KEY, payload TEXT NOT NULL, ticket TEXT
+            )""")
+            # An earlier CLI used --request-key for local actions. Never
+            # resend one of those reservations through the legacy wire path.
+            if legacy and not db.execute("SELECT 1 FROM actions WHERE identity=?", (identity,)).fetchone():
+                return board.invoke("create-task", dict(fields, request_key=action_id), write=True)
             return send_once(db, identity, payload, board, fields)
     except sqlite3.Error as error:
         raise RuntimeError("Cannot read or reserve the local creation action. Check recent tickets.") from error
@@ -32,9 +39,6 @@ def create(board, context, fields, action_id):
 
 def send_once(db, identity, payload, board, fields):
     with db:
-        db.execute("""CREATE TABLE IF NOT EXISTS actions (
-            identity TEXT PRIMARY KEY, payload TEXT NOT NULL, ticket TEXT
-        )""")
         inserted = db.execute("INSERT OR IGNORE INTO actions VALUES (?, ?, NULL)", (identity, payload))
         if not inserted.rowcount:
             saved, ticket = db.execute("SELECT payload, ticket FROM actions WHERE identity=?", (identity,)).fetchone()
