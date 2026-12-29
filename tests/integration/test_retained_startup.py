@@ -10,6 +10,8 @@ import unittest
 from unittest.mock import patch
 from uuid import UUID
 
+import tasks_agent_usage
+import tasks_codex_usage
 import tasks_service
 import tasks_revision_socket
 import test_tasks_service as fixtures
@@ -101,6 +103,92 @@ class RetainedStartupTest(unittest.TestCase):
                 self.start()
             login.assert_not_called()
         self.assertEqual(before, self.snapshot())
+
+    def readers(self):
+        viewer = self.board.provider.people["Sam"]["sub"]
+        sources = {label: str(self.board.scratch / label) for label in ("Work", "Home")}
+        agent = str(self.board.scratch / "agents")
+        parsed = dict(
+            agent_usage_snapshot=tasks_agent_usage.configuration({"TASKS_AGENT_USAGE_SNAPSHOT": agent}),
+            codex_usage=tasks_codex_usage.configuration({
+                "TASKS_CODEX_USAGE_VIEWER_SUBJECT": viewer, "TASKS_CODEX_USAGE_SOURCES": json.dumps(sources),
+            }),
+        )
+        expected = dict(agent_usage_snapshot=agent,
+                        codex_usage=dict(viewer_subject=viewer, sources=list(sources.items())))
+        return parsed, expected
+
+    @patch.dict(os.environ, TASKS_REQUIRE_MEMBER_SCHEMA="main")
+    def test_retained_usage_readers_preserve_stores_and_allow_rotation(self):
+        parsed, expected = self.readers()
+        policy = json.loads(self.policy.read_bytes())
+        before = self.snapshot()
+        for names in (["agent_usage_snapshot"], ["codex_usage"], list(parsed)):
+            with self.subTest(names=names):
+                self.policy.write_text(json.dumps({**policy, **{key: expected[key] for key in names}}))
+                app = self.start(**{key: parsed[key] for key in names})
+                check = app.extensions["retained_policy_check"]
+                check()
+                for path in (parsed["agent_usage_snapshot"], parsed["codex_usage"].sources[0][1]):
+                    temporary = path.with_suffix(".next")
+                    temporary.write_text("rotated")
+                    temporary.replace(path)
+                check()
+                self.assertEqual(before, self.snapshot())
+
+    def test_usage_policy_drift_precedes_stores_even_on_replacement(self):
+        parsed, expected = self.readers()
+        policy = dict(json.loads(self.policy.read_bytes()), **expected)
+        self.policy.write_text(json.dumps(policy))
+        check = self.start(**parsed).extensions["retained_policy_check"]
+        viewer = expected["codex_usage"]
+        for change in (
+            dict(agent_usage_snapshot="/another"), dict(usage=True),
+            dict(codex_usage=dict(viewer, viewer_subject=str(UUID(int=82)))),
+            dict(codex_usage=dict(viewer, sources=viewer["sources"][::-1])),
+            dict(codex_usage=dict(viewer, sources=[("Work", "/another"), viewer["sources"][1]])),
+        ):
+            self.policy.write_text(json.dumps(dict(policy, **change)))
+            with self.subTest(field=next(iter(change))), patch.object(sqlite3.dbapi2, "connect") as driver, \
+                    patch.object(sqlite3, "connect") as direct:
+                with self.assertRaisesRegex(ValueError, "policy mismatch"):
+                    self.start(**parsed)
+                with self.assertRaisesRegex(ValueError, "policy mismatch"):
+                    check()
+                driver.assert_not_called()
+                direct.assert_not_called()
+
+    def test_usage_reader_does_not_enable_upload(self):
+        parsed, expected = self.readers()
+        self.policy.write_text(json.dumps(dict(json.loads(self.policy.read_bytes()), **expected)))
+        with self.assertRaisesRegex(ValueError, "unsupported policy feature"):
+            self.start(**parsed, codex_snapshot_uploader=str(UUID(int=54)),
+                       codex_snapshot_upload_sources=json.dumps({"Work": "/one", "Home": "/two"}))
+
+    def test_worker_confirmation_follows_validation_and_precedes_jobs(self):
+        app = self.start()
+        jobs = unittest.mock.Mock()
+        confirmed = unittest.mock.Mock(side_effect=RuntimeError("proof unavailable"))
+        with patch.object(tasks_revision_socket.BaseApplication, "run", autospec=True) as launch:
+            tasks_revision_socket.serve_revision_socket(
+                app, SimpleNamespace(detach=lambda: 42), jobs=jobs,
+                check_policy=app.extensions["retained_policy_check"], retained_worker_validated=confirmed,
+            )
+        cfg = launch.call_args.args[0].cfg
+        for age in (1, 2):
+            with self.assertRaisesRegex(RuntimeError, "proof unavailable"):
+                cfg.post_worker_init(SimpleNamespace(age=age))
+        self.assertEqual(confirmed.call_args_list, [unittest.mock.call(), unittest.mock.call()])
+        self.policy.unlink()
+        with self.assertRaisesRegex(ValueError, "invalid policy input"):
+            cfg.post_worker_init(SimpleNamespace(age=3))
+        self.assertEqual(confirmed.call_count, 2)
+        jobs.running.assert_not_called()
+
+    def test_confirmation_requires_retained_startup(self):
+        with self.assertRaisesRegex(ValueError, "requires retained validation"):
+            tasks_service.serve(self.board.database, "127.0.0.1", 8000, local_readonly=False,
+                                retained_worker_validated=self.fail)
 
     def test_each_worker_reopens_policy_before_jobs(self):
         app = self.start()

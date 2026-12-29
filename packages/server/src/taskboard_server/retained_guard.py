@@ -65,9 +65,17 @@ def validator(binding, config, base, extensions, push, pilot, enrollments):
     return check
 
 
-def compare_policy(path, **parsed):
+def compare_policy(path, *, agent_usage_snapshot=None, codex_usage=None, **parsed):
     """Compare canonical parser outputs without exposing values in diagnostics."""
     from dataclasses import asdict, is_dataclass
+
+    # Bind configured readers by path. Snapshot files rotate independently.
+    # Omit disabled readers so existing policies remain valid.
+    if agent_usage_snapshot is not None:
+        parsed["agent_usage_snapshot"] = str(agent_usage_snapshot)
+    if codex_usage is not None:
+        parsed["codex_usage"] = dict(viewer_subject=codex_usage.viewer_subject,
+                                     sources=[(label, str(path)) for label, path in codex_usage.sources])
 
     def normalize(value):
         if is_dataclass(value):

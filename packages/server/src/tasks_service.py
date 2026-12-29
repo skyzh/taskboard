@@ -874,7 +874,7 @@ def create_app(
     if validate_retained:
         from taskboard_server import retained_guard
         retained_guard.require(not (github_reader or webhook_secrets or attachment_storage or demo_review_config
-                                    or codex_usage or agent_usage_snapshot or codex_snapshot_uploader
+                                    or codex_snapshot_uploader
                                     or codex_snapshot_upload_sources or external_agent_manager
                                     or external_agent_auth), "unsupported policy feature")
         check_policy = partial(
@@ -886,6 +886,7 @@ def create_app(
             coverage=stats_github_coverage_projects, decision_edits=decision_answer_edits,
             local_reads=local_dri_delivery_reads, usage=api_usage, queue=release_queue_ticket,
             measurement=watcher_measurement_ticket,
+            agent_usage_snapshot=agent_usage_snapshot, codex_usage=codex_usage,
         )
         check_policy()
 
@@ -13450,7 +13451,8 @@ def create_app(
 
 
 def serve(database, host, port, *, local_readonly, portal_reader=False, websocket_revisions=False,
-          marketplace_root=None, postgres_dsn=None, server_config=None, schema_operation=None, validate_retained=False, retained_policy=None):
+          marketplace_root=None, postgres_dsn=None, server_config=None, schema_operation=None,
+          validate_retained=False, retained_policy=None, retained_worker_validated=None):
     from waitress import serve as run_wsgi
     from taskboard_server import installer_witness
     from tasks_github import service_settings as github_settings
@@ -13466,6 +13468,8 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             raise ValueError("Bind to a loopback address and use the approved HTTPS reverse proxy for shared access.")
         if not (DIST / "index.html").is_file():
             raise ValueError(FRONTEND_BUILD_HELP)
+    if retained_worker_validated is not None and not validate_retained:
+        raise ValueError("Worker confirmation requires retained validation.")
     if bool(validate_retained) != (retained_policy is not None):
         raise ValueError("Supply retained validation and policy together.")
     if validate_retained and any(name in os.environ for name in (
@@ -13634,6 +13638,7 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             serve_revision_socket(
                 app, listener, witness=witness, runtime_stage_probe=stage_probe, jobs=jobs,
                 check_policy=app.extensions["retained_policy_check"] if validate_retained else None,
+                retained_worker_validated=retained_worker_validated,
             )
         else:
             if jobs:
