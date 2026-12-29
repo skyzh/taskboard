@@ -6046,9 +6046,16 @@ def create_app(
     @app.get("/api/v1/tasks/<number>")
     def task(number):
         actor = current_actor()
-        result = compatible_answer_read(
-            lambda projection: detail(task_number(number), actor, answer_projection=projection),
-        )
+
+        def render(projection):
+            # Each disclosure retry needs a new snapshot. Close it before authorization.
+            tables = ("tasks", "events", "task_steps", "task_tags", "task_references", "task_sources",
+                      "peer_asks", "task_goals", "goal_outcomes", "goal_outcome_work", "activity_deletions",
+                      "project_ring1", "project_dri_removals", "knowledge_archive_state", "knowledge_recurring_stages")
+            with tasks_storage.read_with_schema_cache(db(), preload=tables), profiles.visible_snapshot(db(), base):
+                return detail(task_number(number), actor, answer_projection=projection)
+
+        result = compatible_answer_read(render)
         if api_usage and result["task"]["record_kind"] == "knowledge":
             g.usage_lookup = "knowledge-open"
         return result
@@ -8158,7 +8165,9 @@ def create_app(
                 raise RequestError("Choose the exact watched event or continue from the Inbox cursor.")
 
             def render(projection):
-                with tasks_storage.read(db()) as connection:
+                tables = ("tasks", "events", "attention_requests", "activity_deletions",
+                          "project_ring1", "project_dri_removals")
+                with tasks_storage.read_with_schema_cache(db(), preload=tables) as connection:
                     board = query(connection)
                     now = ledger.timestamp()
                     for selected_state in (unified_inbox.STATES if event_id is not None else (state,)):

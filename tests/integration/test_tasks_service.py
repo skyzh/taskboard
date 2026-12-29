@@ -13847,6 +13847,33 @@ class TasksServiceTest(BackendTestCase):
         history = self.call(sam, "/api/v1/notifications/ask-history").json["items"]
         self.assertEqual({item["ticket"] for item in history if item.get("selected_choices") == selected}, {"T-1", "T-2"})
 
+    def test_ticket_and_inbox_retry_after_closing_the_read_snapshot(self):
+        import tasks_decision_edits
+        import tasks_storage
+
+        app = self.app(portal_reader=True)
+        owner, _ = self.login(app, "Avery")
+        recipient, key = self.login(app, "Sam")
+        self.action(owner, "create-task", {"title": "Choose a format", "step": "Review the options."})
+        self.action(owner, "raise-attention", {
+            "id": "T-1", "recipient": key, "reason": "Which format?", "options": '["CSV", "JSON"]',
+        })
+        authorize = tasks_decision_edits.authorize_disclosure
+        for path in ("/api/v1/tasks/T-1", "/api/v1/notifications/inbox?view=unified&type=question"):
+            attempts = []
+
+            def retry_once(db, generations, **kwargs):
+                self.assertFalse(db.in_transaction)
+                attempts.append(kwargs["viewer"])
+                return len(attempts) > 1 and authorize(db, generations, **kwargs)
+
+            with patch.object(tasks_decision_edits, "authorize_disclosure", retry_once), \
+                    patch.object(tasks_storage, "_columns", wraps=tasks_storage._columns) as columns:
+                result = self.call(recipient, path).json
+            self.assertEqual(attempts, [key, key])
+            self.assertIn("Which format?", json.dumps(result))
+            self.assertFalse(any(call.args[1] == "tasks" for call in columns.call_args_list))
+
     def test_ticket_members_can_resolve_asks_and_questions_without_changing_personal_routing(self):
         import tasks_projects
         import tasks_ring1

@@ -12,7 +12,7 @@ import { entryHref, StagedWork, TicketKnowledgeLinks } from './Knowledge.jsx'
 import { AttentionRequestRows, useAttentionRequestsPage } from './AttentionRequests.jsx'
 import DecisionAnswerReceipt from './DecisionAnswerReceipt.jsx'
 import DecisionForm, { LinkedDecision, mayAnswer, QuestionPrompt } from './DecisionForm.jsx'
-import InboxReceiptActions, { askInboxReturnHref, decisionsHref, readAskInboxPass } from './InboxReceiptActions.jsx'
+import InboxReceiptActions, { QuestionInboxReads, askInboxReturnHref, decisionsHref, readAskInboxPass } from './InboxReceiptActions.jsx'
 import { WorkflowPrompt } from './FieldGuidance.jsx'
 import { MergeQueue } from './MergeQueue.jsx'
 import ReportGoalHealth from './ReportGoalHealth.jsx'
@@ -754,14 +754,15 @@ export function TaskDetail({ id, revision, session, onChanged,
   const { relationships, ready: relationshipsReady, status: relationshipStatus } = useTicketRelationships(
     record, canOpenGraph && !history && !progression, revision,
   )
-  const activity = useLoadedPages(history || showGraph ? null : `/tasks/${id}/activity`,
+  const inboxPass = useMemo(() => readAskInboxPass(new URLSearchParams(detailContext)), [detailContext])
+  const waitForQuestion = actorKind === 'human' && inboxPass?.at && (attentionRequest || decisionRequest) && !task
+  const activity = useLoadedPages(history || showGraph || waitForQuestion ? null : `/tasks/${id}/activity`,
     progression ? { view: 'progression' } : {}, revision, activityPageOptions)
   const canWatch = signedIn && task && !history && !knowledge && !showProgression
   const canAnswer = task && mayAnswer(task, session)
   const human = session.data?.actor?.kind === 'human'
   const portalTeam = actorKind === 'portal' && session.data?.capabilities?.team_asks === true
   const requestId = (signedIn || portalTeam) && decisionRequest === undefined ? attentionRequest : undefined
-  const inboxPass = useMemo(() => readAskInboxPass(new URLSearchParams(detailContext)), [detailContext])
   const decisionPass = decisionRequest ? inboxPass : undefined
   const attention = useAttentionRequestsPage({
     taskId: id, requestId, readRequests: human && !history && !progression && !knowledge,
@@ -879,7 +880,7 @@ export function TaskDetail({ id, revision, session, onChanged,
       </article>
     )
   }
-  return (
+  const content = (
     <article ref={article} id={anchor.slice(1)} className={`record-detail-frame task-detail${knowledge ? '' : ' record-detail-typography'}${sidebar ? ' has-sidebar' : ''}`}
       aria-labelledby={`task-heading-${id}`} tabIndex={-1}>
       {heading}
@@ -1034,6 +1035,11 @@ export function TaskDetail({ id, revision, session, onChanged,
       </div>}
     </article>
   )
+  if (!human || !inboxPass?.at || !(requestId || decisionRequest)) return content
+  const after = requestId ? { kind: 'request', id: requestId } : { kind: 'decision', id: decisionRequest }
+  return <QuestionInboxReads key={viewerId} project={decisionProject} revision={revision} pass={inboxPass} after={after}>
+    {content}
+  </QuestionInboxReads>
 }
 
 export function ActivityEntry({ event, selected = false, project }) {

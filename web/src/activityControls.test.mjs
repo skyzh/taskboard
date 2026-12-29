@@ -53,7 +53,7 @@ let DriMilestones
 let GoalForm
 let TaskRow
 let AttentionRequests
-let InboxReceiptActions
+let InboxReceiptActions, QuestionInboxReads, InboxPreviewEnabled
 let actionableInboxPath
 let inboxItemHref
 let readAskInboxPass
@@ -101,7 +101,8 @@ before(async () => {
         export { default as DriGoal, DriMilestones, GoalForm } from './DriGoal.jsx'
         export { TaskRow } from './WorkRow.jsx'
         export { default as AttentionRequests } from './AttentionRequests.jsx'
-        export { default as InboxReceiptActions, actionableInboxPath, inboxItemHref, readAskInboxPass, askInboxReturnHref } from './InboxReceiptActions.jsx'
+        export { InboxPreviewEnabled } from './InboxPreview.jsx'
+        export { default as InboxReceiptActions, QuestionInboxReads, actionableInboxPath, inboxItemHref, readAskInboxPass, askInboxReturnHref } from './InboxReceiptActions.jsx'
         export { default as SentAttentionRequests } from './SentAttentionRequests.jsx'
         export { default as Stats } from './Stats.jsx'
         export { default as QueuedAsks } from './QueuedAsks.jsx'
@@ -183,7 +184,7 @@ before(async () => {
     ReminderDate, PendingReports, Reports, ReportingLines, ReportRequests, AssigneePage, assigneeReportSections, EventRow, progressionRows, OutcomeRow, Outcomes, TeamBriefing, DiagnosticsSettings,
     TimeZoneContext, createTimeZoneFormatters,
     Notifications, AgentManagement, Goals, GoalOccurrences, DriGoal, DriMilestones, GoalForm, TaskRow, AttentionRequests, Stats, QueuedAsks, MyActivity, Knowledge,
-    knowledgeListHref, StageKnowledgeForm, StagedWork, signInHref, AssigneeAvatar, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxReceiptActions, actionableInboxPath, inboxItemHref, readAskInboxPass, askInboxReturnHref,
+    knowledgeListHref, StageKnowledgeForm, StagedWork, signInHref, AssigneeAvatar, RecordHistory, AgentPromptSettings, SentAttentionRequests, InboxPreviewEnabled, InboxReceiptActions, QuestionInboxReads, actionableInboxPath, inboxItemHref, readAskInboxPass, askInboxReturnHref,
     TicketDetailNavigation, ticketDetailHref, KnowledgeRecordTools, KnowledgeStageReview,
   } = module.exports)
 })
@@ -6410,4 +6411,32 @@ test('Needs you puts the ticket before each Ask, FYI and decision, respecting pr
   assert.match(enabled, /request-lines-detail">Decision body/)
   assert.match(enabled, /request-tag">release.*request-tag">timing/)
   assert.doesNotMatch(enabled, /Additional details/)
+})
+
+test('Question ticket starts queue and preview before detail and shares only the matching position', () => {
+  const props = { project: 'T', revision: 1, after: { kind: 'request', id: 8 },
+    pass: { at: '2026-12-29T12:00:00Z', tag: 'release' } }
+  const path = actionableInboxPath('T', props)
+  const previews = []
+  const original = fixture.pages['/notifications/inbox']
+  fixture.pages['/notifications/inbox'] = filters => {
+    previews.push(filters)
+    return {}
+  }
+  try {
+    for (const id of [null, 8, 9]) {
+      fixture.resourceReads = []
+      const receipt = id && React.createElement(InboxReceiptActions, { ...props, after: { ...props.after, id } })
+      renderToStaticMarkup(React.createElement(InboxPreviewEnabled.Provider, { value: true },
+        React.createElement(QuestionInboxReads, props, receipt)))
+      const reads = fixture.resourceReads.filter(Boolean)
+      assert.deepEqual(reads, id === 9
+        ? [path, actionableInboxPath('T', { ...props, after: { ...props.after, id } })] : [path])
+    }
+    assert.equal(previews.length, 3)
+    assert.ok(previews.every(filters => filters.project === 'T' && filters.type === 'question' && filters.tag === 'release'))
+  } finally {
+    fixture.pages['/notifications/inbox'] = original
+    delete fixture.resourceReads
+  }
 })
