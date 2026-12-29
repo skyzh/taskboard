@@ -216,11 +216,11 @@ function PersonalNotifications({ revision, actor, teamAsks, onChanged, view, pro
     <NotificationLog project={project} state={logFilters.state} kind={logFilters.kind} agent={logFilters.agent}
       allProjects={logFilters.allProjects} projects={projects} revision={revision} />
   </>
-  if (view.kind === 'message') return <FocusedInboxMessage key={`${project || 'all'}:${message}`} eventId={message}
+  if (view.kind === 'message') return <FocusedInboxMessage viewer={actor?.id} key={`${actor?.id}:${project || 'all'}:${message}`} eventId={message}
     revision={revision} project={project} onChanged={onChanged} />
 
   return <>
-    <UnifiedInbox viewer={actor?.id} key={project || 'all'} params={params} legacyQuestions={view.legacyQuestions}
+    <UnifiedInbox viewer={actor?.id} key={`${actor?.id}:${project || 'all'}`} params={params} legacyQuestions={view.legacyQuestions}
       revision={revision} project={project} onChanged={onChanged} allowQuestionReply={actor?.kind === 'human'}
       teamAsks={teamAsks} />
     {actor?.kind === 'agent' && <AgentInboxWork key={`${actor.id}:${project || 'all'}`}

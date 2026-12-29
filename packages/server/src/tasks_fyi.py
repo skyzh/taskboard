@@ -1,5 +1,7 @@
 """Private snapshots of the prior text and evidence for an edited FYI."""
 
+from collections import Counter
+from hashlib import sha256
 import json
 
 import tasks_storage
@@ -75,3 +77,50 @@ def snapshot(db, request_id, revision):
         HISTORY + " WHERE request_id = ? AND revision = ?",
         (request_id, revision),
     ).fetchone()
+
+
+def fingerprint(row):
+    """Bind the displayed payload even if lost history reuses a revision number."""
+    fields = (row["id"], row["task_id"], row["sender"], row["recipient"], row["raised_at"],
+              row["reason"], row["links"], saved_tags(row), row["fyi_priority"])
+    return sha256(json.dumps(fields).encode()).hexdigest()
+
+
+def intact_history(db, number, revision, sender):
+    """Every surviving edit audit needs its own corresponding snapshot."""
+    versions = db.execute(
+        "SELECT revision, superseded_at FROM attention_fyi_revisions WHERE request_id = ? ORDER BY revision",
+        (number,),
+    ).fetchall()
+    if len(versions) != revision or any(row[0] != i for i, row in enumerate(versions)):
+        return False
+    if not tasks_storage.has_table(db, "audit_events"):
+        return revision == 0
+    witnesses = Counter(row[1] for row in versions)
+    for actor, at in db.execute(
+        "SELECT actor, at FROM audit_events WHERE operation = 'edit-fyi' AND record_id = ?",
+        (str(number),),
+    ):
+        if actor != sender or not witnesses[at]:
+            return False
+        witnesses[at] -= 1
+    return True
+
+
+# Handled FYIs use the request's private JSON payload. The receipt has the
+# same retention and import lifecycle as the FYI, never an answer or event.
+def suggestion(row):
+    if row["intent"] == "fyi" and row["handled_at"] and row["question"]:
+        return json.loads(row["question"]).get("fyi_suggestion")
+    return None
+
+
+def owner_suggestions(db, task, owner):
+    rows = db.execute("""
+        SELECT question FROM attention_requests
+        WHERE task_id = ? AND sender = ? AND intent = 'fyi' AND handled_at IS NOT NULL
+          AND question IS NOT NULL AND json_extract(question, '$.fyi_suggestion.ready_event_id') IS NOT NULL
+        ORDER BY CAST(json_extract(question, '$.fyi_suggestion.ready_event_id') AS BIGINT) DESC
+        LIMIT 10
+    """, (task, owner))
+    return [value for row in rows if (value := json.loads(row[0])["fyi_suggestion"])["owner"] == owner]

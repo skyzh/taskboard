@@ -199,6 +199,9 @@ ATTENTION_FROM = """
 ATTENTION_SELECT = f"""
     SELECT attention_requests.*, tasks.title AS task_title, tasks.priority AS ticket_priority,
            CASE WHEN attention_requests.intent = 'fyi' THEN {tasks_fyi.priority_sql("attention_requests")} END AS fyi_priority,
+           CASE WHEN attention_requests.intent = 'fyi' THEN
+               (SELECT MAX(id) FROM events WHERE task_id = tasks.id AND {ledger.CURRENT_STATE_EVENT})
+           END AS fyi_event,
            {TASK_REFERENCE} AS task_key,
            blocked.id AS blocked_id, blocked.title AS blocked_title,
            blocked.project_prefix || '-' || COALESCE(blocked.project_number, blocked.id) AS blocked_key,
@@ -6410,7 +6413,8 @@ class BoardQueries:
         items = []
         for row in rows:
             rollout_check = row["sender"] == "Taskboard" and (row["request_key"] or "").startswith("rollout-")
-            question = json.loads(row["question"]) if row["question"] is not None else None
+            suggestion = tasks_fyi.suggestion(row)
+            question = json.loads(row["question"]) if row["intent"] != "fyi" and row["question"] else None
             team_project = question.get(TEAM_ASK_PROJECT) if question and not row["recipient"] else None
             items.append({
                 **{key: row[key] for key in (
@@ -6427,8 +6431,10 @@ class BoardQueries:
                 **({"priority": question[ledger.ASK_PRIORITY_FIELD]} if question and ledger.ASK_PRIORITY_FIELD in question
                    else {}),
                 **({"ticket_priority": row["ticket_priority"]} if with_ticket_priority else {}),
-                **({"revision": fyi_revisions.get(row["id"], 0), "priority": row["fyi_priority"]}
+                **({"revision": fyi_revisions.get(row["id"], 0), "priority": row["fyi_priority"],
+                    "fyi_target": tasks_fyi.fingerprint(row), "ticket_event": row["fyi_event"]}
                    if row["intent"] == "fyi" else {}),
+                **({"suggestion": suggestion["text"]} if suggestion else {}),
                 **({"canceled_at": row["canceled_at"]} if row["canceled_at"] is not None else {}),
                 **({"answer": row["answer"]} if row["answer"] is not None else {}),
                 **({"rollout_check": True} if rollout_check else {}),
@@ -6595,7 +6601,7 @@ class BoardQueries:
                             intent="ask" if row["blocked_id"] is not None else row["intent"] or "request")
                 if row["answer"] is not None:
                     item.update(answer=row["answer"], handled_at=row["handled_at"], response_ref=f"ask:{row['id']}")
-                if row["question"] is not None:
+                if row["intent"] != "fyi" and row["question"] is not None:
                     question = json.loads(row["question"])
                     if row["intent"] == "decision":
                         event = row["answer_event_id"]

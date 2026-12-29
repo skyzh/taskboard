@@ -218,6 +218,11 @@ def task_details(board, url, number, *, workers_only=False, guidance=None, conte
     text.append(task_url(url, task))
     if not workers_only and (event := task.get("event_id")):
         text.append(f"Current event · {event}")
+    if not workers_only:
+        for entry in detail.get("fyi_suggestions", ()):
+            author = (entry.get("author_profile") or {}).get("name") or entry["author"]
+            text.append(f"Private FYI {entry['request_id']} · Revision {entry['revision']} · {author} · {entry['at']}")
+            text.extend(f"  │ {line}" for line in entry["text"].splitlines())
     if not workers_only and task.get("wait_prompt"):
         text.append(f"Before waiting · {task['wait_prompt']}")
     if not workers_only and (proof := task.get("context", {}).get("wait_evidence")):
