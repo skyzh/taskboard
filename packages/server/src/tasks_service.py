@@ -325,10 +325,19 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
     notification_log.ensure_schema(db)
     wake_members.ensure_schema(db)
     wake_plan_receipts.ensure_schema(db)
+    _bind_board_settings(db, url, server_id, allow_url_change=True)
+    with startup_phase(timing, "peer_title_refresh"):
+        peer_asks.refresh_generated_titles(db)
+
+
+def _bind_board_settings(db, url, server_id, *, allow_url_change):
     pinned = db.execute("SELECT value FROM board_settings WHERE key = 'raft_server_id'").fetchone()
     if pinned and server_id and pinned["value"] != server_id:
         raise ValueError("The task ledger is already bound to another Raft Server.")
-    if url and ledger.live_board_url(db) != url:
+    current = ledger.live_board_url(db) if url else None
+    if url and current != url:
+        if current and not allow_url_change:
+            raise ValueError("The PostgreSQL board is configured for a different URL.")
         db.execute("INSERT INTO board_settings VALUES ('live_url', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", (url,))
         audit.record(db, scope="operator", actor=None, operation="set",
                      record_type="board_setting", record_id="live_url", at=ledger.timestamp())
@@ -336,8 +345,6 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
         db.execute("INSERT INTO board_settings VALUES ('raft_server_id', ?)", (server_id,))
         audit.record(db, scope="operator", actor=None, operation="set",
                      record_type="board_setting", record_id="raft_server_id", at=ledger.timestamp())
-    with startup_phase(timing, "peer_title_refresh"):
-        peer_asks.refresh_generated_titles(db)
 
 
 def prepare_postgres(dsn, url, server_id, *, member_schema=None, history=None, oidc_issuer=None, initial_project=None,
@@ -385,16 +392,7 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         projects.ensure_alias_schema(db)
         ring1.ensure_schema(db)
         local_dri.ensure_schema(db)
-        pinned = db.execute("SELECT value FROM board_settings WHERE key = 'raft_server_id'").fetchone()
-        if server_id and pinned and pinned["value"] != server_id:
-            raise ValueError("The task ledger is already bound to another Raft Server.")
-        current = ledger.live_board_url(db)
-        if url and current and current != url:
-            raise ValueError("The PostgreSQL board is configured for a different URL.")
-        if url and not current:
-            db.execute("INSERT INTO board_settings VALUES ('live_url', ?)", (url,))
-        if server_id and not pinned:
-            db.execute("INSERT INTO board_settings VALUES ('raft_server_id', ?)", (server_id,))
+        _bind_board_settings(db, url, server_id, allow_url_change=False)
         if oidc_issuer is not None:
             oidc_members.bind_issuer(db, oidc_issuer)
         goals.ensure_extended_schema(db)

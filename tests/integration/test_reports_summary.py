@@ -181,11 +181,11 @@ def replay_active_summary_goal_completions(test, board, app, connect):
         board.action(viewer, "reports-summary", query_string={"project": "LAB"}, status=404)
 
 
-class MovedReviewReadTest(unittest.TestCase):
-    def test_missing_receipt_skips_unrelated_sqlite_logs(self):
+class MovedReviewReadTest(fixtures.BackendTestCase):
+    def test_missing_receipt_skips_unrelated_logs(self):
         import tasks_goal_cadence as cadence
 
-        board = fixtures.TasksServiceTest()
+        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(board.doCleanups)
         board.setUp()
         app = board.app(portal_reader=True)
@@ -193,11 +193,26 @@ class MovedReviewReadTest(unittest.TestCase):
         ticket = board.action(owner, "save-goal", {"kind": "standing", "summary": "Check delivery"})["ticket"]
         with closing(board.connect()) as db, write(db):
             number = projects.resolve(db, ticket)
-            db.executemany(
-                """INSERT INTO events (task_id, action, actor, at, state, note, links)
-                   VALUES (?, 'log', ?, '2030-04-01T17:00:00Z', 'ready', 'Update', '[]')""",
-                [(number, actor)] * 1000,
-            )
+            statement = """INSERT INTO events (task_id, action, actor, at, state, note, links)
+                           VALUES (?, 'log', ?, '2030-04-01T17:00:00Z', 'ready', 'Update', '[]')"""
+            rows = [(number, actor)] * 1000
+            if self.postgres_dsn:
+                from tasks_storage import postgres_sql
+                with db.connection.cursor() as cursor:
+                    cursor.executemany(postgres_sql(statement, bound=True), rows)
+                db.execute("ANALYZE events")
+                execute = db.execute
+                plans = []
+
+                def explained(sql, params):
+                    plans.extend(row[0] for row in execute("EXPLAIN " + sql, params))
+                    return execute(sql, params)
+
+                with patch.object(db, "execute", explained):
+                    self.assertIsNone(cadence.occurrence_receipt(db, number, f"review:{ticket}:2030-04-01", summary=True))
+                self.assertIn("events_goal_occurrence", "\n".join(plans))
+                return
+            db.executemany(statement, rows)
             # A full history scan needs thousands of VM steps even for an absent key.
             db.set_progress_handler(lambda: 1, 1000)
             try:

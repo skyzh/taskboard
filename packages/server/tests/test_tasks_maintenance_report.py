@@ -1,9 +1,9 @@
 """Exercise maintenance findings with disposable project and request records."""
 
 from argparse import Namespace
-import sqlite3
 import unittest
 
+from selected_storage import empty_database
 from taskboard_server.migrations.settings import CREATE_SETTINGS
 import tasks_core as ledger
 import tasks_maintenance_report as report
@@ -18,9 +18,7 @@ LATER = "2026-11-21T07:00:00Z"
 
 class MaintenanceReportTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
+        self.db = empty_database(self, foreign_keys=False)
         ledger.ensure_schema(self.db)
         projects.register(self.db, "LAB", "Fixture project", "Avery")
 

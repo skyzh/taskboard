@@ -210,7 +210,7 @@ class TasksTest(unittest.TestCase):
     def test_signed_request_review_round_trip_preserves_decision_until_withdrawn(self):
         from test_tasks_service import TasksServiceTest
 
-        board = TasksServiceTest()
+        board = TasksServiceTest(postgres_dsn=getattr(self, "postgres_dsn", None))
         self.addCleanup(board.doCleanups)
         board.setUp()
         app = board.app(portal_reader=True)

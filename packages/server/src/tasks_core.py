@@ -3035,7 +3035,7 @@ def _run_project_or_receipt(args, *, path=None, db=None):
             raise ValueError("Select an initialized task ledger.")
         connection = closing(tasks_storage.open_sqlite(path))
     with connection as ledger:
-        if path is not None and args.command != "notification-event":
+        if args.command != "notification-event":
             check_operator_schema(ledger)
         if args.command == "register-project":
             project, settings = register_project_on(ledger, args.prefix, args.title, args.dri, args)
@@ -3115,12 +3115,8 @@ def run_operator(args):
                 with closing(tasks_storage.Postgres(dsn)) as db:
                     if args.command in _PROJECT_AND_RECEIPT_COMMANDS:
                         _run_project_or_receipt(args, db=db)
-                    elif args.command in (maintenance.READ, maintenance.WRITE):
+                    elif args.command in (maintenance.READ, maintenance.WRITE, "recurring-tick"):
                         print(_ledger_operation(db, args, None))
-                    elif args.command == "recurring-tick":
-                        output = save_task(db, args, [])
-                        _collect_operator_stats(args, None)
-                        print(output)
                     elif args.command == "restore-legacy-goals":
                         from tasks_goals import restore_legacy_goals
 
