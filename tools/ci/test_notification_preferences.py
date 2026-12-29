@@ -52,7 +52,7 @@ from test_tasks_migrations import (
     replay_decision_reminders, replay_merge_queue_index, replay_retirements,
     replay_wait_link_compatibility, replay_release_watch_migration, replay_stamped_intake_errors,
     replay_snapshot_migration, replay_core_index_migration, replay_goal_evidence_migration, replay_worker_start_migration, replay_backfill_migration, replay_report_index_migration, replay_relationship_successor, replay_tasks_dri_migration,
-    replay_validate_only_startup, replay_versioned_profiles,
+    replay_validate_only_startup, replay_versioned_profiles, replay_watch_index_repair,
 )
 from test_tasks_project_move import replay_move
 from test_tasks_postboards import replay_postboards
@@ -1210,6 +1210,159 @@ class StorageReplayTest(unittest.TestCase):
         replay_browser_push_categories(self, self.board, lambda config: self.postgres_app(
             dsn, browser_push_config=config, project_admin_subject=self.board.provider.people["Sam"]["sub"],
         ), lambda: Postgres(dsn))
+
+    def test_postgres_reopened_priority_keeps_ready_age_and_state(self):
+        from test_tasks import replay_ready_priority
+
+        dsn = self.postgres_fixture()
+        owner, _ = self.board.login(self.postgres_app(dsn), "Avery")
+        for minute, title in enumerate(("Existing work", "First High", "Second High")):
+            with patch("tasks_core.timestamp", return_value=f"2026-11-19T15:0{minute}:00Z"):
+                self.board.action(owner, "create-task", {"title": title, "step": "Read."})
+        owner, _ = self.board.login(self.postgres_app(dsn), "Avery")
+        replay_ready_priority(self, self.board, owner, lambda: Postgres(dsn))
+
+    def test_postgres_project_number_installed_after_seed_before_aliases(self):
+        import tasks_projects
+        from taskboard_server.migrations import project_numbers
+
+        install = project_numbers.install
+
+        def checked_install(db):
+            self.assertEqual(db.execute("SELECT prefix FROM projects").fetchone()[0], "T")
+            for name in ("task_project_number", "task_project_aliases"):
+                self.assertIsNone(db.execute("SELECT to_regclass(?)", (name,)).fetchone()[0])
+            install(db)
+
+        for versioned in (False, True):
+            with self.subTest(versioned=versioned), closing(Postgres(self.postgres_fixture())) as db:
+                db.execute("CREATE TABLE tasks (id BIGINT PRIMARY KEY)")
+                with patch.object(project_numbers, "install", side_effect=checked_install) as installer:
+                    tasks_projects.ensure_schema(db, versioned=versioned)
+                    installer.assert_called_once_with(db)
+                self.assertTrue(db.has_table("task_project_aliases"))
+                index = db.execute("SELECT pg_get_indexdef('task_project_number'::regclass)").fetchone()[0]
+                self.assertIn("(project_prefix, project_number)", index)
+
+    def test_postgres_watch_index_repair_checks_ownership_and_rolls_back(self):
+        dsn = self.postgres_fixture()
+        engine = postgres_engine(dsn)
+        self.addCleanup(engine.dispose)
+        replay_watch_index_repair(self, lambda **options: self.postgres_app(dsn, **options), engine)
+
+    def test_postgres_missing_registry_or_history_cannot_be_reseeded(self):
+        for table in ("projects", "task_steps", "ticket_rollouts"):
+            with self.subTest(table=table):
+                dsn = self.postgres_fixture()
+                self.postgres_app(dsn, initial_project=("DEV", "Original"))
+                with closing(Postgres(dsn)) as db:
+                    if table == "projects":
+                        db.execute("DELETE FROM projects")
+                    else:
+                        db.execute(f"DROP TABLE {table}")
+                    message = "default project" if table == "projects" else table
+                    for action in ("check", "upgrade"):
+                        with self.assertRaisesRegex(ValueError, message):
+                            self.postgres_app(dsn, initial_project=("DEV", "Replacement"), schema_operation=action)
+                    if table == "projects":
+                        self.assertIsNone(db.execute("SELECT 1 FROM projects").fetchone())
+                    else:
+                        self.assertFalse(db.has_table(table))
+
+    def test_postgres_worker_and_checklist_upgrade_is_atomic(self):
+        from sqlalchemy import inspect
+        from taskboard_server.migrations import checklist, worker_runs
+        from tasks_storage import postgres_ddl
+
+        dsn = self.postgres_fixture()
+        self.postgres_app(dsn)
+        engine = postgres_engine(dsn)
+        self.addCleanup(engine.dispose)
+        with engine.begin() as db:
+            db.exec_driver_sql("INSERT INTO tasks (id, title, dri, brief) VALUES (1, 'Keep', 'Avery', 'Check')")
+            db.exec_driver_sql("""INSERT INTO worker_runs (task_id, worker, role, brief, effort, status, assigned_at)
+                                  VALUES (1, 'Sam', 'review', 'Check', 'high', 'assigned', '2026-01-01')""")
+            db.exec_driver_sql("""INSERT INTO peer_asks (task_id, source_task_id, requester, recipient, review_run_id)
+                                  VALUES (1, 1, 'Avery', 'Sam', 1)""")
+            for field in worker_runs.METADATA:
+                db.exec_driver_sql(f"ALTER TABLE worker_runs DROP COLUMN {field.split()[0]}")
+            db.exec_driver_sql("DROP TABLE task_steps")
+            db.exec_driver_sql(postgres_ddl(checklist.definition(checklist.NINE)))
+            db.exec_driver_sql("INSERT INTO task_steps(task_id, position, label, checked) VALUES (1, 1, 'Keep', 1)")
+
+        with self.assertRaisesRegex(ValueError, "Legacy task_steps"):
+            self.postgres_app(dsn, schema_operation="check")
+        install = worker_runs.install
+
+        def interrupt(connection, width):
+            install(connection, width)
+            raise RuntimeError("interrupted worker upgrade")
+
+        with patch.object(worker_runs, "install", interrupt), self.assertRaisesRegex(RuntimeError, "interrupted worker"):
+            self.postgres_app(dsn, schema_operation="upgrade")
+        self.assertEqual(len(inspect(engine).get_columns("task_steps")), 9)
+        self.assertEqual(len(inspect(engine).get_columns("worker_runs")), len(worker_runs.LEGACY))
+        self.postgres_app(dsn, schema_operation="upgrade")
+        self.postgres_app(dsn, schema_startup="validate-only")
+        with engine.begin() as db:
+            self.assertEqual(db.exec_driver_sql("SELECT review_run_id FROM peer_asks").all(), [(1,)])
+            self.assertEqual(db.exec_driver_sql("SELECT id, model FROM worker_runs").all(), [(1, None)])
+            self.assertEqual(db.exec_driver_sql("SELECT label, checked, outcome FROM task_steps").all(), [("Keep", 1, None)])
+            db.exec_driver_sql("ALTER TABLE worker_runs DROP COLUMN model")
+        with self.assertRaisesRegex(ValueError, "incompatible worker_runs"):
+            self.postgres_app(dsn, schema_operation="upgrade")
+
+    def test_postgres_losing_one_job_session_blocks_the_group(self):
+        from contextlib import ExitStack
+        from threading import Event
+        import tasks_storage
+        from taskboard_server.scheduled_work import JobTerm, ownership
+
+        dsn = self.postgres_fixture()
+        self.postgres_app(dsn)
+        ledger = tasks_storage.ScheduleBoard(self.board.scratch / "plan", dsn)
+        runtime = self.enterContext(closing(tasks_storage.worker_runtime(ledger)))
+        jobs = ("schedule", "delivery", "stats")
+        for lost in jobs:
+            with self.subTest(lost=lost), ExitStack() as locks:
+                sessions = {job: locks.enter_context(ExitStack()) for job in jobs}
+                checks = [sessions[job].enter_context(ownership(ledger, job)) for job in jobs]
+                term = JobTerm(Event(), checks, runtime)
+                with term.connection() as db:
+                    self.assertEqual(db.execute("SELECT COUNT(*) FROM tasks").fetchone()[0], 0)
+                sessions[lost].close()
+                with ownership(ledger, lost), self.assertRaises(tasks_storage.PostgresUnavailable), term.connection():
+                    self.fail("lost job session allowed a pooled write")
+                self.assertTrue(term.lost)
+                with runtime.connection() as db:
+                    self.assertEqual(db.execute("SELECT 1").fetchone()[0], 1)
+
+    def test_postgres_worker_returns_clean_leases_and_drains_on_close(self):
+        from tasks_storage import ScheduleBoard, worker_runtime
+
+        dsn = self.postgres_fixture()
+        self.postgres_app(dsn)
+        ledger = ScheduleBoard(self.board.scratch / "plan", dsn)
+        runtime = self.enterContext(closing(worker_runtime(ledger)))
+        runtime.pool.resize(1, 1)
+
+        def settings(db):
+            return tuple(db.execute(f"SHOW {name}").fetchone()[0] for name in ("lock_timeout", "statement_timeout"))
+
+        with runtime.connection() as db:
+            original = settings(db)
+            connection = db.connection
+            db.execute("SET lock_timeout = '17s'")
+            db.execute("SET statement_timeout = '19s'")
+            db.execute("BEGIN")
+            db.execute("INSERT INTO tasks (id, title, dri, brief) VALUES (1, 'Discard', 'Avery', 'Test')")
+        with runtime.connection() as db:
+            self.assertIs(db.connection, connection)
+            self.assertEqual(settings(db), original)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM tasks").fetchone()[0], 0)
+            runtime.close()
+            self.assertFalse(connection.closed)
+        self.assertTrue(connection.closed)
 
     def test_postgres_rollback_accepts_only_the_known_additive_schema(self):
         dsn = self.postgres_fixture()

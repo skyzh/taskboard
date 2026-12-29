@@ -3,14 +3,15 @@
 from contextlib import ExitStack, closing
 import json
 import os
-import sqlite3
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
-from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
 import tasks_service
+import test_tasks_service as fixture
+from postgres_fixture import disposable_schema
+from tasks_storage import ScheduleBoard, open_job_ledger, write
 from taskboard_server import job_host as jobs
 from taskboard_server import managed_ready_operator
 
@@ -19,41 +20,42 @@ SERVER = "12345678-1234-4123-8123-123456789abc"
 RAFT = {"server_id": SERVER, "client_id": "app", "client_secret": "fixture"}
 
 
-class JobHostTest(TestCase):
+class JobHostTest(fixture.BackendTestCase):
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
-        self.board = self.root / "board"
-        with closing(sqlite3.connect(self.board)) as db, db:
-            from taskboard_server.migrate import application_head
-            db.execute("CREATE TABLE taskboard_schema_revision (version_num TEXT PRIMARY KEY)")
-            db.execute("INSERT INTO taskboard_schema_revision VALUES (?)", (application_head(),))
-            db.execute("CREATE TABLE board_settings (key TEXT PRIMARY KEY, value TEXT)")
-            db.execute("INSERT INTO board_settings VALUES ('raft_server_id', ?)", (SERVER,))
         self.path = self.root / "plan"
-        self.plan = dict(ledger=str(self.board), server=SERVER, slug="test",
+        self.database = self.root / "board" if not self.postgres_dsn else None
+        self.dsn = disposable_schema(self.postgres_dsn, self.addCleanup) if self.postgres_dsn else None
+        self.board = ScheduleBoard(self.path, self.dsn) if self.dsn else self.database
+        if self.dsn:
+            tasks_service.prepare_postgres(self.dsn, "https://fixture.invalid/", SERVER, initial_project=("T", "Test"))
+        else:
+            tasks_service.prepare(self.database, "https://fixture.invalid/", SERVER, legacy_preview=True)
+        self.plan = dict(ledger="postgres" if self.dsn else str(self.board), server=SERVER, slug="test",
                          default="server", jobs={"schedule": "default"})
         self.write()
         env = patch.dict(os.environ, {
             "TASKS_RAFT_SERVER_ID": SERVER, "TASKS_RUNTIME_DIRECTORY_INSTALLATION_ID": SERVER,
             "TASKS_RUNTIME_ENROLLMENTS": json.dumps([dict(project="T", agent_subject=SERVER)]),
         }, clear=True)
-        env.start()
-        self.addCleanup(env.stop)
+        self.enterContext(env)
+        if self.dsn:
+            os.environ.update(TASKS_POSTGRES_DSN=self.dsn, TASKS_RUNTIME_SCAN_DIR=str(self.root))
 
     def write(self):
         self.path.write_text(json.dumps(self.plan))
         self.path.chmod(0o600)
 
     def load(self, host="server"):
-        return jobs.load(self.path, host, database=self.board, raft=RAFT)
+        return jobs.load(self.path, host, database=self.database, postgres_dsn=self.dsn, raft=RAFT)
 
     def all_jobs(self):
         config = self.root / "config"
         scope = dict(project=None, recipient=SERVER, client="app", secret=str(self.root / "secret"),
                      goals=True, batches=True, state=str(self.root / "journal"))
-        config.write_text(json.dumps(dict(ledger=str(self.board), server=SERVER, slug="test",
+        config.write_text(json.dumps(dict(ledger=self.plan["ledger"], server=SERVER, slug="test",
                                           board_wide=True, scopes=[scope])))
         config.chmod(0o600)
         self.plan.update(jobs=dict.fromkeys(jobs.JOBS, "default"), scope_config=str(config),
@@ -106,19 +108,24 @@ class JobHostTest(TestCase):
     def test_only_fixed_boards_can_host_jobs(self):
         self.all_jobs()
         for marker in ("marketplace_server_id", "oidc_issuer"):
-            with closing(sqlite3.connect(self.board)) as db, db:
+            with closing(open_job_ledger(self.board)) as db, write(db):
                 db.execute("INSERT INTO board_settings VALUES (?, ?)", (marker, SERVER))
             for host in jobs.HOSTS:
                 self.plan["default"] = host
                 self.write()
                 with self.assertRaisesRegex(ValueError, "fixed Raft board"):
                     self.load(host)
-            with closing(sqlite3.connect(self.board)) as db, db:
+            with closing(open_job_ledger(self.board)) as db, write(db):
                 db.execute("DELETE FROM board_settings WHERE key = ?", (marker,))
-        self.board.write_bytes(b"")
+        if self.dsn:
+            with closing(open_job_ledger(self.board)) as db, write(db):
+                db.execute("DROP TABLE board_settings")
+        else:
+            self.database.write_bytes(b"")
         with self.assertRaisesRegex(ValueError, "Cannot read"):
             self.load("watcher")
-        self.assertEqual(self.board.stat().st_size, 0)
+        if self.database:
+            self.assertEqual(self.database.stat().st_size, 0)
 
     def test_split_host_needs_only_local_bindings(self):
         self.all_jobs()
@@ -133,9 +140,14 @@ class JobHostTest(TestCase):
     def test_identity_retry_precedes_delivery_and_stats(self):
         self.all_jobs()
         host = self.load()
-        wait = host.stop.wait
+        waiting = jobs.JobTerm if self.dsn else host.stop
+        wait = waiting.wait
+
+        def skip_retry_delay(*args, **kwargs):
+            return False if args[-1:] == (30,) else wait(*args, **kwargs)
+
         with (patch.object(jobs.service, "_verify_raft_server", side_effect=[OSError(), None]) as check,
-              patch.object(host.stop, "wait", side_effect=lambda delay: False if delay == 30 else wait(delay)),
+              patch.object(waiting, "wait", skip_retry_delay),
               patch.object(jobs.ScheduledWork, "run") as issue,
               patch.object(jobs.service, "_run_scope") as send,
               patch.object(jobs.sender_stats, "run", side_effect=lambda *a, **kw: host.stop.set()) as sample):
@@ -153,8 +165,9 @@ class JobHostTest(TestCase):
 
         def serve(*args, **kwargs):
             stop = args[6]
-            entered[stop].set()
-            Event.wait(stop, 10)
+            shutdown = stop.shutdown if isinstance(stop, jobs.JobTerm) else stop
+            entered[shutdown].set()
+            Event.wait(shutdown, 10)
 
         def standby(delay):
             blocked.set()
@@ -206,11 +219,15 @@ class JobHostTest(TestCase):
         self.plan["default"] = "watcher"
         self.write()
         with patch.object(jobs.Host, "run", autospec=True) as run:
-            with self.assertRaises(SystemExit):
-                managed_ready_operator.main(["run-jobs", "--plan", str(self.path)])
-            run.assert_not_called()
-            with self.assertRaisesRegex(ValueError, "SQLite jobs"):
-                jobs.load(self.path, "server", database=self.board, raft=RAFT, enforce_placement=True)
+            if self.dsn:
+                self.assertEqual(managed_ready_operator.main(["run-jobs", "--plan", str(self.path)]), 0)
+                run.assert_called_once()
+            else:
+                with self.assertRaises(SystemExit):
+                    managed_ready_operator.main(["run-jobs", "--plan", str(self.path)])
+                run.assert_not_called()
+                with self.assertRaisesRegex(ValueError, "SQLite jobs"):
+                    jobs.load(self.path, "server", database=self.board, raft=RAFT, enforce_placement=True)
         self.plan["default"] = "server"
         self.write()
         (self.root / "index.html").touch()
@@ -222,15 +239,11 @@ class JobHostTest(TestCase):
               patch("socket.socket"), patch.object(jobs.Host, "running", return_value=lifecycle),
               patch("waitress.serve", side_effect=RuntimeError("worker stopped"))):
             with self.assertRaisesRegex(RuntimeError, "worker stopped"):
-                tasks_service.serve(self.board, "127.0.0.1", 9000, local_readonly=False)
+                tasks_service.serve(self.database, "127.0.0.1", 9000, postgres_dsn=self.dsn, local_readonly=False)
             lifecycle.__enter__.assert_called_once()
             lifecycle.__exit__.assert_called_once()
 
     def test_schema_operations_do_not_load_or_start_server_jobs(self):
-        self.board = self.root / "prepared"
-        self.plan["ledger"] = str(self.board)
-        self.write()
-        tasks_service.prepare(self.board, "https://fixture.invalid/", SERVER, legacy_preview=True)
         os.environ.update(TASKS_JOB_PLAN=str(self.path), TASKS_PUBLIC_URL="https://fixture.invalid",
                           TASKS_PORTAL_UPSTREAM_TOKEN="fixture", TASKS_RAFT_CLIENT_ID="app",
                           TASKS_RAFT_CLIENT_SECRET="fixture")
@@ -238,7 +251,7 @@ class JobHostTest(TestCase):
               patch("socket.socket") as listener):
             for operation in ("upgrade", "check", "check-upgrade"):
                 with self.subTest(operation=operation):
-                    tasks_service.serve(self.board, "127.0.0.1", 9000, local_readonly=False,
+                    tasks_service.serve(self.database, "127.0.0.1", 9000, postgres_dsn=self.dsn, local_readonly=False,
                                         schema_operation=operation)
             load.assert_not_called()
             running.assert_not_called()

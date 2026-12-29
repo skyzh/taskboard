@@ -27,3 +27,27 @@ delivery of an external message after a connection loss.
 Use the [shared board configuration](SHARED-BOARD.md#use-a-postgresql-ledger) to select the engine and [runtime enrollment](READY-CHECKPOINT.md#runtime-timeline-enrollment) to enable the reporter. The storage job keeps its existing required check name so protected release policies continue to recognize it.
 
 OpenID Connect signs in humans through the browser. The PostgreSQL operator CLI can admit and revoke OIDC members. The mounted OIDC test verifies that the Raft action and personal-agent endpoints are unavailable in this mode. The signed Raft CLI uses the fixed-server Raft fixture. The PostgreSQL upgrade replay uses the event revision’s first parent as the retained client and server, with the candidate’s locked Python environment. Live operator acceptance and the SQLite-specific Pi rollback procedure have separate checks.
+
+
+## Reading the upgrade and ownership checks
+
+The [signed PostgreSQL suite](../../tools/ci/test_notification_preferences.py)
+runs separately from the backend counts. It checks populated upgrades,
+preservation of checklist state and worker review links after an interrupted
+upgrade, rejection of missing history, and watch index repair. It also closes
+each job lock session in turn with a working pool and checks that the group
+refuses a new lease. A separate check verifies rollback, deadline reset and
+drain on the same PostgreSQL connection.
+
+[Job host tests](../../packages/server/tests/test_job_host.py) use the selected
+ledger for placement, board binding, startup and takeover. The checkout race
+uses a simulated loss. The [restart job](../../tools/ci/postgres_server_restart.py)
+observes committed scheduler work across real database interruptions.
+
+SQLite file identity, journal mode, legacy file adoption, retained portal
+policy and refusal of damaged import sources are local checks. In particular,
+an import that correctly stops before opening PostgreSQL provides no evidence
+of a destination write. The optional [offline dump fixture](../../tools/release/offline_dump_fixture.py)
+uses a private Unix socket and PostgreSQL client tools. It checks empty schema
+refusal, file permissions, overwrite refusal and ticket data extracted from
+the archive. It does not perform a full restore.

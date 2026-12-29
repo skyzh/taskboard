@@ -37,14 +37,24 @@ class DumpFixtureTest(unittest.TestCase):
             self.fail("Run only on a disposable local socket with explicit connection fields.")
         if not which("pg_dump") or not which("pg_restore"):
             self.fail("Install matching PostgreSQL client tools for this replay.")
+        from postgres_fixture import disposable_schema
+
         board = test_tasks_service.TasksServiceTest(postgres_dsn=dsn)
         self.addCleanup(board.doCleanups)
         board.setUp()
         client, _ = board.login(board.app(), "Avery")
         board.action(client, "create-task", {"title": "Offline fixture sample", "step": "Read."})
+        empty = ScheduleBoard(board.scratch / "empty", disposable_schema(dsn, self.addCleanup))
         target = ScheduleBoard(board.scratch / "plan", board.postgres_dsn)
         output = board.scratch / "archive"
+        with self.assertRaisesRegex(ValueError, "Cannot back up"):
+            save_offline_backup(empty, output, offline=True, dump=dump_fixture)
+        self.assertFalse(output.exists())
         save_offline_backup(target, output, offline=True, dump=dump_fixture)
+        original = output.read_bytes()
+        with self.assertRaises(FileExistsError):
+            save_offline_backup(target, output, offline=True, dump=dump_fixture)
+        self.assertEqual(output.read_bytes(), original)
         rows = subprocess.check_output([which("pg_restore"), "--data-only", "--table=tasks", "--file=-", output],
                                        env={}, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
         self.assertIn(b"Offline fixture sample", rows)

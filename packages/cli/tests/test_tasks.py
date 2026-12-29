@@ -1224,24 +1224,28 @@ class TasksTest(unittest.TestCase):
         bind_owner(board.database, SERVER, "agent", board.provider.people["Avery"]["sub"], "Avery")
         owner, _ = board.login(app, "Avery")
 
-        def cli(*command):
-            status, output, error = board.shared_cli(owner, *command, shared_flag=False)
-            self.assertEqual(status, 0, error)
-            return output
+        replay_ready_priority(self, board, owner, board.connect)
 
-        before = json.loads(cli("show", "T-2", "--json"))["task"]
-        self.assertEqual((before["priority"], before["state"], before["eta"]), ("normal", "ready", None))
-        cli("priority", "T-3", "high")
-        cli("priority", "T-2", "High")
-        cli("priority", "T-2", "high")
-        current = json.loads(cli("show", "T-2", "--json"))["task"]
-        self.assertEqual(current["priority"], "high")
-        for field in ("event_id", "state", "note"):
-            self.assertEqual(current[field], before[field])
-        queue = board.call(owner, "/api/v1/tasks", query_string={"state": "ready", "order": "priority"})
-        self.assertEqual([row["id"] for row in queue.json["items"]], [2, 3, 1])
-        with closing(board.connect()) as db:
-            audit, = db.execute("SELECT context FROM events WHERE task_id = 2 AND action = 'log'").fetchone()
-        self.assertEqual(json.loads(audit)["audit"], {
-            "action": "priority-change", "previous": "normal", "current": "high",
-        })
+
+def replay_ready_priority(test, board, owner, connect):
+    def cli(*command):
+        status, output, error = board.shared_cli(owner, *command, shared_flag=False)
+        test.assertEqual(status, 0, error)
+        return output
+
+    before = json.loads(cli("show", "T-2", "--json"))["task"]
+    test.assertEqual((before["priority"], before["state"], before["eta"]), ("normal", "ready", None))
+    cli("priority", "T-3", "high")
+    cli("priority", "T-2", "High")
+    cli("priority", "T-2", "high")
+    current = json.loads(cli("show", "T-2", "--json"))["task"]
+    test.assertEqual(current["priority"], "high")
+    for field in ("event_id", "state", "note"):
+        test.assertEqual(current[field], before[field])
+    queue = board.call(owner, "/api/v1/tasks", query_string={"state": "ready", "order": "priority"})
+    test.assertEqual([row["id"] for row in queue.json["items"]], [2, 3, 1])
+    with closing(connect()) as db:
+        audit, = db.execute("SELECT context FROM events WHERE task_id = 2 AND action = 'log'").fetchone()
+    test.assertEqual(json.loads(audit)["audit"], {
+        "action": "priority-change", "previous": "normal", "current": "high",
+    })
