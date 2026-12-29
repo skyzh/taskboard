@@ -728,6 +728,9 @@ class InboxBatchDelivery:
             if paused and any(projects.identifier(member.ticket)[0] == paused for member in members):
                 raise _SampledChoiceChanged
             submitted_at = sender.clock()
+            # Grant acquisition and the final preflight can outlive a takeover.
+            if self.portable and journal["submitted"] and self._expired(journal, members, submitted_at):
+                raise _SampledChoiceChanged
             try:
                 if lane == "recovery":
                     status, payload = sender.grant.event_transport(request, isolated_retry=True)

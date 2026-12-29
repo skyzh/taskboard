@@ -28,11 +28,18 @@ class TakeoverTest(service.BackendTestCase):
         self.event = fixture.create()
         self.requests = []
 
-    def poll(self, offset, *, before=False, after=False, overlap=False):
+    def poll(self, offset, *, before=False, after=False, overlap=False, token_at=None):
         fixture = self.fixture
         fixture.now = self.origin + offset
         grant = fixture.grant()
         transport = grant.event_transport
+        token = grant.token
+
+        def get_token(**options):
+            result = token(**options)
+            if token_at is not None:
+                fixture.now = self.origin + token_at
+            return result
 
         def receive(request, **options):
             self.requests.append(request.data)
@@ -48,6 +55,7 @@ class TakeoverTest(service.BackendTestCase):
 
         with (closing(fixture.service.connect()) as db,
               sender_journal.state_factory(None, None, db=db, scope=fixture.scope) as state,
+              patch.object(grant, "token", side_effect=get_token),
               patch.object(grant, "event_transport", side_effect=receive)):
             return ManagedReadySender(
                 db, state, fixture.scope, grant, clock=lambda: fixture.now,
@@ -170,3 +178,17 @@ class TakeoverTest(service.BackendTestCase):
                                             expected_attempts=1))
         self.assertEqual(self.poll(310), "attempt_window_ended")
         self.check_result(2, 1, "unknown")
+
+    def test_grant_delay_crosses_envelope_expiry(self):
+        with self.assertRaises(Interrupted):
+            self.poll(0, before=True)
+        self.assertEqual(self.poll(86399, token_at=86401), "waiting")
+        self.assertEqual(self.poll(86402), "attempt_window_ended")
+        self.check_result(1, 0, "unknown")
+
+    def test_grant_delay_crosses_ready_expiry_before_envelope_expiry(self):
+        with self.assertRaises(Interrupted):
+            self.poll(60, after=True)
+        self.assertEqual(self.poll(86399, token_at=86400), "waiting")
+        self.assertEqual(self.poll(86401), "attempt_window_ended")
+        self.check_result(1, 1, "unknown")
