@@ -109,6 +109,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "my-requested-asks": ("GET", "", "project scope cue_key"),
             "shared-asks": ("GET", "", "project before limit scope kind request_id count"),
             "team-asks": ("GET", "", "project before limit scope state count agent agent_options sort dri_group tag"),
+            "review-request": ("POST", "cue_key evidence at", ""),
             "acknowledge-ask-recheck": ("POST", "cue_key", ""),
             "defer-ask-recheck": ("POST", "cue_key", "minutes"),
             "my-ticket-cues": ("GET", "", "project scope limit"),
@@ -211,7 +212,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "escalate-wait-cycle": ("POST", "id prerequisite_ticket source_event", "note force_delivery force_text"),
             "advance-task": (
                 "POST", "id transition note",
-                "on on_name attention_request_id feedback_prompt_id blocked_by blocker_event blocked_action blocked_by_step blocked_by_step_label prerequisite_ticket options selection_mode priority effort needed_by time_zone tags request_key automation "
+                "review_at request_id on on_name attention_request_id feedback_prompt_id blocked_by blocker_event blocked_action blocked_by_step blocked_by_step_label prerequisite_ticket options selection_mode priority effort needed_by time_zone tags request_key automation "
                 "review_after defer_until defer_minutes confirm_long_park review_on review_criteria reviewed_event feature_deferred steps started checked eta "
                 "clear_eta reason details url label force force_reason force_text standing_pass force_delivery review_wait recheck_at verified_by remaining verification_attempt verification_revision review_needed recommendation delay_cost wake_member wait_attempt_id",
             ),
@@ -259,9 +260,9 @@ class RaftActionRoutesTest(unittest.TestCase):
             "save-ask-policy": ("POST", "", "project urgency_levels limit weights labels"),
             "adjust-ask": ("POST", "id request_id expected_revision kind", "priority effort prompt force_text"),
             "raise-attention": ("POST", "id reason",
-                                "check_evidence audience recipient recipient_name request_key intent options selection_mode priority "
+                                "review_at check_evidence audience recipient recipient_name request_key intent options selection_mode priority "
                                 "effort needed_by time_zone tags unblocks url label force_text force force_reason"),
-            "cancel-attention": ("POST", "id request_id", "withdrawal_reason"),
+            "cancel-attention": ("POST", "id request_id", "withdrawal_reason review_evidence"),
             "request-trace": ("GET", "id request_id", ""),
             "acknowledge-sent-response": ("POST", "id response_ref", ""),
             "my-sent-requests": ("GET", "id", "before limit include_answered include_fyi_history"),

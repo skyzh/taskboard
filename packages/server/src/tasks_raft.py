@@ -237,6 +237,11 @@ _ACTIONS = {
         "sort": "Choose priority, newest or oldest by original ask time.",
         "count": "Use true to include the count of remaining visible rows.",
     }),
+    "review-request": _Action("POST", "Keep an unanswered request open after reviewing related work.", {
+        "cue_key": "Exact requester review key from your signed Inbox.",
+        "evidence": "What you checked and why a human answer is still needed.",
+        "at": "Next review as a future UTC timestamp.",
+    }),
     "acknowledge-ask-recheck": _Action("POST", "Acknowledge a due recheck without changing the original ask.", {
         "cue_key": "Exact due cue key returned by the signed Inbox.",
     }),
@@ -652,6 +657,8 @@ _ACTIONS = {
         **_TASK, "transition": "Task transition, such as start, update, wait, resume, or done.", "note": _NOTE,
     }, {
         **_REVIEW_RATIONALE,
+        "review_at": "Future UTC requester deadline for a new or redirected Decision.",
+        "request_id": "Exact current event when withdrawing a Decision.",
         "wake_member": "Exact signed Inbox offer reference for Start.",
         "on": "Exceptional named agent or legacy external label. Provide force and a reason. Ordinarily use blocked_by or a human Question.",
         "on_name": "Exact handle or display name of a signed-in human for assign-human or redirect-decision.",
@@ -885,6 +892,7 @@ _ACTIONS = {
     "raise-attention": _Action("POST", "Send a Team Ask or Question, or a Person Question or FYI, from a ticket you own.", {
         **_TASK, "reason": "What needs attention.",
     }, {
+        "review_at": "Future UTC requester deadline for a Question.",
         "check_evidence": "Set true for sender-only evidence guidance on the receipt. Does not fetch external links.",
         "audience": "Use team for the ticket's project queue, or person (the default) for a named recipient.",
         "recipient": "Person audience: human's stable ID. A Taskboard-mode Local DRI defaults to its creator.",
@@ -901,7 +909,8 @@ _ACTIONS = {
     }),
     "cancel-attention": _Action("POST", "Cancel an exact attention request that you sent.", {
         **_TASK, "request_id": "Exact ID from the request receipt.",
-    }, {"withdrawal_reason": "Private reason for withdrawing a directed Question on an enabled board."}),
+    }, {"review_evidence": "Requester-only evidence that the Question is obsolete.",
+        "withdrawal_reason": "Private reason for withdrawing a directed Question on an enabled board."}),
     "request-trace": _Action("GET", "Read your directed Question history on an enabled board.", {
         **_TASK, "request_id": "Exact Question ID.",
     }),

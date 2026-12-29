@@ -207,6 +207,88 @@ class TasksTest(unittest.TestCase):
             self.assertIn(f"ask-recheck-ack {item['cue_key']}", output)
             self.assertIn(f"ask-recheck-defer {item['cue_key']} --minutes N", output)
 
+    def test_signed_request_review_round_trip_preserves_decision_until_withdrawn(self):
+        from test_tasks_service import TasksServiceTest
+
+        board = TasksServiceTest()
+        self.addCleanup(board.doCleanups)
+        board.setUp()
+        app = board.app(portal_reader=True)
+        sender, _ = board.login(app, "Avery")
+        recipient, sam = board.login(app, "Sam")
+
+        def cli(*args):
+            status, output, error = board.shared_cli(sender, *args)
+            self.assertEqual(status, 0, error)
+            return output
+
+        due, next_due = "2030-04-01T10:00:00Z", "2030-04-01T11:00:00Z"
+        with patch("tasks_core.timestamp", return_value="2030-04-01T09:00:00Z"):
+            ticket = board.action(sender, "create-task", {"title": "Export", "step": "Choose format."})["key"]
+            cli("start", ticket, "Check options.")
+            cli("assign-human", ticket, "Which format?", "--on", sam, "--option", "CSV", "--review-at", due)
+            decision, = board.call(recipient, "/api/v1/notifications/decisions").json["items"]
+            event = str(decision["decision_request_id"])
+            self.assertNotIn("Decision review due", cli("next"))
+        with patch("tasks_core.timestamp", return_value=due):
+            key = f"decision_review:{event}:{due}"
+            self.assertIn(f"review-request {key}", cli("next"))
+            self.assertEqual(board.shared_cli(sender, "ask-recheck-ack", key)[0], 1)
+            result = json.loads(cli("review-request", key, "--at", next_due, "--evidence", "Both formats are feasible."))
+            self.assertEqual((result["cue_key"], result["review_at"]), (key, next_due))
+            saved, = json.loads(cli("requested-asks"))["items"]
+            self.assertEqual((str(saved["request_id"]), saved["review_at"]), (event, next_due))
+            self.assertNotIn("Decision review due", cli("next"))
+            self.assertEqual(json.loads(cli("show", ticket, "--json"))["task"]["state"], "human_review")
+        with patch("tasks_core.timestamp", return_value=next_due):
+            self.assertEqual(board.shared_cli(
+                sender, "withdraw-decision", ticket, "Stop.", "--request-id", str(int(event) + 1), "--reason", "Stale."
+            )[0], 1)
+            self.assertIn(f"review-request decision_review:{event}:{next_due}", cli("next"))
+            cli("withdraw-decision", ticket, "Stop the export.", "--request-id", event, "--reason", "Export canceled.")
+            self.assertNotIn("Decision review due", cli("next"))
+            self.assertEqual(json.loads(cli("show", ticket, "--json"))["task"]["state"], "ready")
+
+    def test_request_reviews_keep_exact_identity_and_require_evidence(self):
+        url = "https://board.example/tasks/"
+        due, future = "2030-04-01T10:00:00Z", "2030-04-01T11:00:00Z"
+        reviews = [
+            {"ticket": "T-7", "request_id": 44, "kind": kind, "cue_key": f"{kind}:44:{due}",
+             "question": "Which format?", "source_url": url, "remind_on": due}
+            for kind in ("decision_review", "question_review")
+        ]
+        board = Mock()
+        board.invoke.return_value = {
+            "work": None, "standing_goals": [], "dated_goals": [], "ask_recheck": reviews[0],
+            "ranked_items": [{"kind": "ask_recheck", "key": "T-7", "recheck": item} for item in reviews],
+        }
+        output = shared_next(board, url, {"scope": "all"}, {"name": "Avery"}, timed_ask_rechecks=True)
+        for item in reviews:
+            self.assertEqual(output.count(f"review-request {item['cue_key']} --evidence"), 1)
+        self.assertNotIn("ask-recheck-ack", output)
+        self.assertNotIn("ask-recheck-defer", output)
+        self.assertIn("cancel-attention T-7 44 --reason", output)
+        self.assertIn("--request-id 44 --reason", output)
+        self.assertIn("Silence never grants approval", output)
+        context = {"actor": {"kind": "agent"}, "board": url}
+        key = reviews[0]["cue_key"]
+        for args, action, fields in (
+            (["review-request", key, "--at", future, "--evidence", "No ruling yet"], "review-request",
+             {"cue_key": key, "at": future, "evidence": "No ruling yet"}),
+            (["cancel-attention", "T-7", "44", "--reason", "Superseded"], "cancel-attention",
+             {"id": "T-7", "request_id": 44, "review_evidence": "Superseded"}),
+            (["withdraw-decision", "T-7", "Verify", "--request-id", "44", "--reason", "Superseded"], "advance-task",
+             {"id": "T-7", "request_id": 44, "transition": "withdraw-decision", "note": "Verify", "reason": "Superseded"}),
+        ):
+            with (
+                self.subTest(action=action), redirect_stdout(StringIO()), patch.dict("os.environ", {}, clear=True),
+                patch("taskboard_cli.shared.SharedBoard.invoke", side_effect=[context, {"receipt": "Recorded"}]) as invoke,
+            ):
+                self.assertEqual(main(["--shared", *args]), 0)
+                invoke.assert_called_with(action, fields, write=True)
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            main(["--shared", "review-request", key, "--at", future])
+
     def test_requested_asks_preserves_project_scope_and_exact_recheck(self):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
         cue = "attention:12:2030-04-01"
@@ -480,13 +562,15 @@ class TasksTest(unittest.TestCase):
             ("redirect-decision", (), "advance-task",
              {"transition": "redirect-decision", "note": "Which format?", "on_name": "Sam"}),
         ):
-            draft = ("--shared", command, "T-7", "Which format?", "--on", "Sam", "--request-key", "exact-ask", *flags)
+            deadline = "2030-04-01T11:00:00Z"
+            draft = ("--shared", command, "T-7", "Which format?", "--on", "Sam", "--request-key", "exact-ask",
+                     "--review-at", deadline, *flags)
             with (
                 self.subTest(command=command), redirect_stdout(StringIO()), patch.dict("os.environ", {}, clear=True),
                 patch("taskboard_cli.shared.SharedBoard.invoke", side_effect=[context, receipt, context, receipt]) as invoke,
             ):
                 self.assertEqual(main(list(draft)), 0)
-                original = {"id": "T-7", "request_key": "exact-ask", **fields}
+                original = {"id": "T-7", "request_key": "exact-ask", "review_at": deadline, **fields}
                 self.assertEqual(invoke.call_args.args, (action, original))
                 self.assertEqual(main([*draft, "--force", "--force-reason", "Plans changed."]), 0)
                 invoke.assert_called_with(action, {**original, "force": True, "force_reason": "Plans changed."}, write=True)

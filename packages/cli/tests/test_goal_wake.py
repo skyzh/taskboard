@@ -399,7 +399,12 @@ class GoalWakeTest(unittest.TestCase):
     def test_team_answer_wakes_watcher_with_activity_link(self):
         self.check_event_wake("team_answer", "Team Ask answered", "ask")
 
-    def check_event_wake(self, kind, label, marker):
+    def test_request_reviews_recheck_both_selectors_without_exposing_private_content(self):
+        for kind in ("question_review", "decision_review"):
+            with self.subTest(kind=kind):
+                self.check_event_wake(kind, "Unanswered request review due", "ask", link=False)
+
+    def check_event_wake(self, kind, label, marker, *, link=True):
         due = DAY + "T18:30:00Z"
         key = f"{kind}:44:{due}"
         feedback = {"kind": kind, "request_id": 44, "ticket": "T-12", "remind_on": due, "cue_key": key,
@@ -432,7 +437,10 @@ class GoalWakeTest(unittest.TestCase):
                 outcome = raft_ask_recheck(offer, "#test", "message", eligible, record_wake=record_wake)
             title = wake.call_args.args[0]
             self.assertIn(f"{label} for T-12.", title)
-            self.assertIn(feedback["source_url"], title)
+            if link:
+                self.assertIn(feedback["source_url"], title)
+            else:
+                self.assertNotIn(feedback["source_url"], title)
             self.assertTrue(title.endswith(f"[Taskboard {marker} {key}]"))
             self.assertNotIn(feedback["question"], title)
             self.assertEqual(wake.call_args.kwargs["cue_identity"], key)

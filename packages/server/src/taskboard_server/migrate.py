@@ -21,7 +21,7 @@ from sqlalchemy.pool import NullPool
 
 from taskboard_client.references import DEFAULT
 from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
-from taskboard_server.migrations import reminder_layout, admin_grants, owner_grants, assignee_watches, attachment_storage, browser_push, checklist, cue_storage, field_receipts, fyi_history, goal_idle_offers, goal_review_times, goal_wake_receipts, interval_history, notification_preferences, postboard_storage, presence_storage, publishing_instructions, review_receipts, reference_storage, review_clock_handoffs, review_imports, rollout_storage, source_storage, summary_owner, ticket_receipts, ticket_watches, watcher_health, worker_runs
+from taskboard_server.migrations import reminder_layout, admin_grants, owner_grants, assignee_watches, attachment_storage, browser_push, checklist, cue_storage, field_receipts, fyi_history, goal_idle_offers, goal_review_times, goal_wake_receipts, interval_history, notification_preferences, postboard_storage, presence_storage, publishing_instructions, review_receipts, reference_storage, review_clock_handoffs, review_imports, rollout_storage, source_storage, requester_reviews, summary_owner, ticket_receipts, ticket_watches, watcher_health, worker_runs
 from taskboard_server.migrations.task_tags import install_tags, require_tags
 from taskboard_server.migrations.project_maintenance import install_maintenance, require_maintenance
 from taskboard_server.migrations.milestones import install_milestones, require_milestones
@@ -64,7 +64,8 @@ RELEASE_LOOKUP = "0023_release_lookup"
 REQUEST_TAGS = "0024_request_tags"
 TICKET_CREATES = ticket_receipts.REVISION
 SUMMARY_OWNER = summary_owner.REVISION
-AUDIT_REVISIONS = (WAKE_AUDIT, RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER)
+REQUESTER_REVIEWS = requester_reviews.REVISION
+AUDIT_REVISIONS = (WAKE_AUDIT, RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS)
 REFERENCE_REVISIONS = (REFERENCE_LOOKUP, *AUDIT_REVISIONS)
 WAIT_LINK_REVISIONS = (ATTENTION_WAIT_LINKS, RELEASE_WATCHES, GOAL_RELATIONSHIPS, *REFERENCE_REVISIONS)
 # Retirement history, decision reminders and ask rechecks both first shipped during 0005.
@@ -374,8 +375,9 @@ def enable_sqlite_wal(connection, *, explicit_upgrade):
     if recorded == TASKNOTE_SNAPSHOTS and recognize_through_snapshots(connection, recorded) != recorded:
         raise ValueError("Cannot verify the pre-0018 schema.")
     fyi_history.missing(connection, seed=seed, upgrading_requests=recorded == TASKNOTE_SNAPSHOTS,
-                        tagged_required=recorded in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER), exhaustive=explicit_upgrade)
-    if recorded == SUMMARY_OWNER:
+                        tagged_required=recorded in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS),
+                        exhaustive=explicit_upgrade)
+    if recorded in (SUMMARY_OWNER, REQUESTER_REVIEWS):
         require_settings(connection)
         require_startup_registry(connection)
     connection.exec_driver_sql("PRAGMA journal_mode = WAL").close()
@@ -605,13 +607,15 @@ def migration_receipt(connection):
         require_queue_uniqueness(connection)
     if recorded in AUDIT_REVISIONS:
         require_wake_audit(connection)
-    if recorded == SUMMARY_OWNER:
+    if recorded == REQUESTER_REVIEWS:
+        requester_reviews.require(connection)
+    if recorded in (SUMMARY_OWNER, REQUESTER_REVIEWS):
         summary_owner.require(connection)
-    if recorded in (TICKET_CREATES, SUMMARY_OWNER):
+    if recorded in (TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS):
         ticket_receipts.require(connection)
-    if recorded in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER):
+    if recorded in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS):
         require_request_tags(connection)
-    if recorded in (RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER):
+    if recorded in (RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS):
         require_release_lookup(connection)
     if recorded not in THROUGH_WATCHED_FYI:
         require_retirements(connection)
@@ -1382,7 +1386,7 @@ def revision_report(connection, *, upgrade_preflight=False, exhaustive=True):
     source_storage.require(connection)
     source_storage.missing_intake(connection)
     field_receipts.missing(connection, exhaustive=exhaustive)
-    fyi_history.missing(connection, tagged_required=recorded in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER),
+    fyi_history.missing(connection, tagged_required=recorded in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS),
                         exhaustive=exhaustive)
     reference_storage.layout(connection)
     goal_receipt_layout(connection, recorded, upgrade=upgrade_preflight)
@@ -1490,14 +1494,14 @@ def migration(engine, *, history=None, member_schema=None, apply=False, prepare=
         )
         upgrading_requests = apply and current == TASKNOTE_SNAPSHOTS and not snapshot_import
         install_fyi = fyi_history.missing(
-            connection, upgrading_requests=upgrading_requests, seed=new or cli_seed, tagged_required=current in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER),
+            connection, upgrading_requests=upgrading_requests, seed=new or cli_seed, tagged_required=current in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS),
             exhaustive=explicit_upgrade or prepare is None or snapshot_import,
         )
         add_icon = reference_storage.layout(connection, fresh=new)
         if not new and current not in SOURCE_AND_LINK_REVISIONS:
             check_reference_uniqueness(connection)
         bootstrap_writer(connection, initialize=prepare is not None)
-        if prepare is not None and current == SUMMARY_OWNER and not snapshot_import:
+        if prepare is not None and current in (SUMMARY_OWNER, REQUESTER_REVIEWS) and not snapshot_import:
             require_startup_registry(connection)
         # Service preparation already installs the key before Goal writes. Standalone
         # PostgreSQL 0008 only alters the existing table and cannot supply a missing key.
@@ -1569,6 +1573,8 @@ def migration(engine, *, history=None, member_schema=None, apply=False, prepare=
                 report["target_revision"] = TICKET_CREATES
             elif apply and explicit_upgrade and current == TICKET_CREATES:
                 report["target_revision"] = SUMMARY_OWNER
+            elif apply and explicit_upgrade and current == SUMMARY_OWNER:
+                report["target_revision"] = REQUESTER_REVIEWS
             baseline = report["recognized_revision"]
             target = report["target_revision"]
             if not compatible_revision(current, baseline):

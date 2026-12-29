@@ -212,6 +212,8 @@ def arguments(argv=None):
     attention = commands.add_parser("raise-attention", help="Send a Team Ask or Question, or a Person Question or FYI.")
     attention.add_argument("--check-evidence", action="store_true",
                            help="Include sender-only guidance about missing or unverified evidence in the receipt.")
+    review_help = "Shared: review this unanswered request at a future UTC timestamp (YYYY-MM-DDTHH:MM:SSZ)."
+    attention.add_argument("--review-at", type=nonblank, help=review_help)
     add_request_tags(attention)
     add_ask_metadata(attention)
     resolve_ask = commands.add_parser("resolve-ask", help="Answer a Team ask or nonblocking Question from its ticket.")
@@ -297,6 +299,10 @@ def arguments(argv=None):
     team_asks.add_argument("--limit", type=int, help="Results per page (1–100).")
     team_asks.add_argument("--before", type=nonblank, help="next_cursor from the previous page.")
     team_asks.add_argument("--count", action="store_true", help="Include a count of remaining visible rows.")
+    review = commands.add_parser("review-request", help="Keep an unanswered request open and set its next review.")
+    review.add_argument("cue_key", type=nonblank, help="Exact review key from signed Inbox.")
+    review.add_argument("--evidence", required=True, type=nonblank, help="What changed and why the answer is still needed.")
+    review.add_argument("--at", required=True, type=nonblank, help="Next review in UTC (YYYY-MM-DDTHH:MM:SSZ).")
     ask_ack = commands.add_parser("ask-recheck-ack", help="Acknowledge one due Ask or Feedback recheck.")
     ask_ack.add_argument("cue_key", type=nonblank)
     ask_defer = commands.add_parser("ask-recheck-defer", help="Defer one due Ask or Feedback recheck.")
@@ -316,6 +322,7 @@ def arguments(argv=None):
     sent_requests.add_argument("--before", type=sent_cursor, help="next_cursor from the previous page.")
 
     cancel_attention = commands.add_parser("cancel-attention", help="Cancel a Question or FYI you sent.")
+    cancel_attention.add_argument("--reason", type=nonblank, help="Private reason for withdrawing a directed Question.")
     cancel_attention.add_argument("id", type=task_id, metavar="TICKET")
     cancel_attention.add_argument("request_id", type=int, help="Exact request ID from sent-requests.")
 
@@ -435,6 +442,7 @@ def arguments(argv=None):
         if action == "close":
             command.add_argument("--related", type=task_id, help="Related ticket, such as the duplicate or successor.")
         if action in ("assign-human", "redirect-decision"):
+            command.add_argument("--review-at", type=nonblank, help=review_help)
             on_help = "New decision recipient." if action == "redirect-decision" else "Owner of the dependency."
             if action == "assign-human":
                 on_help = "Decision recipient. A Taskboard-mode Local DRI defaults to its creator."
@@ -452,6 +460,7 @@ def arguments(argv=None):
                 command.add_argument("--priority", type=str.lower, choices=ASK_PRIORITIES,
                                      help="Shared Decision priority. If omitted, use the ticket's current priority.")
         if action == "withdraw-decision":
+            command.add_argument("--request-id", type=int, help="Require this exact open Decision event ID.")
             command.add_argument("--reason", required=True, type=nonblank,
                                  help="Why the request was withdrawn. Block Markdown and fenced mermaid diagrams are supported.")
         if action == "wait":
