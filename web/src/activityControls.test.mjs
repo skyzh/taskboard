@@ -3929,7 +3929,7 @@ test('Reports shows linked and unlinked asks in one request log without recipien
   const reader = render(null)
   assert.deepEqual(calls, ['request log'])
   assert.equal((reader.match(/aria-label="Requests"/g) || []).length, 1)
-  assert.match(reader, /href="#task-COURSE-2"/)
+  assert.match(reader, /data-report-row="review:1"[^]*?href="#task-COURSE-2"/)
   assert.match(reader, /class="visually-hidden">Next for Morgan<\/span>/)
   assert.match(reader, /Start unconfirmed/)
   assert.match(reader, /href="#task-COURSE-4"[^>]*>Verify the export on a phone<\/a>/)

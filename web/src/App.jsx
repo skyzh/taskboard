@@ -1,3 +1,4 @@
+import { reportTicketSelector, reportTicketRow, findReportTicket } from './reportReturn.js'
 import { InboxPreviewEnabled } from './InboxPreview.jsx'
 import './inbox-preview.css'
 import { usePersonalOption } from './usePersonalOption.js'
@@ -99,12 +100,6 @@ function anchorFits(target) {
   return distance <= root.scrollHeight - root.clientHeight - root.scrollTop + 1
 }
 
-// A blocker can appear under several owners on the same report.
-const reportTicketSelector = '.report-owner a[data-ticket-fragment]'
-function reportTickets(href) {
-  return [...document.querySelectorAll(reportTicketSelector)].filter(link => link.href === href)
-}
-
 function useFragment(preview) {
   const board = useBoardLocation()
   const rawFragment = board?.rawFragment ?? window.location.hash.slice(1)
@@ -119,7 +114,7 @@ function useFragment(preview) {
     function remember(event) {
       const link = event.target.closest(reportTicketSelector)
       if (link && !event.detail && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
-        reportReturn.current = { navigationKey, href: link.href, index: reportTickets(link.href).indexOf(link) }
+        reportReturn.current = { navigationKey, href: link.href, row: reportTicketRow(link) }
       } else reportReturn.current = null
     }
     document.addEventListener('click', remember, true)
@@ -163,13 +158,13 @@ function useFragment(preview) {
 
     function revealAnchor() {
       if (restore) {
-        const link = reportTickets(restore.href)[restore.index]
+        if (document.querySelector('.reports-summary [data-section-loading]')) return false
+        const link = findReportTicket(document, restore)
         if (link) {
           link.focus({ preventScroll: true })
           link.scrollIntoView({ block: 'center' })
           return true
         }
-        if (document.querySelector('.reports-summary [data-section-loading]')) return false
       }
       const welcome = !explicitAnchor && id === 'reports' && ['reports', 'reports-all'].includes(base)
         ? document.querySelector('.reports-welcome') : null

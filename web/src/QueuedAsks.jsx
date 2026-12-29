@@ -57,7 +57,7 @@ function RequestRow({ item, viewer, publicPreview, projectLabel }) {
   const requestHref = publicPreview ? item.public_url
     : taskHref(item.request_key ?? item.source_id, item.request_key ?? item.source_key)
   return (
-    <li className={rowClass}>
+    <li className={rowClass} data-report-row={item.id}>
       <div className="request-summary">
         <div className="request-summary-title request-row-title">
           <Icon size={14} aria-hidden="true" />
