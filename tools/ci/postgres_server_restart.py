@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import ExitStack, closing, contextmanager
+from functools import partial
 from http.client import HTTPConnection
 import json
 import os
@@ -233,6 +234,58 @@ def restart_jobs(scratch, dsn, outage):
     print("PostgreSQL two-host scheduler restart and handoff passed.")
 
 
+def restart_direct(scratch, dsn, outage):
+    """Replace a direct service with a planned scheduler. Only delivery is stubbed."""
+    from concurrent.futures import Future
+    from taskboard_server import due_work, job_host, managed_ready_service as service, scheduled_work
+    from tasks_storage import ScheduleBoard
+
+    config = scratch / "direct"
+    (scratch / "SHA256SUMS").write_text("fixture\n")
+    scope = dict(project=None, recipient=SERVER, client="app", secret=str(scratch / "unused"),
+                 state=str(scratch / "journal"), goals=True, batches=True)
+    config.write_text(json.dumps(dict(ledger="postgres", server=SERVER, slug="fixture",
+                                      board_wide=True, scopes=[scope])))
+    config.chmod(0o600)
+    planned = job_host.Host(scratch / "planned.status", ScheduleBoard(scratch / "planned", dsn),
+                            SERVER, "fixture", [], None, {"schedule"}, None)
+    planned.clock = lambda: 1798500029 + int(monotonic()) * 30
+    receipts = []
+    tick = due_work.tick
+    result = Future()
+
+    def record(ledger, *args, **kwargs):
+        tick(ledger, *args, **kwargs)
+        receipts.append(ledger.plan.name)
+
+    def delivery(ledger, server, slug, enrolled, stop, *args, **kwargs):
+        try:
+            await_jobs(lambda: receipts and receipts[0] == "direct", "Direct scheduler never committed.")
+            with outage:
+                sleep(1.5)
+            receipts.clear()
+            with planned.running():
+                await_jobs(lambda: receipts.count("planned") >= 3, "Planned scheduler never committed.")
+                expect(set(receipts) == {"planned"}, f"Stale direct scheduler committed: {receipts}")
+                expect(stop.is_set() and planned.health() == "running", "Direct service did not stand down.")
+            result.set_result(True)
+        except BaseException as error:
+            result.set_exception(error)
+        finally:
+            stop.set()
+
+    with (patch.dict(os.environ, TASKS_POSTGRES_DSN=dsn),
+          patch.object(service, "_verify_raft_server", return_value=None),
+          patch.object(service, "_run_scope", delivery),
+          patch.object(due_work, "tick", record), patch.object(job_host, "tick", record),
+          patch.object(scheduled_work, "ScheduledWork", partial(scheduled_work.ScheduledWork, clock=planned.clock))):
+        code = service.command(["--config", str(config), "--status", str(scratch / "direct.status"),
+                                "--scheduled-work"], release=scratch)
+    result.result(timeout=TIMEOUT)
+    expect(code == 1, "Direct service must report lost ownership.")
+    print("PostgreSQL direct service to planned scheduler restart passed.")
+
+
 def run(container, database, predecessor, candidate):
     connection = conninfo_to_dict(database)
     ports = json.loads(docker("inspect", "--format", "{{json .HostConfig.PortBindings}}", container))
@@ -289,6 +342,7 @@ def run(container, database, predecessor, candidate):
             expect(process.poll() is None, "Waitress exited after PostgreSQL recovery.")
         with restart_schema(database) as jobs_dsn:
             restart_jobs(scratch, jobs_dsn, database_off(container, jobs_dsn))
+            restart_direct(scratch, jobs_dsn, database_off(container, jobs_dsn))
     print(f"PostgreSQL cold and warm restart replay passed in {monotonic() - started:.3f} seconds.")
 
 

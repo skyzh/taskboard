@@ -8,7 +8,7 @@ from pathlib import Path
 import signal
 import sys
 from threading import Event, Thread
-from time import monotonic, time
+from time import time
 
 import tasks_runtime_observations as runtime
 from tasks_storage import PostgresUnavailable, job_ledger, require_placement, require_scan_directory, verify_job_ledger, worker_runtime
@@ -16,7 +16,7 @@ from taskboard_server import managed_ready_service as service, runtime_directory
 from taskboard_server.due_work import tick
 from taskboard_server.paths import CHECKOUT, PACKAGE
 from taskboard_server.ready_wake_operator import _Parser, _private_file, _uuid
-from taskboard_server.scheduled_work import ScheduledWork, ownership
+from taskboard_server.scheduled_work import JobTerm, ScheduledWork, ownership
 
 
 HOSTS = ("server", "watcher")
@@ -102,42 +102,6 @@ def load(path, host, *, database=None, postgres_dsn=None, raft=None, credential=
                 scopes, secret, selected, transfer)
 
 
-class _JobTerm(Event):
-    """Stop this election without stopping the host that must stand for election again."""
-
-    def __init__(self, host, checks, runtime):
-        super().__init__()
-        self.host = host
-        self.checks = checks
-        self.runtime = runtime
-
-    @contextmanager
-    def connection(self):
-        # Pool checkout can span a restart. Verify the old sessions *after* checkout.
-        with self.runtime.connection() as db:
-            if self.is_set():
-                raise PostgresUnavailable
-            yield db
-
-    def is_set(self):
-        if not super().is_set() and (self.host.stop.is_set() or not all(check() for check in self.checks)):
-            self.host.active.clear()
-            self.set()
-        return super().is_set()
-
-    def wait(self, timeout=None):
-        # The status loop wakes every second. Sleeping senders need no extra
-        # database probes until their own deadline or a shutdown signal.
-        deadline = None if timeout is None else monotonic() + timeout
-        while not self.host.stop.is_set():
-            remaining = 1 if deadline is None else deadline - monotonic()
-            if remaining <= 0:
-                break
-            if super().wait(min(1, remaining)):
-                return True
-        return self.is_set()
-
-
 class Host:
     def __init__(self, status, ledger, server, slug, scopes, secret, selected, transfer):
         self.status, self.ledger = status, ledger
@@ -195,8 +159,10 @@ class Host:
                     try:
                         board = self.runtime or locks.enter_context(closing(worker_runtime(self.ledger, len(self.scopes))))
                         if any(checks):
-                            term = _JobTerm(self, checks, board)
+                            term = JobTerm(self.stop, checks, board, active=self.active)
                             self._serve(locks, term, term)
+                            if not term.lost:
+                                return
                         else:
                             self._serve(locks, board, self.stop)
                             return

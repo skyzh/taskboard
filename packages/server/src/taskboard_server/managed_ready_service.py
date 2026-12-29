@@ -650,23 +650,26 @@ def command(argv, *, stats=None, release=None):
                 require_sender_schema(ledger)
             with ExitStack() as stack:
                 from taskboard_server.due_work import tick
-                from taskboard_server.scheduled_work import ScheduledWork, ownership
+                from taskboard_server.scheduled_work import JobTerm, ScheduledWork, ownership
 
                 board = stack.enter_context(closing(worker_runtime(ledger, len(scopes))))
+                if args.scheduled_work and not scopes[0].board_wide:
+                    raise ValueError("Scheduled work requires the server-wide sender.")
+                selected = (("schedule", args.scheduled_work), ("delivery", True), ("stats", stats))
+                checks = [stack.enter_context(ownership(ledger, job)) for job, enabled in selected if enabled]
+                term = JobTerm(stop, checks, board) if any(checks) else None
+                if term is not None:
+                    board = term
                 require_current_jobs(board)
                 scheduled_work = None
                 if args.scheduled_work:
-                    if not scopes[0].board_wide:
-                        raise ValueError("Scheduled work requires the server-wide sender.")
-                    stack.enter_context(ownership(ledger))
                     scheduled_work = ScheduledWork(ledger, server=server, issue=partial(tick, runtime=board))
-                stack.enter_context(ownership(ledger, "delivery"))
-                if stats:
-                    stack.enter_context(ownership(ledger, "stats"))
-                    if configured_stats:
-                        stats = partial(stats, runtime=board)
+                if configured_stats:
+                    stats = partial(stats, runtime=board)
                 serve(args.status, release or Path(__file__).resolve().parents[4], ledger, server, slug,
-                      scopes, stop, slot_secret, stats=stats, scheduled_work=scheduled_work, runtime=board)
+                      scopes, term or stop, slot_secret, stats=stats, scheduled_work=scheduled_work, runtime=board)
+                if term is not None and term.lost:
+                    return 1
     except (OSError, ValueError, TypeError, AttributeError):
         parser.exit(1, "Managed notification service could not start.\n")
     finally:

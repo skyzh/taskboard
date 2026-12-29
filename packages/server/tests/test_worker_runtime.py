@@ -26,7 +26,7 @@ class WorkerRuntimeTest(fixture.BackendTestCase):
 
         def run(*args, **options):
             observed.append(options["scheduled_work"]._attempt("full", due.DUE)["status"])
-            (entered if args[6] is first.stop else completed).set()
+            (entered if args[2] is first.ledger else completed).set()
             args[6].wait(10)
 
         def blocked(_delay):

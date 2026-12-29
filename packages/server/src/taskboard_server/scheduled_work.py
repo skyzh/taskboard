@@ -5,10 +5,10 @@ from datetime import datetime, timezone
 from fcntl import LOCK_EX, LOCK_NB, flock
 from functools import partial
 import os
-from threading import Condition
-from time import time
+from threading import Condition, Event
+from time import monotonic, time
 
-from tasks_storage import job_ownership
+from tasks_storage import PostgresUnavailable, job_ownership
 
 
 @contextmanager
@@ -21,6 +21,49 @@ def ownership(ledger, job="schedule"):
         with os.fdopen(os.open(path, flags, 0o600), "rb") as lock:
             flock(lock, LOCK_EX | LOCK_NB)
             yield
+
+
+class JobTerm(Event):
+    """Stop this election without stopping the host that must stand for election again."""
+
+    def __init__(self, shutdown, checks, runtime, *, active=None):
+        super().__init__()
+        self.shutdown = shutdown
+        self.active = active
+        self.lost = False
+        self.checks = checks
+        self.runtime = runtime
+
+    @contextmanager
+    def connection(self):
+        # Pool checkout can span a restart. Verify the old sessions *after* checkout.
+        with self.runtime.connection() as db:
+            if self.is_set():
+                raise PostgresUnavailable
+            yield db
+
+    def is_set(self):
+        if not super().is_set():
+            if self.shutdown.is_set():
+                self.set()
+            elif not all(check() for check in self.checks):
+                self.lost = True
+                self.set()
+            if super().is_set() and self.active is not None:
+                self.active.clear()
+        return super().is_set()
+
+    def wait(self, timeout=None):
+        # The status loop wakes every second. Sleeping senders need no extra
+        # database probes until their own deadline or a shutdown signal.
+        deadline = None if timeout is None else monotonic() + timeout
+        while not self.shutdown.is_set():
+            remaining = 1 if deadline is None else deadline - monotonic()
+            if remaining <= 0:
+                break
+            if super().wait(min(1, remaining)):
+                return True
+        return self.is_set()
 
 
 class ScheduledWork:

@@ -220,13 +220,17 @@ class DueWorkTest(fixture.BackendTestCase):
 
     def test_loaded_watcher_rechecks_binding_before_every_write(self):
         host = job_host.load(self.board.scratch / "plan", "watcher")
-        with patch.object(job_host.service, "serve") as serve:
+
+        def verify(*args, scheduled_work, **kwargs):
+            self.assertEqual(scheduled_work._attempt("full", SETUP)["status"], "completed")
+            with closing(self.board.connect()) as db, write(db):
+                db.execute("DELETE FROM board_settings WHERE key = 'raft_server_id'")
+            for mode in ("full", "deferrals"):
+                self.assertEqual(scheduled_work._attempt(mode, DUE)["status"], "failed")
+
+        with patch.object(job_host.service, "serve", side_effect=verify) as serve:
             host.run()
-        work = serve.call_args.kwargs["scheduled_work"]
-        with closing(self.board.connect()) as db, write(db):
-            db.execute("DELETE FROM board_settings WHERE key = 'raft_server_id'")
-        for mode in ("full", "deferrals"):
-            self.assertEqual(work._attempt(mode, DUE)["status"], "failed")
+            serve.assert_called_once()
         self.assertEqual(self.reviews(), [])
 
     def test_watcher_rejects_wrong_or_missing_pin_before_due_review(self):

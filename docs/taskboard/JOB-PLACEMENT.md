@@ -47,9 +47,11 @@ slots. Each PostgreSQL job holds a separate session advisory lock scoped
 to the database, board table and job. Use a session-affine connection.
 A disconnected session loses its lock. The host checks those sessions while
 waiting and after it checks out a pooled connection for a job. Losing any
-selected lock stops the group and returns it to standby. The host must win
-all its locks again before starting new work. A new HTTP connection does
-not restore ownership. Reconcile uncertain delivery receipts before retrying.
+selected lock stops the whole group. A plan-based host returns to standby
+and must win all its locks again before starting new work. The direct
+`run-service` command exits with status 1 on lock loss, including when
+`--scheduled-work` or `--shared-stats` is enabled. A fresh invocation
+must acquire every selected lock before it can resume.
 Before moving delivery between
 machines, verify the original sender stopped and reconcile pending receipts. The scheduler checks the stored Raft
 binding again in each write transaction. Verify one due Review in signed

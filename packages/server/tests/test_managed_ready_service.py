@@ -47,6 +47,32 @@ class ServiceBoardTest(TestCase):
         with self.assertRaisesRegex(ValueError, "private"):
             service._config(self.config)
 
+    def test_direct_service_stops_all_jobs_when_only_stats_loses_ownership(self):
+        self.configure()
+        selected = []
+
+        def ownership(ledger, job):
+            selected.append(job)
+            return nullcontext(lambda: job != "stats")
+
+        def verify(*args, runtime, stats, scheduled_work):
+            self.assertIs(runtime, args[6])
+            self.assertIs(stats.keywords["runtime"], runtime)
+            self.assertIs(scheduled_work.issue.keywords["runtime"], runtime)
+            self.assertTrue(runtime.is_set())
+
+        with (patch("tasks_storage.verify_job_ledger"),
+              patch("taskboard_server.scheduled_work.ownership", ownership),
+              patch.object(service, "worker_runtime"),
+              patch.object(service, "require_current_jobs"),
+              patch.object(service, "_read_slot_credential"),
+              patch.object(service, "serve", side_effect=verify) as serve):
+            code = service.command(["--config", str(self.config), "--status", str(self.root / "status"),
+                                    "--scheduled-work", "--shared-stats"])
+            serve.assert_called_once()
+            self.assertEqual(selected, ["schedule", "delivery", "stats"])
+            self.assertEqual(code, 1)
+
     def test_scope_uses_common_host_plan_and_rejects_drift(self):
         self.configure()
         plan = self.root / "plan"

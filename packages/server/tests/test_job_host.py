@@ -190,7 +190,7 @@ class JobHostTest(TestCase):
         delivery.set()
         pool = MagicMock()
         pool.connection.return_value.__enter__.side_effect = delivery.clear
-        term = jobs._JobTerm(host, [lambda: True, delivery.is_set], pool)
+        term = jobs.JobTerm(host.stop, [lambda: True, delivery.is_set], pool, active=host.active)
         self.assertFalse(term.is_set())
         with self.assertRaises(jobs.PostgresUnavailable), term.connection():
             self.fail("Recovered lease escaped the stale election.")
