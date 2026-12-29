@@ -2,10 +2,10 @@
 
 import json
 from pathlib import Path
-import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 
+from selected_storage import empty_database
 import tasks_core as ledger
 import tasks_profiles as profiles
 from tasks_queries import BoardQueries
@@ -18,10 +18,7 @@ class WatchesTest(unittest.TestCase):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name).resolve()
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA foreign_keys = ON")
+        self.db = empty_database(self)
         ledger.ensure_schema(self.db)
         profiles.ensure_principals(self.db)
         self.db.execute(profiles.IMPORT_SCHEMA)
@@ -31,7 +28,7 @@ class WatchesTest(unittest.TestCase):
         self.original = self.folder / "Original note.md"
         self.original.write_bytes(b"Historical fixture text.\n")
         self.db.execute(
-            "INSERT INTO sources (id, kind, source_key, target, digest) VALUES (1, 'tasknote', ?, ?, ?)",
+            "INSERT INTO sources (kind, source_key, target, digest) VALUES ('tasknote', ?, ?, ?)",
             ("historical-key", str(self.original), "saved-digest"),
         )
         self.db.execute("INSERT INTO task_sources (task_id, source_id) VALUES (1, 1)")
@@ -85,7 +82,7 @@ class WatchesTest(unittest.TestCase):
         attached = ledger.record(self.db, 1, "log", "Avery", "ready", "Source attached.", None, [], {
             "audit": {"action": "source-attach", "source_kind": "tasknote", "source_id": 1},
         })
-        stored = list(self.db.execute("SELECT * FROM events ORDER BY id"))
+        stored = [dict(row) for row in self.db.execute("SELECT * FROM events ORDER BY id")]
         by_id = {event["id"]: event for event in self.shared.events(number=1)["items"]}
         self.assertEqual((by_id[scan]["actor"], by_id[scan]["note"], by_id[scan]["actor_profile"]),
                          ("Local file", "Local file changed.", None))
@@ -106,7 +103,7 @@ class WatchesTest(unittest.TestCase):
         self.assertIn(scan, {event["id"] for event in self.shared.events(watcher="Morgan")["items"]})
         local_event, = self.local.events(event_id=scan)["items"]
         self.assertEqual([link["url"] for link in local_event["links"]], [file_uri, file_uri])
-        self.assertEqual(list(self.db.execute("SELECT * FROM events ORDER BY id")), stored)
+        self.assertEqual([dict(row) for row in self.db.execute("SELECT * FROM events ORDER BY id")], stored)
 
 
 if __name__ == "__main__":

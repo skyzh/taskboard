@@ -353,10 +353,6 @@ def replay_deployment_health(test, fixture, app, open_board):
 
 
 class ExtensionHealthTest(fixtures.BackendTestCase):
-    sqlite_only = {
-        "test_manual_github_refresh": "The in-process GitHub reader is supported only by the SQLite service.",
-    }
-
     def setUp(self):
         self.board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.board.setUp()

@@ -42,8 +42,7 @@ class ScanAlreadyClaimed(DirectoryError):
 def _scan_root(db, environ):
     ledger_path = tasks_storage.local_ledger_path(db)
     if ledger_path is None:
-        # The file-backed delivery host cannot share a PostgreSQL board.
-        # Keep the original standalone operator unless a claim store is configured.
+        # A standalone collector needs no local plan. Claims live in the board.
         if not environ.get("TASKS_RUNTIME_SCAN_DIR"):
             return None
         root = Path(environ["TASKS_RUNTIME_SCAN_DIR"])
@@ -57,17 +56,18 @@ def _scan_root(db, environ):
     return root
 
 
-def _claim_scan(root, server, slot):
-    # Commit before network I/O. A rolled-back reading still consumes the slot.
-    with closing(sqlite3.connect(root / "directory-scans.sqlite", timeout=0.25)) as claims:
-        with claims:
-            claims.execute("CREATE TABLE IF NOT EXISTS scans (server TEXT PRIMARY KEY, slot TEXT NOT NULL)")
-            changed = claims.execute("""
-                INSERT INTO scans (server, slot) VALUES (?, ?)
-                ON CONFLICT(server) DO UPDATE SET slot = excluded.slot WHERE scans.slot < excluded.slot
-            """, (server, runtime.timestamp(slot))).rowcount
-            if not changed:
-                raise ScanAlreadyClaimed("Stats directory minute already claimed")
+def _claim_scan(db, server, slot):
+    # Only the outermost commit can make this minute visible before network I/O.
+    if db.in_transaction:
+        raise DirectoryError("Claim a directory scan outside a ledger transaction")
+    with tasks_storage.write(db):
+        changed = db.execute("""
+            INSERT INTO directory_scan_claims (server, slot) VALUES (?, ?)
+            ON CONFLICT(server) DO UPDATE SET slot = excluded.slot
+            WHERE directory_scan_claims.slot < excluded.slot
+        """, (server, runtime.timestamp(slot))).rowcount
+        if not changed:
+            raise ScanAlreadyClaimed("Stats directory minute already claimed")
 
 
 class CollectionWindowClosed(DirectoryError):
@@ -266,7 +266,7 @@ def collect(db, environ, *, transport=_send, clock=_now, window=None, run_id=Non
                                 _enrolled_owners(db, stock, roster, server)}
                 if eligible != expected:
                     raise _OrdinaryPlanError("Ordinary Stats roster does not match the ledger")
-        _claim_scan(root, server, slot)
+    _claim_scan(db, server, slot)
     if window is not None:
         _open_window(clock(), window)
     agents = _read_directory(environ, installation, server, transport)
@@ -286,7 +286,7 @@ def collect(db, environ, *, transport=_send, clock=_now, window=None, run_id=Non
         return ordinary
     try:
         result = project_counts(pilot, admission)
-    except (OSError, ValueError, sqlite3.Error):
+    except (OSError, ValueError, *tasks_storage.ledger_errors()):
         if not ordinary:
             raise
         return {**ordinary, "pilot": {"status": "failed"}}
@@ -362,15 +362,9 @@ def worker(database, slot, deadline, run_id):
     from tasks_core import live_board_url
 
     window = (runtime.utc(slot), runtime.utc(deadline))
-    errors = (ValueError, RuntimeError, OSError, sqlite3.Error)
-    if database == "-":
-        from psycopg import Error as PostgresError
-
-        errors += (PostgresError,)
     try:
         _open_window(_now(), window)
-        connection = (tasks_storage.Postgres(os.environ.get("TASKS_POSTGRES_DSN")) if database == "-"
-                      else tasks_storage.open_sqlite(Path(database)))
+        connection = tasks_storage.operator_ledger(None if database == "-" else Path(database))
         with closing(connection) as db:
             counts = collect(db, os.environ, clock=_now, window=window, run_id=run_id) if live_board_url(db) else None
     except CollectionWindowClosed:
@@ -379,7 +373,7 @@ def worker(database, slot, deadline, run_id):
         return {"status": "already_claimed"}
     except DirectoryError:
         return {"status": "directory_failed"}
-    except errors:
+    except (ValueError, RuntimeError, OSError, *tasks_storage.ledger_errors()):
         return {"status": "configuration_or_ledger_failed"}
     return {"status": "completed", "counts": counts} if counts is not None else {"status": "disabled"}
 

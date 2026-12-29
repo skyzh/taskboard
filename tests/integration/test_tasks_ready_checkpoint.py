@@ -10,9 +10,9 @@ import unittest
 from unittest.mock import Mock, patch
 
 from taskboard_client import SharedBoard, SharedReadError
-from taskboard_cli.goal_wake import WakeScheduleStopped, reminder_title
+from taskboard_cli.goal_wake import GoalWakeState, WakeScheduleStopped, reminder_title
 from taskboard_cli.ready_checkpoint import (
-    MANAGED_RESTART, STALLED_READ, RaftCommandError, ReadyReadStopped,
+    MANAGED_RESTART, STALLED_READ, RaftCommandError, ReadyReadStopped, ReadyWatcher, WatcherClock,
     checkpoint, main, measured_idle, raft_idle, raft_ready_count, raft_stalled_work, raft_status, raft_wake,
     raft_inbox_wake, recovery_wake, run_handler, runtime_observer, watch_idle, watch_ready_count, watch_two_pickups,
     watcher_reporter,
@@ -1195,22 +1195,50 @@ class ReadyCheckpointTest(test_tasks_service.BackendTestCase):
 
         def emit(result):
             self.assertEqual(result["outcome"], "goal-wake-requested")
-            raise KeyboardInterrupt
+            self.assertEqual((result["at"], result["reminder"]), ("fixture-time", "#12345678"))
+            self.assertEqual(watcher.health()["status"], "running")
+            watcher.stop()
+
+        def state(board_url, actor, project):
+            self.assertEqual((actor, project), (self.avery_id, "T"))
+            return GoalWakeState(Path(location) / "goals.sqlite", board_url, actor, project=project)
 
         with (
             TemporaryDirectory() as location,
             patch("tasks_core.timestamp", return_value="2030-01-01T18:00:00Z"),
-            patch("taskboard_cli.ready_checkpoint.monotonic", side_effect=lambda: clock),
-            patch("taskboard_cli.ready_checkpoint.sleep", side_effect=sleep_for),
-            self.assertRaises(KeyboardInterrupt),
         ):
             work = self.avery.invoke("my-next", {"scope": "all"})["work"]
             self.assertEqual((work["kind"], work["key"]), ("goal_review", "T-1"))
-            watch_ready_count(
+            watcher = ReadyWatcher(
                 self.avery, "Avery", lambda _: True, self.fail, emit, idle_delay=120,
-                notify_inbox=self.fail, notify_goal=send, goal_state=Path(location) / "goals.sqlite",
+                notify_inbox=self.fail, notify_goal=send, goal_state_factory=state,
+                clock=WatcherClock(lambda: clock, sleep_for, lambda: "fixture-time"),
             )
+            watcher.start()
+            self.assertEqual(watcher.health()["status"], "stopped")
         self.assertEqual(wakes, [30])
+
+    def test_watcher_rejects_another_owners_goal_state_before_polling(self):
+        with TemporaryDirectory() as location:
+            def state(board_url, actor, project):
+                return GoalWakeState(Path(location) / "goals.sqlite", board_url, "other", project=project)
+
+            watcher = ReadyWatcher(self.avery, "Avery", self.fail, self.fail, self.fail,
+                                   notify_goal=self.fail, goal_state_factory=state)
+            with self.assertRaisesRegex(ValueError, "different board, agent or project"):
+                watcher.start()
+            self.assertEqual(watcher.health(), {"status": "failed"})
+
+    def test_watcher_stops_during_startup_retry_without_another_read(self):
+        board = Mock()
+        board.invoke.side_effect = SharedReadError("fixture", reason="http-503", retryable=True)
+        events = []
+        clock = WatcherClock(wait=lambda seconds: watcher.stop(), timestamp=lambda: "retry-time")
+        watcher = ReadyWatcher(board, "Avery", self.fail, self.fail, events.append, clock=clock)
+        watcher.start()
+        board.invoke.assert_called_once_with("context")
+        self.assertEqual(watcher.health(), {"status": "stopped"})
+        self.assertEqual([(e["kind"], e["at"]) for e in events], [("ready-read-retry", "retry-time")])
 
     def test_signed_wake_and_pickup_rank_the_same_due_review_before_a_reviewable_wait(self):
         from argparse import Namespace

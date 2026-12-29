@@ -47,7 +47,7 @@ class GoalWorkCompatibilityTest(BackendTestCase):
     def test_restart_and_unlink_keep_one_store_and_the_manual_edge(self):
         with closing(self.board.connect()) as db, storage.write(db):
             self.assertEqual(db.execute("SELECT version_num FROM taskboard_schema_revision").fetchone()[0],
-                             "0027_requester_reviews")
+                             "0029_secondary_stores")
             self.assertFalse(goal_work.uses_relationships(db))
             self.assertEqual(goal_work.source(db), "goal_outcome_work")
             db.execute("DROP TABLE github_release_watches")

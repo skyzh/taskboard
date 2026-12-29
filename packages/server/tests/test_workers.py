@@ -1,24 +1,18 @@
 """Exercise worker storage without touching a live task database."""
 
-import sqlite3
 import unittest
 
+from selected_storage import empty_database
 import workers
+import tasks_storage
 
 
 class WorkersTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA foreign_keys = ON")
-        self.db.executescript(
-            """
-            CREATE TABLE tasks (id INTEGER PRIMARY KEY, dri TEXT, state TEXT, note TEXT);
-            INSERT INTO tasks VALUES (1, 'Avery', 'waiting', 'Wait for the signed report.');
-            INSERT INTO tasks VALUES (2, 'Jo', 'ready', 'Read the release notes.');
-            """
-        )
+        self.db = empty_database(self)
+        self.db.execute("CREATE TABLE tasks (id INTEGER PRIMARY KEY, dri TEXT, state TEXT, note TEXT)")
+        self.db.execute("INSERT INTO tasks VALUES (1, 'Avery', 'waiting', 'Wait for the signed report.')")
+        self.db.execute("INSERT INTO tasks VALUES (2, 'Jo', 'ready', 'Read the release notes.')")
         self.task = self.db.execute("SELECT * FROM tasks WHERE id = 1").fetchone()
         for statement in workers.SCHEMA:
             self.db.execute(statement)
@@ -36,7 +30,7 @@ class WorkersTest(unittest.TestCase):
         self.assertEqual(list(workers.task_runs(self.db, self.task["id"])), [])
         with self.assertRaisesRegex(ValueError, "Worker run 1 does not exist"):
             workers.get_run(self.db, 1)
-        self.assertIsNone(self.db.execute("SELECT name FROM sqlite_master WHERE name = 'worker_runs'").fetchone())
+        self.assertFalse(tasks_storage.has_table(self.db, "worker_runs"))
 
     def test_existing_worker_run_survives_runtime_schema_upgrade(self):
         original = self.transition(self.assign(), "start", handle="old-run")
@@ -74,7 +68,7 @@ class WorkersTest(unittest.TestCase):
         self.assertTrue(all(time and time.endswith("Z") for time in times))
         self.assertEqual(times, sorted(times))
         self.assertEqual(dict(workers.get_run(self.db, planned["id"])), dict(collected))
-        self.assertEqual(self.db.execute("SELECT * FROM tasks WHERE id = 1").fetchone(), self.task)
+        self.assertEqual(dict(self.db.execute("SELECT * FROM tasks WHERE id = 1").fetchone()), dict(self.task))
 
     def test_stopping_and_retrying_keeps_separate_runs(self):
         first = self.transition(self.assign(), "stop", note="The worker runtime rejected the launch.")
@@ -91,7 +85,7 @@ class WorkersTest(unittest.TestCase):
         reported = self.transition(third, "report", "Sam", result="completed", note="Totals agreed.")
         self.assertEqual(reported["result"], "completed")
         runs = list(workers.task_runs(self.db, 1))
-        self.assertEqual(runs, [reported, second, first])
+        self.assertEqual(list(map(dict, runs)), [dict(reported), dict(second), dict(first)])
         self.assertEqual(list(workers.task_runs(self.db, 2)), [])
 
     def test_invalid_actors_inputs_and_transitions_leave_the_run_intact(self):
@@ -109,7 +103,7 @@ class WorkersTest(unittest.TestCase):
             self.transition(planned, "start", handle=" ")
         with self.assertRaisesRegex(ValueError, "stop reason"):
             self.transition(planned, "stop")
-        self.assertEqual(workers.get_run(self.db, planned["id"]), planned)
+        self.assertEqual(dict(workers.get_run(self.db, planned["id"])), dict(planned))
 
         running = self.transition(planned, "start", handle="first-review-run")
         with self.assertRaisesRegex(ValueError, "changed"):
@@ -122,7 +116,7 @@ class WorkersTest(unittest.TestCase):
             self.transition(running, "report", "Sam", result="done", note="Totals agreed.")
         with self.assertRaisesRegex(ValueError, "worker report"):
             self.transition(running, "report", "Sam", result="completed")
-        self.assertEqual(workers.get_run(self.db, planned["id"]), running)
+        self.assertEqual(dict(workers.get_run(self.db, planned["id"])), dict(running))
 
         reported = self.transition(running, "report", "Sam", result="completed", note="Totals agreed.")
         with self.assertRaisesRegex(ValueError, "Only Avery can collect"):
@@ -131,7 +125,7 @@ class WorkersTest(unittest.TestCase):
             self.transition(reported, "collect")
         with self.assertRaisesRegex(ValueError, "in status reported"):
             self.transition(reported, "stop", note="The runtime stopped.")
-        self.assertEqual(workers.get_run(self.db, planned["id"]), reported)
+        self.assertEqual(dict(workers.get_run(self.db, planned["id"])), dict(reported))
 
     def test_named_reviewer_can_start_only_their_review(self):
         review = workers.assign_worker(self.db, self.task, "Sam", "review", "Review samples.", "High", "Avery")
@@ -148,7 +142,7 @@ class WorkersTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Only Avery can start"):
             self.transition(build, "start", "Sam", handle="build-fixture")
         self.assertEqual(workers.get_run(self.db, build["id"])["status"], "planned")
-        self.assertEqual(self.db.execute("SELECT * FROM tasks WHERE id = 1").fetchone(), self.task)
+        self.assertEqual(dict(self.db.execute("SELECT * FROM tasks WHERE id = 1").fetchone()), dict(self.task))
 
 
 if __name__ == "__main__":

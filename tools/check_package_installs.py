@@ -163,7 +163,8 @@ tasks_service.prepare(Path(sys.argv[1]), "https://fixture.invalid/tasks/", None,
     run([server / "python", "-I", "-c", """
 from pathlib import Path
 import sys
-from taskboard_server.scheduled_work import ownership, tick
+from taskboard_server.scheduled_work import ownership
+from taskboard_server.due_work import tick
 from taskboard_server.managed_ready_service import command
 
 ledger = Path(sys.argv[1])
@@ -173,7 +174,7 @@ with ownership(ledger):
 """, database], cwd=directory, environment=environment)
     checked = run([server / "taskboard-migrate", "--db", database, "check"], cwd=directory,
                   environment=environment, capture_output=True, text=True)
-    assert json.loads(checked.stdout)["recorded_revision"] == "0027_requester_reviews"
+    assert json.loads(checked.stdout)["recorded_revision"] == "0029_secondary_stores"
     def recovery_objects(db):
         names = {row[0] for row in db.execute("SELECT name FROM sqlite_schema")}
         columns = {row[1] for row in db.execute("PRAGMA table_info(board_principals)")}
@@ -195,10 +196,10 @@ with ownership(ledger):
         assert recovery_objects(ledger) == 0
     upgraded = run([server / "taskboard-migrate", "--db", database, "upgrade"], cwd=directory,
                    environment=environment, capture_output=True, text=True)
-    assert json.loads(upgraded.stdout)["applied_revision"] == "0027_requester_reviews"
+    assert json.loads(upgraded.stdout)["applied_revision"] == "0029_secondary_stores"
     recovered = run([server / "taskboard-migrate", "--db", database, "check"], cwd=directory,
                     environment=environment, capture_output=True, text=True)
-    assert json.loads(recovered.stdout)["recorded_revision"] == "0027_requester_reviews"
+    assert json.loads(recovered.stdout)["recorded_revision"] == "0029_secondary_stores"
     assert rows(database) == original
     with closing(sqlite3.connect(database)) as ledger:
         assert recovery_objects(ledger) == 8

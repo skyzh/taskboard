@@ -1,6 +1,6 @@
-import sqlite3
 import unittest
 
+from selected_storage import empty_database
 import tasks_core as ledger
 import tasks_extensions as extensions
 import tasks_github as github
@@ -18,10 +18,7 @@ PR = "https://github.com/example/board/pull/7"
 
 class IntegrationStatsTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA foreign_keys = ON")
+        self.db = empty_database(self)
         ledger.ensure_schema(self.db)
         self.db.execute(profiles.SCHEMA)
         for statement in (*extensions.SCHEMA, *notices.SCHEMA):

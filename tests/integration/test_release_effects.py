@@ -258,10 +258,6 @@ class ReleaseEffectsTest(ReleaseFixture):
 
 
 class MergeBindingTest(ReleaseFixture):
-    # The signed in-process reader is SQLite-only. The refresh tests above
-    # run with the standalone reader and the normal service on both stores.
-    backend_matrix = False
-
     def setUp(self):
         self.config = extensions.configuration('{"T":{"github-events":{"repository":"example/board","merge":false}}}')
         self.calls = []

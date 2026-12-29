@@ -1,4 +1,4 @@
-"""Public Reports timing on the disposable fixed-server SQLite board."""
+"""Public Reports timing on the disposable fixed-server board."""
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -13,7 +13,7 @@ import tasks_service
 import test_tasks_service as fixtures
 
 
-class ReportStageSampleTest(unittest.TestCase):
+class ReportStageSampleTest(fixtures.BackendTestCase):
     def setUp(self):
         directory = self.enterContext(TemporaryDirectory())
         self.release = "a" * 40
@@ -93,7 +93,7 @@ class ReportStageSampleTest(unittest.TestCase):
             self.assertEqual(scope["hist"]["app"][7:9], [30 - count, count])
 
     def test_one_get_counts_every_render_and_discards_failures(self):
-        board = fixtures.TasksServiceTest()
+        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(board.doCleanups)
         board.setUp()
         app = board.app(portal_reader=True, runtime_stage_probe=self.probe)
@@ -132,7 +132,7 @@ class ReportStageSampleTest(unittest.TestCase):
 
     def test_sql_wall_coverage_and_public_parity(self):
         from taskboard_server import summary_sql
-        board = fixtures.TasksServiceTest()
+        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(board.doCleanups)
         board.setUp()
         app = board.app(portal_reader=True, runtime_stage_probe=self.probe)
@@ -179,7 +179,7 @@ class ReportStageSampleTest(unittest.TestCase):
             return self.probe.accept(timing, 10)
 
     def test_failed_qualifying_get_invalidates_a_full_sample(self):
-        board = fixtures.TasksServiceTest()
+        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(board.doCleanups)
         board.setUp()
         app = board.app(portal_reader=True, runtime_stage_probe=self.probe)
@@ -236,13 +236,19 @@ class ReportStageSampleTest(unittest.TestCase):
         from taskboard_server import summary_sql
         clock = dict.fromkeys(("open", "execute", "fetch"), 0)
         with patch.object(summary_sql, "perf_counter_ns", side_effect=range(100)):
-            db = summary_sql.factory(clock)(":memory:")
+            if self.postgres_dsn:
+                from tasks_storage import Postgres
+
+                db = summary_sql.traced_postgres(lambda: Postgres(self.postgres_dsn), clock)
+            else:
+                db = summary_sql.factory(clock)(":memory:")
             self.addCleanup(db.close)
             cur = db.execute("select 1 union all select 2 union all select 3")
-            self.assertEqual(cur.fetchone(), (1,))
-            self.assertEqual(cur.fetchmany(1), [(2,)])
-            self.assertEqual(list(cur), [(3,)])
-            self.assertEqual(db.cursor().execute("select 4").fetchall(), [(4,)])
+            self.assertEqual(tuple(cur.fetchone()), (1,))
+            self.assertEqual(list(map(tuple, cur.fetchmany(1))), [(2,)])
+            self.assertEqual(list(map(tuple, cur)), [(3,)])
+            result = (db if self.postgres_dsn else db.cursor()).execute("select 4")
+            self.assertEqual(list(map(tuple, result.fetchall())), [(4,)])
             self.assertEqual(clock, dict(open=1, execute=2, fetch=5))
 
     def test_mixed_coverage_suppresses_both_percentiles(self):

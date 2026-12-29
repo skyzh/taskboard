@@ -1,50 +1,47 @@
 """Run Taskboard's checkout tests by component."""
 
 import argparse
+import json
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from io import StringIO
 import os
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import unittest
 
-from checkout import ROOT, TEST_DIRS, add_packages, add_tests
+from backend_suite import collect, execution_errors, select
+from checkout import add_packages, add_tests
 
 
 class CountedResult(unittest.TextTestResult):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.passed = 0
+        self.started = []
+        self.sqlite_opens = set()
+        self.current = None
+        sys.addaudithook(self.audit)
+
+    def audit(self, event, args):
+        if self.current and event == "sqlite3.connect":
+            self.sqlite_opens.add(self.current)
+
+    def stopTest(self, test):
+        self.current = None
+        super().stopTest(test)
+
+    def startTest(self, test):
+        self.current = test.id()
+        self.started.append(self.current)
+        super().startTest(test)
 
     def addSuccess(self, test):
         self.passed += 1
         super().addSuccess(test)
-
-
-def test_cases(suite):
-    for item in suite:
-        if isinstance(item, unittest.TestSuite):
-            yield from test_cases(item)
-        else:
-            yield item
-
-
-def select_backend(cases, dsn):
-    selected, excluded, separate = [], [], Counter()
-    for case in cases:
-        if not getattr(case, "backend_matrix", False):
-            separate[case.__class__.__module__] += 1
-            continue
-        method = case.id().rsplit(".", 1)[-1]
-        reason = getattr(case, "sqlite_only", {}).get(method)
-        if reason:
-            excluded.append((case.id(), reason))
-            continue
-        case.postgres_dsn = dsn
-        selected.append(case)
-    return selected, excluded, separate
 
 
 def parse_shard(value):
@@ -61,6 +58,8 @@ def parse_shard(value):
 class TestRun:
     counts: Counter
     skips: list
+    started: list
+    sqlite_opens: set
 
     @classmethod
     def from_result(cls, result):
@@ -71,7 +70,7 @@ class TestRun:
             errors=len(result.errors),
             expected=len(result.expectedFailures),
             unexpected=len(result.unexpectedSuccesses),
-        ), [(case.id(), reason) for case, reason in result.skipped])
+        ), [(case.id(), reason) for case, reason in result.skipped], result.started, result.sqlite_opens)
 
     def complete(self, *, require_no_skips):
         return (
@@ -84,12 +83,7 @@ class TestRun:
 def run_postgres_group(test_names, dsn, options):
     add_packages("client", "cli", "server")
     add_tests()
-    loader = unittest.TestLoader()
-    cases = list(test_cases(loader.loadTestsFromNames(test_names)))
-    if loader.errors:
-        raise RuntimeError("\n".join(loader.errors))
-    for case in cases:
-        case.postgres_dsn = dsn
+    cases = select(collect(test_names), dsn, None)
     output = StringIO()
     result = unittest.TextTestRunner(stream=output, **options).run(unittest.TestSuite(cases))
     return TestRun.from_result(result), output.getvalue()
@@ -98,52 +92,87 @@ def run_postgres_group(test_names, dsn, options):
 def run_postgres_groups(cases, dsn, options, jobs):
     names = [case.id() for case in cases]
     groups = [names[index::jobs] for index in range(min(jobs, len(names)))]
-    combined = TestRun(Counter(), [])
+    combined = TestRun(Counter(), [], [], set())
     with ProcessPoolExecutor(max_workers=jobs) as pool:
         runs = [pool.submit(run_postgres_group, group, dsn, options) for group in groups]
         for index, run in enumerate(runs, start=1):
             result, output = run.result()
             combined.counts.update(result.counts)
             combined.skips.extend(result.skips)
+            combined.started.extend(result.started)
+            combined.sqlite_opens.update(result.sqlite_opens)
             print(f"PostgreSQL group {index}/{len(groups)}", file=sys.stderr)
             print(output, file=sys.stderr, end="")
     return combined
 
 
-def report_results(backend, discovered, selected, result, excluded, separate, summary_path):
+def report_results(backend, discovered, expected, result, summary_path):
+    errors = execution_errors(expected, result.started)
     counts = result.counts
     lines = [
-        f"Discovered {discovered}, selected {selected}, ran {counts['ran']}, passed {counts['passed']}, "
+        f"Discovered {discovered}, selected {len(expected)}, ran {counts['ran']}, passed {counts['passed']}, "
         f"failed {counts['failed']}, errors {counts['errors']}, skipped {len(result.skips)}, "
         f"expected failures {counts['expected']}, unexpected successes {counts['unexpected']}.",
     ]
-    reasons = [f"- `{name}` — {reason}" for name, reason in [*excluded, *result.skips]]
-    if reasons:
-        lines.extend(["", "Engine exclusions and runtime skips", "", *reasons])
-    if separate:
-        lines.extend(["", f"Outside the shared PostgreSQL matrix ({separate.total()})", ""])
-        lines.extend(f"- `{module}` — {count}" for module, count in sorted(separate.items()))
+    if any(name.endswith(".test_legacy_next_and_paginated_list_against_project_service") for name in expected):
+        artifact = "configured" if os.environ.get("TASKS_TEST_LEGACY_CLI") else "unavailable. Public queue contract only"
+        lines.extend(["", f"Legacy CLI artifact replay {artifact}."])
+        print(lines[-1], flush=True)
+    if result.skips:
+        lines.extend(["", "Runtime skips", ""])
+        lines.extend(f"- `{name}` — {reason}" for name, reason in result.skips)
     print(f"{backend}: {lines[0]}", flush=True)
     if backend == "postgres":
-        print(f"SQLite-only {len(excluded)}, outside the shared matrix {separate.total()}.", flush=True)
+        # An import fixture can legitimately use both engines. Surface the IDs
+        # without logging database paths or counting them as PostgreSQL proof.
+        heading = f"Cases opening SQLite in the PostgreSQL test process ({len(result.sqlite_opens)})"
+        print(heading, flush=True)
+        lines.extend(["", heading, ""])
+        lines.extend(f"- `{name}`" for name in sorted(result.sqlite_opens))
+    for error in errors:
+        print(error, file=sys.stderr)
+        lines.append(f"- {error}")
     if summary_path:
         with summary_path.open("a", encoding="utf-8") as summary:
             summary.write("\n".join([f"### Backend tests on {backend}", "", *lines, "", ""]))
+    return not errors
+
+
+def run(args, backend, dsn, runner_options):
+    cases = collect(args.tests)
+    discovered = len(cases)
+    if args.inventory:
+        args.inventory.write_text(json.dumps([case.id() for case in cases]), encoding="utf-8")
+    if args.collect_only:
+        print(f"{backend}: collected {discovered} cases")
+        return True
+    cases = select(cases, dsn, args.shard)
+    expected = [case.id() for case in cases]
+    if args.jobs > 1 and backend == "postgres":
+        result = run_postgres_groups(cases, dsn, runner_options, args.jobs)
+    else:
+        suite = unittest.TestSuite(cases)
+        del cases
+        result = TestRun.from_result(unittest.TextTestRunner(**runner_options).run(suite))
+    accounted = report_results(backend, discovered, expected, result, args.matrix_summary)
+    return accounted and result.complete(require_no_skips=args.require_no_skips or backend == "postgres")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tests", nargs="*", help="Optional unittest test names.")
-    parser.add_argument("--backend", choices=("sqlite", "postgres"), default="sqlite",
-                        help="Use the offline/default suite or run the shared backend cases on disposable PostgreSQL.")
+    parser.add_argument("--backend", choices=("sqlite", "postgres", "both"), default="both",
+                        help="Run both engines by default. Use sqlite for an offline check.")
     parser.add_argument("--jobs", type=int, default=1, help="Run PostgreSQL fixture groups in parallel processes.")
     parser.add_argument("--shard", type=parse_shard, metavar="INDEX/TOTAL",
                         help="Run one disjoint shard of the selected PostgreSQL cases.")
-    parser.add_argument("--matrix-summary", type=Path, help="Append test counts and exclusions to a Markdown report.")
+    parser.add_argument("--collect-only", action="store_true", help="Compare discovery inventories without executing.")
+    parser.add_argument("--inventory", type=Path, help="Write all collected test IDs before sharding.")
+    parser.add_argument("--matrix-summary", type=Path, help="Append test counts and runtime skips to a Markdown report.")
     parser.add_argument("--require-no-skips", action="store_true", help="Require every selected test to run.")
     parser.add_argument("--durations", type=int, metavar="N", help="Report the N slowest tests on Python 3.12 or newer.")
     args = parser.parse_args()
-    if args.jobs < 1 or (args.jobs > 1 and args.backend != "postgres"):
+    if args.jobs < 1 or (args.jobs > 1 and args.backend == "sqlite"):
         parser.error("--jobs must be positive and parallel jobs require --backend postgres.")
     if args.shard is not None and args.backend != "postgres":
         parser.error("--shard requires --backend postgres.")
@@ -156,38 +185,38 @@ def main():
         runner_options["durations"] = args.durations
     add_packages("client", "cli", "server")
     add_tests()
-    loader = unittest.defaultTestLoader
-    if args.tests:
-        suite = loader.loadTestsFromNames(args.tests)
+    dsn = os.environ.get("TASKBOARD_TEST_POSTGRES_DSN")
+    if args.backend != "sqlite" and not dsn:
+        parser.error("Set TASKBOARD_TEST_POSTGRES_DSN to a disposable database or choose --backend sqlite.")
+    if args.backend == "both":
+        # Fresh interpreters isolate import-time skips, globals and fixture lifetimes.
+        with tempfile.TemporaryDirectory() as tmp:
+            statuses = []
+            for backend in ("sqlite", "postgres"):
+                command = [sys.executable, "-B", *(f"-W{option}" for option in sys.warnoptions),
+                           __file__, *sys.argv[1:], "--backend", backend,
+                           "--inventory", str(Path(tmp, backend))]
+                if backend == "sqlite":
+                    command.extend(["--jobs", "1"])
+                statuses.append(subprocess.run(command, check=False).returncode)
+            if not all(Path(tmp, name).exists() for name in ("sqlite", "postgres")):
+                parser.error("An engine did not produce a discovery inventory.")
+            inventory = Path(tmp, "sqlite").read_bytes()
+            if inventory != Path(tmp, "postgres").read_bytes():
+                parser.error("Collected test IDs differ between engines.")
+            if args.inventory:
+                args.inventory.write_bytes(inventory)
+            return any(statuses)
+    if args.backend == "sqlite":
+        os.environ.pop("TASKBOARD_TEST_POSTGRES_DSN", None)
+        os.environ.pop("TASKBOARD_ATTACHMENTS_TEST_DSN", None)
     else:
-        suite = unittest.TestSuite(loader.discover(str(ROOT / directory)) for directory in TEST_DIRS)
-    # Let unittest release completed cases and their fixtures as the suite runs.
-    discovered = suite.countTestCases()
-    excluded, separate = [], Counter()
-    if args.backend == "postgres":
-        dsn = os.environ.get("TASKBOARD_TEST_POSTGRES_DSN")
-        if not dsn:
-            parser.error("Set TASKBOARD_TEST_POSTGRES_DSN to the disposable PostgreSQL test database.")
-        if loader.errors:
-            for error in loader.errors:
-                print(error, file=sys.stderr)
-            return 1
-        selected, excluded, separate = select_backend(test_cases(suite), dsn)
-        if args.shard is not None:
-            index, total = args.shard
-            selected = selected[index - 1::total]
-            print(f"PostgreSQL shard {index}/{total}: {len(selected)} selected cases.", flush=True)
-        suite = unittest.TestSuite(selected)
-    selected_count = suite.countTestCases()
-    if args.jobs > 1:
-        result = run_postgres_groups(selected, dsn, runner_options, args.jobs)
-    else:
-        result = TestRun.from_result(unittest.TextTestRunner(**runner_options).run(suite))
-    if args.backend == "postgres" or args.matrix_summary:
-        report_results(args.backend, discovered, selected_count, result, excluded, separate, args.matrix_summary)
-    require_no_skips = args.require_no_skips or args.backend == "postgres"
-    return not result.complete(require_no_skips=require_no_skips)
+        os.environ["TASKBOARD_ATTACHMENTS_TEST_DSN"] = dsn
+    try:
+        return not run(args, args.backend, dsn if args.backend == "postgres" else None, runner_options)
+    except ValueError as error:
+        parser.error(str(error))
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())

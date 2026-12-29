@@ -20,7 +20,9 @@ from taskboard_server import site_branding
 from tasks_service import create_app
 from tasks_core import import_notification_on
 from tasks_notification_log import outbox_receipt
-from tasks_storage import open_sqlite
+from tasks_storage import Postgres, open_sqlite
+from postgres_fixture import disposable_schema
+from raft_sessions import PrivateSessionStore
 
 
 ORIGIN = "https://marketplace.example.test"
@@ -60,6 +62,9 @@ class Provider:
 
 
 class MarketplaceTest(unittest.TestCase):
+    postgres_dsn = None
+    dsn = None
+
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -69,15 +74,38 @@ class MarketplaceTest(unittest.TestCase):
         self.dist.mkdir()
         (self.dist / "index.html").write_text("<h1>Signed-in fixture</h1>", encoding="utf-8")
         self.provider = Provider()
+        self.sessions = self.root / "marketplace-sessions"
+        if self.postgres_dsn:
+            import psycopg
+            from psycopg import sql
+            from taskboard_server.postgres_features import tenant_schema
+
+            self.dsn = disposable_schema(self.postgres_dsn, self.addCleanup)
+            private = disposable_schema(self.postgres_dsn, self.addCleanup)
+            self.sessions = PrivateSessionStore(lambda: closing(Postgres(private)))
+            self.sessions.initialize()
+            self.admin = self.enterContext(closing(psycopg.connect(self.dsn, autocommit=True)))
+            parent = self.admin.execute("SELECT current_schema()").fetchone()[0]
+            self.schemas = {server: tenant_schema(parent, server) for server in (SERVER_A, SERVER_B, SERVER_C)}
+            for schema in self.schemas.values():
+                self.addCleanup(self.admin.execute,
+                                sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema)))
         self.app = self.make_app()
+
+    def tenant(self, server):
+        if not self.dsn:
+            return open_sqlite(self.tenants / server / "tasks.sqlite3")
+        from psycopg.conninfo import make_conninfo
+
+        return Postgres(make_conninfo(self.dsn, options="-csearch_path=" + self.schemas[server]))
 
     def make_app(self, **overrides):
         settings = {
-            "database": None, "public_url": ORIGIN + MOUNT, "marketplace_root": self.tenants,
+            "database": None, "postgres_dsn": self.dsn, "public_url": ORIGIN + MOUNT, "marketplace_root": self.tenants,
             "dist": self.dist, "initial_project": ("T", "Taskboard"), "raft_config": {
                 "api_origin": PROVIDER, "server_id": None, "client_id": CLIENT,
                 "client_secret": "synthetic-fixture-only", "transport": self.provider,
-                "session_dir": self.root / "marketplace-sessions",
+                "session_dir": self.sessions,
             },
             **overrides,
         }
@@ -126,12 +154,12 @@ class MarketplaceTest(unittest.TestCase):
         self.assertEqual(self.task(b).json["task"]["title"], "B only")
         self.assertEqual(self.add(a, "Wrong origin", headers={"Origin": "https://foreign.example.test"}).status_code, 403)
         for server in (SERVER_A, SERVER_B):
-            with closing(sqlite3.connect(self.tenants / server / "tasks.sqlite3")) as db:
+            with closing(self.tenant(server)) as db:
                 self.assertEqual(db.execute(
                     "SELECT value FROM board_settings WHERE key = 'marketplace_server_id'"
                 ).fetchone()[0], server)
 
-        with closing(open_sqlite(self.tenants / SERVER_A / "tasks.sqlite3")) as db:
+        with closing(self.tenant(SERVER_A)) as db:
             ready = db.execute("SELECT id, at, actor FROM events WHERE action = 'add'").fetchone()
             import_notification_on(db, outbox_receipt("ready", ready["id"], "T-1", ready["at"], ready["actor"], True))
         log = "/api/v1/notifications/log"
@@ -210,19 +238,30 @@ class MarketplaceTest(unittest.TestCase):
         item, = self.request(recipient, "/api/v1/notifications/decisions").json["items"]
         route = f"/api/v1/tasks/T-1/decision/{item['event_id']}"
 
-        restarted = self.make_app()
+        options = {}
+        ledgers = []
+        if self.dsn:
+            from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+            # Make every tenant read fail on a write, while keeping private sessions separate.
+            flags = conninfo_to_dict(self.dsn)["options"] + " -cdefault_transaction_read_only=on"
+            options["postgres_dsn"] = make_conninfo(self.dsn, options=flags)
+        else:
+            ledgers = [self.tenants / server / "tasks.sqlite3" for server in (SERVER_A, SERVER_B)]
+        restarted = self.make_app(**options)
         restored_recipient, restored_other = restarted.test_client(), restarted.test_client()
         domain, path = urlsplit(ORIGIN).hostname, MOUNT + "/"
         for original, restored in ((recipient, restored_recipient), (other, restored_other)):
             cookie = original.get_cookie("raft_board_session", domain=domain, path=path)
             restored.set_cookie(cookie.key, cookie.value, domain=domain, path=path)
-        ledgers = [self.tenants / server / "tasks.sqlite3" for server in (SERVER_A, SERVER_B)]
         before = [database.read_bytes() for database in ledgers]
-        with patch("tasks_service.prepare", side_effect=AssertionError("A receipt read prepared a tenant ledger")):
+        prepare = "tasks_service.prepare_postgres" if self.dsn else "tasks_service.prepare"
+        with patch(prepare, side_effect=AssertionError("A receipt read prepared a tenant ledger")):
             response = self.request(restored_recipient, route)
             self.assertEqual((response.status_code, response.json), (200, {"status": "open", "answer": None}))
             self.assertEqual(self.request(restored_other, route, query_string={"server_id": SERVER_A}).status_code, 404)
-        self.assertEqual([database.read_bytes() for database in ledgers], before)
+        if ledgers:
+            self.assertEqual([database.read_bytes() for database in ledgers], before)
 
     def test_marketplace_rejects_a_private_ledger_at_the_tenant_path(self):
         displaced = self.tenants / SERVER_A
@@ -257,6 +296,20 @@ class MarketplaceTest(unittest.TestCase):
         client = self.app.test_client()
         self.assertEqual(self.agent(client, "agent-a").status_code, 200)
         self.assertEqual(self.add(client, "Keep existing data").status_code, 200)
+        if self.dsn:
+            from psycopg import sql
+
+            schema = sql.Identifier(self.schemas[SERVER_A])
+            displaced = sql.Identifier(self.schemas[SERVER_A] + "_saved")
+            self.admin.execute(sql.SQL("ALTER SCHEMA {} RENAME TO {}").format(schema, displaced))
+            try:
+                self.assertEqual(self.task(client).status_code, 503)
+                self.assertIsNone(self.admin.execute(
+                    "SELECT to_regnamespace(%s)", (self.schemas[SERVER_A],)).fetchone()[0])
+            finally:
+                self.admin.execute(sql.SQL("ALTER SCHEMA {} RENAME TO {}").format(displaced, schema))
+            self.assertEqual(self.task(client).json["task"]["title"], "Keep existing data")
+            return
         database = self.tenants / SERVER_A / "tasks.sqlite3"
         saved = database.rename(database.with_name("saved-fixture.sqlite3"))
         self.assertEqual(self.task(client).status_code, 503)
@@ -269,15 +322,29 @@ class MarketplaceTest(unittest.TestCase):
         self.assertEqual(self.browser(human, "human-a").status_code, 302)
         foreign = self.tenants / SERVER_B
         foreign.mkdir(mode=0o700)
-        with closing(sqlite3.connect(foreign / "tasks.sqlite3")) as db, db:
-            db.execute("CREATE TABLE tasks (title TEXT)")
+        if self.dsn:
+            from psycopg import sql
+
+            self.admin.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(self.schemas[SERVER_B])))
+            with closing(self.tenant(SERVER_B)) as db:
+                db.execute("CREATE TABLE tasks (title TEXT)")
+                db.execute("INSERT INTO tasks VALUES ('Keep this tenant intact')")
+        else:
+            with closing(sqlite3.connect(foreign / "tasks.sqlite3")) as db, db:
+                db.execute("CREATE TABLE tasks (title TEXT)")
+        before = self.request(human, "/api/v1/session").json["actor"]
         self.assertEqual(self.browser(human, "human-b").status_code, 503)
+        if self.dsn:
+            with closing(self.tenant(SERVER_B)) as db:
+                self.assertFalse(db.has_table("board_settings"))
+                self.assertEqual([row[0] for row in db.execute("SELECT title FROM tasks")], ["Keep this tenant intact"])
+        self.assertEqual(self.request(human, "/api/v1/session").json["actor"], before)
         self.assertEqual(self.request(human, "/api/v1/session").json["actor"]["kind"], "human")
         self.assertEqual(self.request(human, "/api/v1/overview").status_code, 200)
 
     def test_configuration_rejects_mixing_public_and_private_inputs(self):
         with self.assertRaisesRegex(ValueError, "own tenant root"):
-            self.make_app(database=self.root / "private.sqlite3")
+            self.make_app(database=self.root / "private.sqlite3", postgres_dsn=None)
         with self.assertRaisesRegex(ValueError, "own tenant root"):
             self.make_app(portal_upstream_token="fixture-private-portal")
         result = subprocess.run(

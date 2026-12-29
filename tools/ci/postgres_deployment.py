@@ -29,7 +29,7 @@ from release_compatibility import certificate
 import test_tasks_oidc as oidc
 import test_tasks_service as signed
 from taskboard_server.postgres_runtime import PostgresRuntime
-from tasks_service import create_app, set_oidc_member_on
+from tasks_service import create_app
 from tasks_storage import Postgres, PostgresCommitUnknown, PostgresUnavailable
 from werkzeug.serving import make_server
 
@@ -40,19 +40,8 @@ def run(*command, env=None, timeout=100):
 
 class PostgresOIDC(oidc.OIDCTest):
     def setUp(self):
-        self.dsn = disposable_schema(os.environ["TASKBOARD_TEST_POSTGRES_DSN"], self.addCleanup)
+        self.postgres_dsn = os.environ["TASKBOARD_TEST_POSTGRES_DSN"]
         super().setUp()
-
-    def board(self, **options):
-        options.setdefault("initial_project", ("T", "Taskboard"))
-        return create_app(None, public_url=oidc.PUBLIC, postgres_dsn=self.dsn,
-                          portal_upstream_token=oidc.PORTAL["X-Portal-Upstream-Token"],
-                          oidc_config=self.settings, **options)
-
-    def member(self, subject, *, issuer=None, **options):
-        with closing(Postgres(self.dsn)) as db:
-            return set_oidc_member_on(db, issuer or self.provider.url, subject,
-                                      **{"admitted": True, **options})
 
     def test_mounted_browser(self):
         dsn = disposable_schema(os.environ["TASKBOARD_TEST_POSTGRES_DSN"], self.addCleanup)
@@ -362,8 +351,8 @@ def main():
         return 1
 
     run(sys.executable, "-B", "-W", "error::ResourceWarning", ROOT / "tools/test_python.py",
-        "--require-no-skips", "test_tasks_attachments.PostgresAttachmentTest",
-        env={**os.environ, "TASKBOARD_ATTACHMENTS_TEST_DSN": database})
+        "--backend", "postgres", "--require-no-skips", "test_tasks_attachments.PostgresAttachmentTest",
+        env={**os.environ, "TASKBOARD_TEST_POSTGRES_DSN": database})
 
     with ExitStack() as stack:
         scratch = Path(stack.enter_context(TemporaryDirectory(prefix="taskboard-postgres-deployment-")))

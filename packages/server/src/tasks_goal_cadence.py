@@ -319,12 +319,13 @@ def schedules(db, owner, project, now):
 
 def occurrence_receipt(db, number, occurrence_key, *, summary=False):
     source = tasks_storage.moved_review_source(db) if summary else "events"
-    return db.execute(
-        f"""SELECT id, at, context FROM {source} WHERE task_id = ? AND action = 'log'
-           AND json_extract(context, '$.goal_occurrence') = ?
-           ORDER BY id LIMIT 1""",
-        (number, occurrence_key),
-    ).fetchone()
+    matches = f"""SELECT id, at, context FROM {source} WHERE task_id = ? AND action = 'log'
+                  AND json_extract(context, '$.goal_occurrence') = ?"""
+    if summary:
+        # Filter before ordering. With a missing key PostgreSQL can otherwise
+        # walk the entire event primary key looking for the first match.
+        matches = f"WITH receipts AS MATERIALIZED ({matches}) SELECT * FROM receipts"
+    return db.execute(f"{matches} ORDER BY id LIMIT 1", (number, occurrence_key)).fetchone()
 
 
 def occurrences(db, owner, project, now, *, review_cues=None):

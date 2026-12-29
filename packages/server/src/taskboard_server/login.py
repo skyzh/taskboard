@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from flask import Flask, Response, jsonify, make_response, redirect, request, session
 
 from raft_auth import login_return
-from raft_sessions import DurableSessions, Session, session_digest
+from raft_sessions import DurableSessions, PrivateSessionStore, Session, session_digest
 from tasks_oidc_members import issuer_url, valid_subject
 
 LOGIN_SECONDS = 300
@@ -48,7 +48,7 @@ class LoginProvider:
 
     issuer: str
     client_id: str
-    session_dir: str | Path
+    session_dir: str | Path | PrivateSessionStore
     adapter: Callable[[Flask], LoginAdapter]
 
 
@@ -61,7 +61,7 @@ class BrowserLogin:
     def __init__(self, app, public_url, *, provider, mode, admit, resolve):
         self.issuer = issuer_url(provider.issuer)
         if not provider.client_id or not provider.session_dir:
-            raise ValueError("Configure the login provider client and private session directory.")
+            raise ValueError("Configure the login provider client and private session storage.")
         try:
             self.public_url = issuer_url(public_url)
         except ValueError as error:

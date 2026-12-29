@@ -12,6 +12,7 @@ import sys
 from tempfile import TemporaryFile
 import time
 
+import managed_start
 from queue_provenance import GIT_COMMIT, SHA256, event_time
 from release_plan import ReleaseRejected, SlotCommandFailed, verify_manifest
 from release_slots import ReleaseSlots, read_process_environment
@@ -111,7 +112,15 @@ def exec_notification_worker(config, layout, scope_config, status, *, worker_pin
             raise ReleaseRejected("Use a staged release containing the verified notification worker.")
         if release_info(release)["commit"] != commit:
             raise ReleaseRejected("The staged worker release metadata does not match the checked commit.")
-    command = [python, "-B", str(release / entrypoint), "run-service",
+    prefix = []
+    generation = config.get("slots", {}).get("writer_generation")
+    managed_start.require_enrollment(release, generation)
+    if generation is not None:
+        managed_start.preflight(layout.database, generation)
+        release = release.resolve(strict=True)
+        with managed_start.admitted(layout.database, generation, "sender", release, Path(scope_config)):
+            prefix = managed_start.command(layout.database, generation, "sender")
+    command = [python, "-B", *prefix, str(release / entrypoint), "run-service",
                "--config", str(scope_config), "--status", str(status)]
     if schedule := schedule_args(config, layout):
         worker = config["notification_worker"]

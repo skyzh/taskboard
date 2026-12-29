@@ -31,9 +31,11 @@ class RetainedStartupTest(unittest.TestCase):
         client, _ = board.login(app, "Avery")
         board.action(client, "create-task", dict(title="Sample", step="Inspect"))
         with closing(sqlite3.connect(board.database)) as db, db:
+            from taskboard_server.migrations import secondary_stores
+            for table in reversed(secondary_stores.TABLES):
+                db.execute(f"DROP TABLE {table}")
             db.execute("DROP TABLE requester_reviews")
             db.execute("DROP INDEX events_summary_owner")
-            db.execute("DROP TABLE ticket_create_receipts")
             db.execute("UPDATE taskboard_schema_revision SET version_num='0024_request_tags'")
             tasks_service.push_schema.install(db, None)
             for statement in personal_codex.SCHEMA:

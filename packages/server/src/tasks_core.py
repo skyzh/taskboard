@@ -599,10 +599,7 @@ def add_task(db, args, links):
                      record_id=str(row["id"]), at=timestamp())
         if origin.project != args.project:
             bump_revision(db, origin.project)
-    receipt = f"{args.created_key} created · {args.dri} · {args.title}"
-    if intent := getattr(args, "create_intent", None):
-        intent.save(db, args, number, receipt)
-    return receipt
+    return f"{args.created_key} created · {args.dri} · {args.title}"
 
 
 def find_task(db, number):
@@ -2905,9 +2902,6 @@ def save_task(db, args, links, *, committed_events=None):
         elif args.command == peer_asks.COMMAND:
             output = peer_asks.change(db, args, links)
         elif args.command == "add":
-            if intent := getattr(args, "create_intent", None):
-                if receipt := intent.replay(db, args):
-                    return receipt
             output = add_task(db, args, links)
         elif args.command == "priority":
             output = change_priority(db, args)
@@ -3041,7 +3035,7 @@ def _run_project_or_receipt(args, *, path=None, db=None):
             raise ValueError("Select an initialized task ledger.")
         connection = closing(tasks_storage.open_sqlite(path))
     with connection as ledger:
-        if path is not None and args.command != "notification-event":
+        if args.command != "notification-event":
             check_operator_schema(ledger)
         if args.command == "register-project":
             project, settings = register_project_on(ledger, args.prefix, args.title, args.dri, args)
@@ -3062,9 +3056,45 @@ def _run_project_or_receipt(args, *, path=None, db=None):
                 print(json.dumps(import_notification_on(ledger, json.load(receipt))))
 
 
+def _ledger_operation(db, args, path):
+    if args.command == maintenance.READ:
+        with tasks_storage.read(db):
+            project, schedule = maintenance.managed_schedule(db, args.project, args.by)
+            output = json.dumps(maintenance.describe(schedule, project))
+    else:
+        check_operator_schema(db)
+        output = save_task(db, args, evidence_links(getattr(args, "link", ())))
+        _collect_operator_stats(args, path)
+    return output
+
+
 def run_operator(args):
     """Run server and operator commands. Ticket commands use the service."""
     try:
+        if args.command in ("bind-owner", "import-assignee", "source-event"):
+            path = None if args.mode == "postgres" else (args.db or DEFAULT_DB).expanduser().resolve()
+            if path is not None and not path.is_file():
+                raise ValueError("Select an initialized task ledger.")
+            with closing(tasks_storage.operator_ledger(path)) as db:
+                if args.command == "bind-owner":
+                    from tasks_service import bind_owner_on
+
+                    bind_owner_on(db, args.server, args.kind, args.subject, args.ledger_key)
+                    print(f"Bound {args.ledger_key} to the specified Raft {args.kind}.")
+                elif args.command == "import-assignee":
+                    from tasks_profiles import MAX_AVATAR_BYTES
+                    from tasks_service import import_assignee_on
+
+                    image = None
+                    if args.avatar is not None:
+                        with args.avatar.open("rb") as avatar:
+                            image = avatar.read(MAX_AVATAR_BYTES + 1)
+                    import_assignee_on(db, args.owner, json.load(sys.stdin), image)
+                    print(f"Imported read-only Raft profile for {args.owner}.")
+                else:
+                    check_operator_schema(db)
+                    print(save_task(db, args, evidence_links(getattr(args, "link", ()))))
+            return 0
         if args.mode == "postgres":
             if args.command == "serve" and (args.validate_retained or args.retained_policy is not None):
                 raise ValueError("Retained startup requires SQLite.")
@@ -3074,7 +3104,8 @@ def run_operator(args):
             if args.command == "serve":
                 from tasks_service import serve
 
-                serve(None, args.host, args.port, local_readonly=False, portal_reader=args.portal_reader,
+                serve(None, args.host, args.port, local_readonly=args.local_readonly, portal_reader=args.portal_reader,
+                      websocket_revisions=args.websocket_revisions, marketplace_root=args.marketplace_root,
                       postgres_dsn=dsn, server_config=args.config)
             elif args.command == "postgres-import":
                 from tasks_storage_import import import_snapshot
@@ -3084,10 +3115,8 @@ def run_operator(args):
                 with closing(tasks_storage.Postgres(dsn)) as db:
                     if args.command in _PROJECT_AND_RECEIPT_COMMANDS:
                         _run_project_or_receipt(args, db=db)
-                    elif args.command == "recurring-tick":
-                        output = save_task(db, args, [])
-                        _collect_operator_stats(args, None)
-                        print(output)
+                    elif args.command in (maintenance.READ, maintenance.WRITE, "recurring-tick"):
+                        print(_ledger_operation(db, args, None))
                     elif args.command == "restore-legacy-goals":
                         from tasks_goals import restore_legacy_goals
 
@@ -3146,36 +3175,17 @@ def run_operator(args):
                                   ledger_key=args.ledger_key, name=args.name)
             print(f"OpenID Connect membership updated for {key}.")
             return 0
-        if args.command == "bind-owner":
-            from tasks_service import bind_owner
-            bind_owner(path, args.server, args.kind, args.subject, args.ledger_key)
-            print(f"Bound {args.ledger_key} to the specified Raft {args.kind}.")
-            return 0
-        if args.command == "import-assignee":
-            from tasks_service import import_assignee
-            from tasks_profiles import MAX_AVATAR_BYTES
-            image = None
-            if args.avatar is not None:
-                with args.avatar.open("rb") as avatar:
-                    image = avatar.read(MAX_AVATAR_BYTES + 1)
-            import_assignee(path, args.owner, json.load(sys.stdin), image)
-            print(f"Imported read-only Raft profile for {args.owner}.")
-            return 0
-        if args.command not in ("recurring-tick", "source-event", maintenance.READ, maintenance.WRITE):
+        if args.command not in ("recurring-tick", maintenance.READ, maintenance.WRITE):
             raise ValueError("Ticket commands require a running Taskboard server.")
         if not path.is_file():
             raise ValueError("Select an initialized task ledger.")
         with closing(tasks_storage.open_sqlite(path, write_existing=args.command != maintenance.READ)) as db:
-            if args.command == maintenance.READ:
-                with tasks_storage.read(db):
-                    project, schedule = maintenance.managed_schedule(db, args.project, args.by)
-                    output = json.dumps(maintenance.describe(schedule, project))
-            else:
-                check_operator_schema(db)
-                output = save_task(db, args, evidence_links(getattr(args, "link", ())))
-                _collect_operator_stats(args, path)
+            output = _ledger_operation(db, args, path)
         print(output)
     except (LookupError, ValueError, OSError, OverflowError, RuntimeError, sqlite3.Error) as error:
         print(f"tasks: {error}", file=sys.stderr)
+        return 1
+    except tasks_storage.ledger_errors():
+        print("tasks: The configured ledger could not complete this operation.", file=sys.stderr)
         return 1
     return 0

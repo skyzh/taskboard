@@ -252,5 +252,5 @@ WORKERS = """
 
     BaseApplication.run = run_master
     ThreadWorker.run = run_child
-    serve_revision_socket(SimpleNamespace(logger=logging.getLogger()), socket.socket(), runtime_stage_probe=probe)
+    serve_revision_socket(SimpleNamespace(logger=logging.getLogger(), extensions={}), socket.socket(), runtime_stage_probe=probe)
 """

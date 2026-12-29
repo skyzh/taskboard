@@ -1,6 +1,6 @@
 """Storage operations shared by the SQLite ledger and PostgreSQL adapter."""
 
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -202,11 +202,11 @@ class ScheduleBoard:
     dsn: str = field(repr=False)
 
 
-def job_ledger(value, plan, jobs, *, serving, database, postgres_dsn):
+def job_ledger(value, plan, *, serving, database, postgres_dsn):
     if value == "postgres":
         dsn = os.environ.get("TASKS_POSTGRES_DSN")
-        if set(jobs) != {"schedule"} or not dsn:
-            raise ValueError("Use a schedule-only plan and set TASKS_POSTGRES_DSN.")
+        if not dsn:
+            raise ValueError("Set TASKS_POSTGRES_DSN for the job plan.")
         if serving and (database is not None or postgres_dsn != dsn):
             raise ValueError("Jobs must use the serving board.")
         return ScheduleBoard(plan.resolve(strict=True), dsn)
@@ -220,9 +220,81 @@ def job_ledger(value, plan, jobs, *, serving, database, postgres_dsn):
     return ledger
 
 
+def require_placement(ledger, *, split):
+    if split and not isinstance(ledger, ScheduleBoard):
+        raise ValueError("Run all SQLite jobs inside the serving process.")
+
+
+def worker_runtime(ledger, recipients=0):
+    if isinstance(ledger, ScheduleBoard):
+        from taskboard_server.postgres_runtime import PostgresRuntime
+        runtime = PostgresRuntime(ledger.dsn)
+        runtime.attempt(lambda dsn: None)  # The plan verifies an existing board.
+        return runtime
+    from taskboard_server.sqlite_runtime import SQLiteRuntime
+    return SQLiteRuntime(ledger, max_active=recipients + 20)
+
+
+def require_scan_directory(ledger):
+    if isinstance(ledger, ScheduleBoard):
+        root = Path(os.environ.get("TASKS_RUNTIME_SCAN_DIR", ""))
+        if not root.is_absolute() or not root.is_dir() or root.stat().st_mode & 0o077:
+            raise ValueError("Provide one private TASKS_RUNTIME_SCAN_DIR for Stats.")
+
+
+def service_ledger(value, path, server, job_board):
+    if value == "postgres":
+        # Both job hosts must use the common private plan as the lock and
+        # journal anchor. A direct service uses its own private configuration.
+        anchor = path if job_board is None else job_anchor(job_board)
+        ledger = sender_target(anchor.resolve(strict=True), plan=True)
+        if job_board is None:
+            verify_job_ledger(ledger, server)
+        elif ledger != job_board:
+            raise ValueError("Delivery requires the configured job board.")
+    else:
+        ledger = sender_target(Path(value).resolve(strict=True), plan=False)
+    return ledger
+
+
+def job_anchor(ledger):
+    return ledger.plan if isinstance(ledger, ScheduleBoard) else ledger
+
+
 def job_lock_path(ledger, job):
-    anchor = ledger.plan if isinstance(ledger, ScheduleBoard) else ledger
+    anchor = job_anchor(ledger)
     return anchor.with_name(anchor.name + f".{job}.lock")
+
+
+@contextmanager
+def job_ownership(ledger, job):
+    """Hold a board-scoped session lock, or supply the existing local lock path."""
+    if not isinstance(ledger, ScheduleBoard):
+        yield job_lock_path(ledger, job), None
+        return
+    # PostgreSQL scopes advisory locks to a database. Identify the board even
+    # when several boards share it and workers use different local plans.
+    # This dedicated, unpooled session releases the lock on close.
+    with closing(open_job_ledger(ledger)) as db:
+        acquired = db.execute(
+            "SELECT pg_try_advisory_lock('board_settings'::regclass::oid::integer, hashtext(?))",
+            (f"taskboard.job.{job}",),
+        ).fetchone()[0]
+        if not acquired:
+            raise BlockingIOError("Another worker owns this board job.")
+
+        def held():
+            # This connection never reconnects or unlocks during the term.
+            # A recovered pool connection cannot attest to the original session.
+            from psycopg import Error
+
+            try:
+                db.execute("SELECT 1").fetchone()
+            except Error:
+                return False
+            return True
+
+        yield None, held
 
 
 def open_job_ledger(ledger, *, write_existing=True):
@@ -240,6 +312,34 @@ def check_job_binding(db, server):
         raise ValueError("Jobs require an existing fixed Raft board matching the plan.")
 
 
+def sender_target(path, *, plan):
+    """Keep legacy path bindings. Pin new journals to the actual board, not its DSN."""
+    if not path.is_file():
+        raise ValueError("Use an existing board file or sender plan.")
+    target = path
+    if plan:
+        dsn = os.environ.get("TASKS_POSTGRES_DSN")
+        if not dsn:
+            raise ValueError("Set TASKS_POSTGRES_DSN for the sender plan.")
+        target = ScheduleBoard(path, dsn)
+    return target
+
+
+@contextmanager
+def sender_board(ledger, *, server, runtime=None, shared_journal=False):
+    lease = runtime.connection() if runtime is not None else closing(open_job_ledger(ledger))
+    with lease as db:
+        path = job_anchor(ledger)
+        binding = str(path)
+        if isinstance(ledger, ScheduleBoard):
+            with read(db):
+                check_job_binding(db, server)
+                binding = postgres_board_identity(db)
+                if not shared_journal:
+                    binding = f"{binding}:{path}"
+        yield db, binding
+
+
 def verify_job_ledger(ledger, server):
     try:
         with closing(open_job_ledger(ledger, write_existing=False)) as db, read(db):
@@ -248,6 +348,23 @@ def verify_job_ledger(ledger, server):
         raise
     except Exception:
         raise ValueError("Cannot read the board binding.") from None
+
+
+def require_operator_settings(db):
+    """Check the settings layout on the operator's locked connection."""
+    from taskboard_server.migrations.settings import INVALID, require_sqlite_settings
+
+    if not isinstance(db, Postgres):
+        return require_sqlite_settings(db)
+    rows = db.execute("""
+        SELECT a.attname, a.atttypid = 'text'::regtype, a.attnotnull, a.attgenerated,
+               i.indnkeyatts = 1 AND i.indkey[0] = a.attnum
+        FROM pg_attribute a LEFT JOIN pg_index i ON i.indrelid = a.attrelid AND i.indisprimary
+        WHERE a.attrelid = to_regclass('board_settings') AND a.attnum > 0 AND NOT a.attisdropped
+        ORDER BY a.attname
+    """)
+    if [tuple(row) for row in rows] != [("key", True, True, "", True), ("value", True, True, "", False)]:
+        raise ValueError(INVALID)
 
 
 def checklist_columns(db):
@@ -263,7 +380,10 @@ def checklist_columns(db):
 def operator_ledger(path, *, write_existing=True):
     """The operator parsers require exactly one of --db or --postgres."""
     if path is None:
-        return Postgres(os.environ["TASKS_POSTGRES_DSN"])
+        dsn = os.environ.get("TASKS_POSTGRES_DSN")
+        if not dsn:
+            raise ValueError("Set TASKS_POSTGRES_DSN for the configured board.")
+        return Postgres(dsn)
     return open_sqlite(path.expanduser().resolve(), write_existing=write_existing)
 
 
@@ -393,7 +513,7 @@ def write(db):
         with db.write():
             yield db
     else:
-        with db:
+        with getattr(db, "writer_lock", nullcontext()), db:
             db.execute("BEGIN IMMEDIATE")
             yield db
 
@@ -404,7 +524,7 @@ def changes(db):
         with db.write():
             yield db
     else:
-        with db:
+        with getattr(db, "writer_lock", nullcontext()), db:
             yield db
 
 
@@ -687,3 +807,61 @@ def json_array_contains(db, column):
     if isinstance(db, Postgres):
         return f"jsonb_exists(CAST({column} AS jsonb), ?)"
     return f"EXISTS (SELECT 1 FROM json_each({column}) AS request_tag WHERE request_tag.value = ?)"
+
+
+def ledger_errors():
+    """Driver errors for operators handling an unsuccessful ledger operation."""
+    try:
+        import psycopg
+    except ImportError:
+        return (sqlite3.Error,)
+    return (sqlite3.Error, psycopg.Error)
+
+
+def postgres_board_identity(db):
+    cluster, database, board = db.execute(
+        '''SELECT system_identifier, d.oid AS database_id, 'board_settings'::regclass::oid AS board_id
+           FROM pg_control_system(), pg_database d WHERE d.datname = current_database()'''
+    ).fetchone()
+    return f"postgres:{cluster}:{database}:{board}"
+
+
+@dataclass
+class _SignalRuntime:
+    """A single CLI invocation owns this connection across read and publish."""
+    db: object
+
+    @contextmanager
+    def connection(self):
+        yield self.db
+
+
+@contextmanager
+def signal_runtime(path, state, *, publish):
+    if path is not None:
+        path = path.expanduser().resolve(strict=True)
+        state = state.expanduser()
+        if state.exists() and path.samefile(state):
+            raise ValueError("Outbox cannot be the task ledger.")
+    with closing(operator_ledger(path, write_existing=publish)) as db:
+        binding = str(path) if path is not None else postgres_board_identity(db)
+        yield _SignalRuntime(db), binding
+
+
+@contextmanager
+def probe_writer(db):
+    """Check writer availability without waiting or committing changes."""
+    if isinstance(db, Postgres):
+        with db.connection.transaction(force_rollback=True):
+            if not db.execute("SELECT id FROM taskboard_writer WHERE id = 1 FOR UPDATE NOWAIT").fetchone():
+                raise ValueError("Initialize the PostgreSQL board before writing.")
+            yield
+        return
+    previous = db.execute("PRAGMA busy_timeout").fetchone()[0]
+    try:
+        db.execute("PRAGMA busy_timeout = 0")
+        db.execute("BEGIN IMMEDIATE")
+        yield
+    finally:
+        db.rollback()
+        db.execute(f"PRAGMA busy_timeout = {previous}")

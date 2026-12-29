@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic, time
 
 from raft_auth import Identity
+from taskboard_server.sender_journal import Journal, scope_key
 import tasks_core as ledger
 from taskboard_server.managed_ready_grant import GrantStopped, RaftRetry
 from taskboard_server.ready_raft import GoalEventTooLong, ReadyEventSendError, goal_event_document, send_goal_event
@@ -163,7 +164,7 @@ class _Unauthorized(RuntimeError):
 
 @dataclass(frozen=True)
 class SenderScope:
-    ledger_path: Path
+    ledger_path: Path | str
     identity: Identity
     app: str
     project: str | None = MANAGED_READY_PROJECT
@@ -255,6 +256,12 @@ def initialize(state_path, db, scope, *, pilot=False, sampled=False):
         else:
             binding = scope.subscription(db)
             through = _latest(db)
+    if isinstance(state_path, Journal):
+        if state_path.db is not db:
+            raise ValueError("Use a managed journal on the current board connection.")
+        marker = scope.sampled_marker() if sampled else None if pilot else "legacy"
+        state_path.initialize(binding, through, marker, scope.project)
+        return through
     with TemporaryDirectory(prefix=".managed-ready-", dir=state_path.parent) as scratch:
         staged = Path(scratch) / "sender.sqlite"
         with closing(connect(staged, "rwc")) as state, state:
@@ -301,6 +308,18 @@ class ManagedReadySender:
         if online_ready is not None and (not scope.board_wide or not inbox_batches
                                          or scope.project not in (None, MANAGED_READY_PROJECT)):
             raise ValueError("The Online Ready trial requires board-wide Inbox delivery for Project T.")
+        if isinstance(state, Journal):
+            if state.db is not db:
+                raise ValueError("Use a managed journal on the current board connection.")
+            if event_id is not None and (type(event_id) is not int or event_id <= 0 or idle_gate is None):
+                raise ValueError("A pilot requires a positive event number and Idle gate.")
+            marker = scope.sampled_marker() if sampled else event_id if event_id is not None else "legacy"
+            saved = state.sender()
+            if scope_key(saved, scope.project) != state.scope:
+                raise ValueError("Use the sender journal for this project.")
+            with tasks_storage.read(db):
+                self._check_binding(saved, scope.binding(db))
+            state.validate_mode(marker)
         self.db = db
         self.state = state
         self.scope = scope
@@ -467,6 +486,11 @@ class ManagedReadySender:
         })
 
     def _finish(self, event, *, retry_at=0):
+        if isinstance(self.state, Journal):
+            through = self._snapshot["through_event"] if self.sampled else event
+            self.state.advance(self._snapshot, through_event=through, attempt_event=None, attempts=0,
+                               first_attempt=None, retry_at=retry_at, renewed=0)
+            return
         with self.state:
             self.state.execute(
                 """UPDATE sender SET through_event = CASE WHEN ? THEN through_event ELSE ? END,
@@ -484,12 +508,19 @@ class ManagedReadySender:
 
     def _stop(self, reason):
         self._clear_grant()
+        if isinstance(self.state, Journal):
+            self.state.update_sender(stopped=reason)
+            return reason, None
         with self.state:
             self.state.execute("UPDATE sender SET stopped = ? WHERE singleton = 1", (reason,))
         return reason, None
 
     def _retry(self, outcome, event, *, delay=0, renewed=False):
         delay = max(_DELAY, delay, self._retry_delay())
+        if isinstance(self.state, Journal):
+            self.state.advance(self._snapshot, retry_at=max(self._snapshot["retry_at"], self.clock() + delay),
+                               renewed=max(self._snapshot["renewed"], int(renewed)))
+            return outcome, event
         with self.state:
             self.state.execute(
                 """UPDATE sender SET retry_at = MAX(retry_at, ?), renewed = MAX(renewed, ?)
@@ -500,7 +531,10 @@ class ManagedReadySender:
 
     def tick(self):
         """Handle one eligible event, persisting the attempt before transport."""
-        saved = self.state.execute("SELECT * FROM sender WHERE singleton = 1").fetchone()
+        saved = (self.state.sender() if isinstance(self.state, Journal)
+                 else self.state.execute("SELECT * FROM sender WHERE singleton = 1").fetchone())
+        if isinstance(self.state, Journal):
+            self._snapshot = dict(saved)
         if saved["stopped"]:
             self._clear_grant()
             return saved["stopped"], None
@@ -513,8 +547,13 @@ class ManagedReadySender:
             if self.inbox_batch is not None:
                 # Settle the existing Ready key before sending a new Inbox envelope.
                 return self._tick(saved, eligible=eligible)
-            if any(tasks_storage.has_table(self.state, table) and self.state.execute(f"SELECT 1 FROM {table}").fetchone()
-                   for table in ("inbox_batch", "inbox_recovery_pending")):
+            if isinstance(self.state, Journal):
+                pending = self.state.pending() or self.state.pending(recovery=True)
+            else:
+                pending = any(tasks_storage.has_table(self.state, table)
+                              and self.state.execute(f"SELECT 1 FROM {table}").fetchone()
+                              for table in ("inbox_batch", "inbox_recovery_pending"))
+            if pending:
                 raise ValueError("Settle the pending Inbox batch before changing delivery mode.")
             return self._tick(saved, eligible=eligible)
         except _QuietInboxDeferred:
@@ -524,11 +563,11 @@ class ManagedReadySender:
                 self.idle_gate.reset()
             return ("delivery_paused" if isinstance(error, _AppDeliveryPaused) else "enrollment_changed"), None
         except GrantStopped:
-            with tasks_storage.read(self.db):
-                try:
+            try:
+                with tasks_storage.read(self.db):
                     self._check_subscription(saved)
-                except GrantStopped:
-                    return self._stop("subscription_stopped")
+            except GrantStopped:
+                return self._stop("subscription_stopped")
             return self._stop("grant_stopped")
 
     def _goal_candidate(self, saved):
@@ -565,15 +604,21 @@ class ManagedReadySender:
         owner = saved["owner"]
         task_id = projects.resolve(self.db, ticket)
         previous = goal_receipts.receipt(self.db, owner, key)
-        if pending_only and (previous is None or previous["acceptance"] != "pending"):
+        if (pending_only and previous is None) or (previous is not None and previous["acceptance"] != "pending"):
             return "idle", None
         attempts = previous["attempts"] if previous else 0
         first = previous["first_attempt"] if previous else now
         renewed = previous["renewed"] if previous else False
 
-        def record(acceptance, *, retry_at=0, accepted_app_at=None):
+        def record(acceptance, *, retry_at=0, accepted_app_at=None, claim=False):
             at = ledger.timestamp()
             with tasks_storage.write(self.db):
+                if claim and isinstance(self.state, Journal):
+                    current = goal_receipts.receipt(self.db, owner, key)
+                    if (dict(current) if current else None) != (dict(previous) if previous else None):
+                        return False
+                    if self.state._sender()["stopped"] or self.state._get() or self.state._get(slot="recovery"):
+                        return False
                 goal_receipts.record_in_transaction(
                     self.db, owner, key, task_id, acceptance=acceptance, attempts=attempts,
                     first_attempt=first, retry_at=retry_at, renewed=renewed, observed_at=at,
@@ -614,7 +659,8 @@ class ManagedReadySender:
             return status, payload
 
         attempts += 1
-        record("pending", retry_at=now + _DELAY)
+        if record("pending", retry_at=now + _DELAY, claim=True) is False:
+            return "waiting", None
         delay = 0
         outcome = "retry"
         try:
@@ -693,12 +739,17 @@ class ManagedReadySender:
             return "attempt_window_ended", event
         if not eligible:
             return "awaiting_idle", event
-        with self.state:
-            self.state.execute(
-                """UPDATE sender SET attempt_event = ?, attempts = ?, first_attempt = ?,
-                                     retry_at = ?, renewed = ? WHERE singleton = 1""",
-                (event, attempts + 1, first_attempt, now + _DELAY, renewed),
-            )
+        if isinstance(self.state, Journal):
+            if not self.state.advance(self._snapshot, attempt_event=event, attempts=attempts + 1,
+                                      first_attempt=first_attempt, retry_at=now + _DELAY, renewed=renewed):
+                return "waiting", None
+        else:
+            with self.state:
+                self.state.execute(
+                    """UPDATE sender SET attempt_event = ?, attempts = ?, first_attempt = ?,
+                                         retry_at = ?, renewed = ? WHERE singleton = 1""",
+                    (event, attempts + 1, first_attempt, now + _DELAY, renewed),
+                )
 
         def check_stop():
             if self.sampled and self.stop_requested is not None and self.stop_requested():
@@ -749,12 +800,16 @@ class ManagedReadySender:
                 command_delivery=submit_command if self.command_delivery is not None else None,
             )
         except (_IdleGateClosed, _SampledChoiceChanged, _SampledStopRequested, _AppDeliveryPaused) as error:
-            with self.state:
-                self.state.execute(
-                    """UPDATE sender SET attempt_event = ?, attempts = ?, first_attempt = ?,
-                                         retry_at = ?, renewed = ? WHERE singleton = 1""",
-                    tuple(saved[key] for key in ("attempt_event", "attempts", "first_attempt", "retry_at", "renewed")),
-                )
+            fields = ("attempt_event", "attempts", "first_attempt", "retry_at", "renewed")
+            if isinstance(self.state, Journal):
+                self.state.advance(self._snapshot, **{key: saved[key] for key in fields})
+            else:
+                with self.state:
+                    self.state.execute(
+                        """UPDATE sender SET attempt_event = ?, attempts = ?, first_attempt = ?,
+                                             retry_at = ?, renewed = ? WHERE singleton = 1""",
+                        tuple(saved[key] for key in fields),
+                    )
             if isinstance(error, _AppDeliveryPaused):
                 raise
             return ("awaiting_idle", event) if isinstance(error, _IdleGateClosed) else ("waiting", None)

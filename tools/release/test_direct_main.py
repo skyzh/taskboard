@@ -237,6 +237,17 @@ class MainReleaseTest(unittest.TestCase):
             },
         }
 
+    def test_writer_host_reaches_attended_dispatch(self):
+        self.prepare_target()
+        self.github_responses("c" * 40)
+        host = object()
+        operate = Mock()
+        with patch("deploy_hosted.deploy_changed", return_value={"status": "released"}) as deploy:
+            deploy_once(self.config, tip=lambda _: "c" * 40, read=self.fail, operate=operate,
+                        trust_protected_merge=True, writer_host=host)
+        deploy.call_args.kwargs["operate"]()
+        operate.assert_called_once_with(writer_host=host)
+
     def test_checked_main_poll_uses_newest_eligible_first_parent_with_exact_push_suite(self):
         active = self.ci.check()["commit"]
         layout, base = self.prepare_target()
@@ -267,7 +278,10 @@ class MainReleaseTest(unittest.TestCase):
         responses[repo + "/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=100"] = {"workflow_runs": runs}
         read, fetch, operate = Mock(side_effect=responses.__getitem__), Mock(), Mock()
         with patch("deploy_hosted.deploy_changed", return_value={"commit": eligible, "status": "released"}) as deploy:
-            result = deploy_once(self.config, read=read, fetch=fetch, operate=operate, newest_checked_main=True)
+            host = object()
+            result = deploy_once(self.config, read=read, fetch=fetch, operate=operate, newest_checked_main=True,
+                                 writer_host=host)
+        self.assertIs(deploy.call_args.kwargs["operate"].keywords["writer_host"], host)
         self.assertEqual(result["commit"], eligible)
         fetch.assert_called_once_with(Path(self.config["repo"]), self.config["github"], tip)
         self.assertEqual(deploy.call_args.args[3], eligible)

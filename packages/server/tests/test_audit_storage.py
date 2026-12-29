@@ -1,17 +1,17 @@
 """First audit writes install storage inside the caller's transaction."""
 
-from contextlib import closing
-import sqlite3
 import unittest
 from unittest.mock import patch
 
+from selected_storage import empty_database
 import tasks_audit
+import tasks_storage
 from taskboard_server.migrations import audit_storage
 
 
 class AuditStorageTest(unittest.TestCase):
     def test_record_installs_in_transaction_and_retries_after_rollback(self):
-        db = self.enterContext(closing(sqlite3.connect(":memory:")))
+        db = empty_database(self)
         install = audit_storage.install
 
         def check_install(connection):
@@ -26,12 +26,12 @@ class AuditStorageTest(unittest.TestCase):
         with patch.object(audit_storage, "install", side_effect=check_install) as installer:
             record()
             installer.assert_called_once_with(db)
-            db.rollback()
-            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE name='audit_events'").fetchone())
+            db.execute("ROLLBACK")
+            self.assertFalse(tasks_storage.has_table(db, "audit_events"))
             db.execute("BEGIN")
             record()
             self.assertEqual(installer.call_count, 2)
             self.assertTrue(db.in_transaction)
-            db.commit()
-        self.assertEqual(db.execute("SELECT id, actor FROM audit_events").fetchall(), [(1, "Avery")])
+            db.execute("COMMIT")
+        self.assertEqual([tuple(row) for row in db.execute("SELECT id, actor FROM audit_events")], [(1, "Avery")])
         self.assertIs(tasks_audit.SCHEMA, audit_storage.SCHEMA)

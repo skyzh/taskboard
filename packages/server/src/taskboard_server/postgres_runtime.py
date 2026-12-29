@@ -1,6 +1,6 @@
 """Bounded connection leases and startup recovery for PostgreSQL HTTP serving."""
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from threading import Event, Thread
 from time import monotonic
 
@@ -107,6 +107,21 @@ class PostgresRuntime:
             if healthy:
                 return Postgres(connection=connection, release=self.pool.putconn)
         raise PostgresUnavailable from None
+
+    @contextmanager
+    def connection(self):
+        """Return worker leases without carrying deadlines into web requests."""
+        with closing(self.acquire()) as db:
+            try:
+                yield db
+            finally:
+                if not db.connection.closed:
+                    try:
+                        db.connection.rollback()
+                        db.execute("RESET lock_timeout")
+                        db.execute("RESET statement_timeout")
+                    except Error:
+                        db.connection.close()
 
     def close(self):
         self.stopping.set()

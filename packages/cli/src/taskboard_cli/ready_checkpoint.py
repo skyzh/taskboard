@@ -7,9 +7,13 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
+from threading import Event
 from time import monotonic, sleep
 from uuid import UUID, uuid4
 
@@ -20,7 +24,7 @@ from taskboard_client.wake_text import (
     INBOX_DRAIN, STALLED_WORK_COMPACT_DISPOSITION, STALLED_WORK_DISPOSITION, stalled_wake_text,
 )
 from taskboard_cli.goal_wake import (
-    GOAL_PROJECT, GoalWake, GoalWakeState, WakeScheduleStopped, default_state_path, reminder_title,
+    GOAL_PROJECT, GoalWake, WakeScheduleStopped, reminder_title,
 )
 from taskboard_cli.shared import assert_actor, task_url
 
@@ -277,16 +281,24 @@ def run_handler(command, offer):
 MINIMUM_CONFIRMED_IDLE_SECONDS = 30
 
 
-def watch_idle(board, owner, is_idle, notify, duration, interval=10, idle_delay=0):
+@dataclass(frozen=True)
+class WatcherClock:
+    """The wait function may advance a test clock or interrupt a poll on shutdown."""
+    monotonic: Callable[[], float] = lambda: monotonic()
+    wait: Callable[[float], object] = lambda seconds: sleep(seconds)
+    timestamp: Callable[[], str] = lambda: observation_time()
+
+
+def watch_idle(board, owner, is_idle, notify, duration, interval=10, idle_delay=0, *, clock=WatcherClock()):
     """Wait for an explicitly idle agent and deliver one deduplicated offer."""
-    deadline = monotonic() + duration
+    deadline = clock.monotonic() + duration
     context = agent_context(board, owner)
     return check_when_idle(context, is_idle, lambda: offer_work(board, context["actor"]["id"]),
-                           notify, deadline, interval, idle_delay)
+                           notify, deadline, interval, idle_delay, clock=clock)
 
 
 def check_when_idle(context, is_idle, lookup, notify, deadline, interval, idle_delay, *, delayed_lookup=None,
-                    continue_after=None, shared_idle=False, stop_requested=None):
+                    continue_after=None, shared_idle=False, stop_requested=None, clock=WatcherClock()):
     handle = context["actor"]["username"]
     if not handle:
         raise ValueError("The signed-in Taskboard agent has no verified Raft handle.")
@@ -297,7 +309,7 @@ def check_when_idle(context, is_idle, lookup, notify, deadline, interval, idle_d
 
     def can_wake():
         nonlocal idle_since, observed_idle, status_checks
-        if (stop_requested and stop_requested()) or monotonic() >= deadline:
+        if (stop_requested and stop_requested()) or clock.monotonic() >= deadline:
             return False
         status_checks += 1
         try:
@@ -306,7 +318,7 @@ def check_when_idle(context, is_idle, lookup, notify, deadline, interval, idle_d
             raise
         except RuntimeError:
             idle = False
-        now = monotonic()
+        now = clock.monotonic()
         if idle is not True:
             idle_since = None
             return False
@@ -319,7 +331,7 @@ def check_when_idle(context, is_idle, lookup, notify, deadline, interval, idle_d
             return now < deadline and observed_idle >= MINIMUM_CONFIRMED_IDLE_SECONDS
         return now < deadline and observed_idle > MINIMUM_CONFIRMED_IDLE_SECONDS and observed_idle >= idle_delay
 
-    while monotonic() < deadline:
+    while clock.monotonic() < deadline:
         if stop_requested and stop_requested():
             return {"outcome": "stopped"}
         if can_wake():
@@ -336,34 +348,34 @@ def check_when_idle(context, is_idle, lookup, notify, deadline, interval, idle_d
                         return result
         if stop_requested and stop_requested():
             return {"outcome": "stopped"}
-        pause = deadline - monotonic()
+        pause = deadline - clock.monotonic()
         if pause > 0:
-            sleep(min(interval, pause))
+            clock.wait(min(interval, pause))
     return {"outcome": "timed-out"}
 
 
-def watch_two_pickups(board, owner, is_idle, notify, duration, interval=10, idle_delay=0):
+def watch_two_pickups(board, owner, is_idle, notify, duration, interval=10, idle_delay=0, *, clock=WatcherClock()):
     """Verify each pickup before offering another ticket from the same process."""
-    deadline = monotonic() + duration
+    deadline = clock.monotonic() + duration
     context = agent_context(board, owner)
     actor = context["actor"]["id"]
     pickups = []
     for _ in range(2):
         offer = check_when_idle(context, is_idle, lambda: offer_work(board, actor),
-                                notify, deadline, interval, idle_delay)
+                                notify, deadline, interval, idle_delay, clock=clock)
         if offer["outcome"] != "wake-requested":
             return {**offer, "pickups": pickups}
 
-        while monotonic() < deadline:
+        while clock.monotonic() < deadline:
             recorded = disposition(board, actor, offer)
-            if monotonic() >= deadline:
+            if clock.monotonic() >= deadline:
                 continue
             if recorded == "deferred":
                 return {"outcome": "deferred", "offer": offer, "pickups": pickups}
             if recorded == "started":
                 pickups.append(offer)
                 break
-            sleep(max(0, min(interval, deadline - monotonic())))
+            clock.wait(max(0, min(interval, deadline - clock.monotonic())))
         else:
             return {"outcome": "unconfirmed-start", "offer": offer, "pickups": pickups}
 
@@ -414,16 +426,52 @@ def _match_goal_candidates(candidates, project_goals):
     return None, None
 
 
+class ReadyWatcher:
+    """One repeat watcher. The host runs start on its own thread or executor."""
+
+    def __init__(self, board, owner, is_idle, notify, emit, *, clock=None, stop_requested=None, **options):
+        self._stop = Event()
+        self._status = "new"
+        self._run = partial(
+            watch_ready_count, board, owner, is_idle, notify, emit,
+            clock=clock or WatcherClock(wait=self._stop.wait),
+            stop_requested=lambda: self._stop.is_set() or (stop_requested and stop_requested()),
+            **options,
+        )
+
+    def start(self):
+        if self._status != "new":
+            raise RuntimeError("Create a new watcher to restart.")
+        self._status = "running"
+        try:
+            self._run()
+        except Exception:
+            self._status = "failed"
+            raise
+        finally:
+            if self._status == "running":
+                self._status = "stopped"
+
+    def stop(self):
+        self._stop.set()
+
+    def health(self):
+        return {"status": self._status}
+
+
 def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
                       idle_delay=MINIMUM_CONFIRMED_IDLE_SECONDS, *, observe_status=None,
                       notify_stalled=None, goal_state=None, notify_goal=None, notify_ask=None, notify_inbox=None,
-                      report_health=None, measure_status=True, goal_occurrences=False, stop_requested=None):
+                      report_health=None, measure_status=True, goal_occurrences=False, stop_requested=None,
+                      goal_state_factory=None, clock=WatcherClock()):
     """Wake for new Ready work, then check recovery paths during Idle."""
+    if stop_requested and stop_requested():
+        return
     try:
         context = agent_context(board, owner)
     except SharedReadError as error:
         context = recover_ready_read(lambda: agent_context(board, owner), "startup context", error, emit, interval,
-                                     stop_requested=stop_requested)
+                                     stop_requested=stop_requested, clock=clock)
         if context is None:
             return
     actor = context["actor"]["id"]
@@ -439,11 +487,9 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
 
     def project_goals(project):
         if project not in goal_wakes:
-            path = goal_state if project == primary_project and goal_state else default_state_path(
-                context["board"], actor, project,
-            )
-            goal_wakes[project] = GoalWake(
-                board, GoalWakeState(path, context["board"], actor, project=project), **goal_options,
+            goal_wakes[project] = GoalWake.for_project(
+                board, context["board"], actor, project, state_factory=goal_state_factory,
+                path=goal_state if project == primary_project else None, **goal_options,
             )
         return goal_wakes[project]
 
@@ -550,7 +596,7 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
 
     def defer_stalled(event_id):
         # Both a pending reminder and a new delivery give this event time for a disposition.
-        next_stalled_attempt[event_id] = monotonic() + STALLED_IDLE_SECONDS
+        next_stalled_attempt[event_id] = clock.monotonic() + STALLED_IDLE_SECONDS
 
     def stalled_outcome(offer, outcome, *, changed=False):
         if outcome == "pending-stalled-wake":
@@ -571,7 +617,7 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
                 paused = {item["ticket"] for item in pauses["items"] if item.get("kind") != "explore"}
             if long_idle and (offer := worker_offer("running", paused)):
                 return offer
-            now = monotonic()
+            now = clock.monotonic()
             for event, retry in list(next_stalled_attempt.items()):
                 if retry <= now:
                     del next_stalled_attempt[event]
@@ -626,7 +672,7 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
                     or not re.fullmatch(r"[A-Z][A-Z0-9]*-[1-9][0-9]*", work["key"])):
                 raise SharedReadError("The signed Inbox wake is missing its source event.", reason="queue-scope")
             if kind == "in_progress" and not work.get("goal") and notify_stalled is not None:
-                if event_id in noticed_stalled or monotonic() < next_stalled_attempt.get(event_id, 0):
+                if event_id in noticed_stalled or clock.monotonic() < next_stalled_attempt.get(event_id, 0):
                     return None
                 return {"inbox_work": work, "event_id": event_id, "requires_disposition": True}
             return {"inbox_work": work} if (kind, event_id) not in noticed_inbox else None
@@ -651,7 +697,7 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
 
     def next_follow_up(idle_seconds):
         nonlocal stage, next_planned_check, next_stalled_check, long_idle
-        now = monotonic()
+        now = clock.monotonic()
         if worker_wakes_available and now >= next_planned_check:
             next_planned_check = now + FOLLOW_UP_POLL_SECONDS
             if offer := worker_offer("checkpoint"):
@@ -723,7 +769,7 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
 
             def record_ask(reference):
                 goal_wake.state.record_ask_wake(candidate["cue_key"], reference)
-                emit({"kind": "ask-recheck-wake-requested", "owner": actor, "at": observation_time(),
+                emit({"kind": "ask-recheck-wake-requested", "owner": actor, "at": clock.timestamp(),
                       "ticket": candidate["ticket"], "cue_key": candidate["cue_key"], "reminder": reference})
 
             try:
@@ -789,7 +835,7 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
             return status
 
         is_idle = measured_idle(
-            observed_status, actor, lambda: ready_events("idle sample"), emit if measure_status else None,
+            observed_status, actor, lambda: ready_events("idle sample"), emit if measure_status else None, clock=clock,
         )
     if report_health and context.get("watcher_health_reports") is True:
         read_idle = is_idle
@@ -804,26 +850,26 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
             result = check_when_idle(
                 context, is_idle, next_inbox if shared_idle else next_count, notify_current,
                 float("inf"), interval, idle_delay, delayed_lookup=follow_up, continue_after=continue_after,
-                shared_idle=shared_idle, stop_requested=stop_requested,
+                shared_idle=shared_idle, stop_requested=stop_requested, clock=clock,
             )
         except SharedReadError as error:
             if stop_requested and stop_requested():
                 return
             if stage == GOAL_READ:
                 if error.reason == "action-unavailable":
-                    emit({"kind": "goal-check-unavailable", "at": observation_time(), "reason": error.reason})
+                    emit({"kind": "goal-check-unavailable", "at": clock.timestamp(), "reason": error.reason})
                     goal_wake = None
                 else:
-                    recover_ready_read(selected_goal.lookup, stage, error, emit, interval, stop_requested=stop_requested)
+                    recover_ready_read(selected_goal.lookup, stage, error, emit, interval, stop_requested=stop_requested, clock=clock)
             elif stage == INBOX_WAKE_READ:
-                recover_ready_read(signed_inbox_wake, stage, error, emit, interval, stop_requested=stop_requested)
+                recover_ready_read(signed_inbox_wake, stage, error, emit, interval, stop_requested=stop_requested, clock=clock)
             elif stage == ASK_RECHECK_READ:
-                recover_ready_read(ask_offer, stage, error, emit, interval, stop_requested=stop_requested)
+                recover_ready_read(ask_offer, stage, error, emit, interval, stop_requested=stop_requested, clock=clock)
             elif stage == STALLED_READ:
-                recover_ready_read(stalled_offer, stage, error, emit, interval, stop_requested=stop_requested)
+                recover_ready_read(stalled_offer, stage, error, emit, interval, stop_requested=stop_requested, clock=clock)
             else:
                 recover_ready_read(lambda: ready_events(stage), stage, error, emit, interval, count_ready=True,
-                                   stop_requested=stop_requested)
+                                   stop_requested=stop_requested, clock=clock)
             continue
         if result["outcome"] == "stopped":
             return
@@ -834,7 +880,7 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
         elif "worker_run" in result:
             noticed_workers.add((result["worker_status"], result["worker_run"], result["check_event"]))
         elif "goal_key" in result:
-            result.update(at=observation_time(), owner=actor, reminder=selected_goal.state.reminder(result))
+            result.update(at=clock.timestamp(), owner=actor, reminder=selected_goal.state.reminder(result))
         elif "inbox_work" in result:
             work = result["inbox_work"]
             if not result.get("requires_disposition"):
@@ -844,14 +890,15 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
         emit(result)
 
 
-def recover_ready_read(read, stage, error, emit, interval, *, count_ready=False, stop_requested=None):
+def recover_ready_read(read, stage, error, emit, interval, *, count_ready=False, stop_requested=None,
+                       clock=WatcherClock()):
     for attempt in range(1, 4):
         if not error.retryable:
             break
         delay = min(60, interval * 2 ** (attempt - 1))
-        emit({"kind": "ready-read-retry", "at": observation_time(), "stage": stage,
+        emit({"kind": "ready-read-retry", "at": clock.timestamp(), "stage": stage,
               "reason": error.reason, "attempt": attempt, "retry_in_seconds": delay})
-        sleep(delay)
+        clock.wait(delay)
         if stop_requested and stop_requested():
             return None
         try:
@@ -859,14 +906,14 @@ def recover_ready_read(read, stage, error, emit, interval, *, count_ready=False,
         except SharedReadError as failure:
             error = failure
         else:
-            event = {"kind": "ready-read-recovered", "at": observation_time(), "stage": stage}
+            event = {"kind": "ready-read-recovered", "at": clock.timestamp(), "stage": stage}
             if count_ready:
                 event["ready_count"] = len(result)
             emit(event)
             return result
     if stop_requested and stop_requested():
         return None
-    stopped = {"kind": "ready-read-stopped", "at": observation_time(), "stage": stage,
+    stopped = {"kind": "ready-read-stopped", "at": clock.timestamp(), "stage": stage,
                "reason": error.reason, "retryable": error.retryable}
     if error.carrier is not None:
         stopped["carrier"] = error.carrier
@@ -878,7 +925,7 @@ def observation_time():
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def measured_idle(get_status, owner, ready_events, emit):
+def measured_idle(get_status, owner, ready_events, emit, *, clock=WatcherClock()):
     previous = None
 
     def is_idle(handle):
@@ -888,11 +935,11 @@ def measured_idle(get_status, owner, ready_events, emit):
         except RuntimeError:
             status = "unavailable"
         if emit is not None and status != previous:
-            event = {"kind": "status", "owner": owner, "at": observation_time(), "status": status}
+            event = {"kind": "status", "owner": owner, "at": clock.timestamp(), "status": status}
             if status == "idle":
                 try:
                     event["ready_count"] = len(ready_events())
-                    event["ready_observed_at"] = observation_time()
+                    event["ready_observed_at"] = clock.timestamp()
                 except SharedReadError:
                     emit({**event, "ready_count": None})
                     previous = status
@@ -1357,8 +1404,8 @@ def main(*, managed_child=False, stop_requested=None, auto_recover=False):
                     observe = runtime_observer(board, args.report_runtime, observe, emit)
 
                 try:
-                    watch_ready_count(
-                        board, args.by, raft_idle, notify_count, emit,
+                    ReadyWatcher(
+                        board, args.by, raft_idle, notify_count, emit, clock=WatcherClock(),
                         idle_delay=(MINIMUM_CONFIRMED_IDLE_SECONDS if args.idle_delay_seconds is None
                                     else args.idle_delay_seconds),
                         observe_status=observe, measure_status=args.measure, stop_requested=stop_requested,
@@ -1366,7 +1413,7 @@ def main(*, managed_child=False, stop_requested=None, auto_recover=False):
                         goal_state=args.goal_state, notify_goal=notify_goal, notify_ask=notify_ask,
                         notify_inbox=notify_inbox,
                         report_health=health, goal_occurrences=args.goal_occurrences,
-                    )
+                    ).start()
                 except (KeyError, RuntimeError, ValueError) as error:
                     if isinstance(error, WakeScheduleStopped):
                         emit({"kind": "watcher-schedule-stopped", "at": observation_time(),

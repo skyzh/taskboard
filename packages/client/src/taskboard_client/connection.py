@@ -69,8 +69,8 @@ def checkpoint_hint(action, params):
 
 
 def write_retry_hint(action, params):
-    if action == "create-task" and (params or {}).get("request_key"):
-        return "Ticket creation outcome unknown. Retry the same fields with the original request key."
+    if action == "create-task":
+        return "Ticket creation outcome unknown. Check recent tickets before creating another."
     if action == "raise-attention" and (key := (params or {}).get("request_key")):
         return f"Attention request outcome unknown. Retry the same request with key {key}."
     if action == "advance-task" and (params or {}).get("transition") == "assign-human" and params.get("request_key"):

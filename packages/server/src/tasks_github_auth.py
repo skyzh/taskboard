@@ -1,6 +1,6 @@
 """Private GitHub REST credentials and request accounting."""
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from math import ceil, isfinite
 import os
 from pathlib import Path
@@ -29,8 +29,60 @@ class GitHubRequestBudgetDeferred(RuntimeError):
         self.retry_at = retry_at
 
 
-class SharedGitHubRequestBudget:
+class _GitHubRequestBudget:
     """Account for both GitHub REST readers before starting provider requests."""
+
+    def reserve(self, lane, *, authenticated):
+        if lane not in ("deploy", "events") or type(authenticated) is not bool:
+            raise ValueError("Choose deploy or events and supply the GitHub authentication mode.")
+        deadlines = []
+        try:
+            with self._transaction() as db:
+                now = self.clock()
+                if not isfinite(now):
+                    raise GitHubRequestBudgetDeferred(_UNAVAILABLE)
+                db.execute("DELETE FROM github_rest_attempts WHERE started_at <= ?", (now - _WINDOW_SECONDS,))
+                total, oldest, events, oldest_event = db.execute("""
+                    SELECT COUNT(*), MIN(started_at), COUNT(CASE WHEN lane = 'events' THEN 1 END),
+                           MIN(CASE WHEN lane = 'events' THEN started_at END)
+                    FROM github_rest_attempts
+                """).fetchone()
+                if total >= _ATTEMPT_LIMIT:
+                    deadlines.append(oldest + _WINDOW_SECONDS)
+                if lane == "events" and events >= _EVENTS_LIMIT:
+                    deadlines.append(oldest_event + _WINDOW_SECONDS)
+                if not deadlines:
+                    db.execute("INSERT INTO github_rest_attempts VALUES (?, ?, ?)", (now, lane, int(authenticated)))
+        except GitHubRequestBudgetDeferred:
+            raise
+        except Exception:
+            # A failed lease, transaction or uncertain commit must never spend a provider request.
+            raise GitHubRequestBudgetDeferred(_UNAVAILABLE) from None
+        if deadlines:
+            raise GitHubRequestBudgetDeferred(_EXHAUSTED, ceil(max(deadlines)))
+
+
+class LedgerGitHubRequestBudget(_GitHubRequestBudget):
+    """Reserve from an upgraded board, sharing its writer lock across services."""
+
+    def __init__(self, connection, *, clock=time.time):
+        self.connection = connection
+        self.clock = clock
+
+    @contextmanager
+    def _transaction(self):
+        from tasks_storage import write
+
+        with self.connection() as db:
+            # A later rollback of the caller's work must not refund a transport attempt.
+            if db.in_transaction:
+                raise GitHubRequestBudgetDeferred(_UNAVAILABLE)
+            with write(db):
+                yield db
+
+
+class SharedGitHubRequestBudget(_GitHubRequestBudget):
+    """Retain the standalone private file for hosts without a shared board connection."""
 
     def __init__(self, path, *, clock=time.time):
         self.path = Path(path).absolute()
@@ -60,36 +112,15 @@ class SharedGitHubRequestBudget:
         db.execute("CREATE INDEX github_rest_attempts_started_at ON github_rest_attempts (started_at)")
         db.execute(f"PRAGMA application_id = {_APPLICATION_ID}")
 
-    def reserve(self, lane, *, authenticated):
-        if lane not in ("deploy", "events") or type(authenticated) is not bool:
-            raise ValueError("Choose deploy or events and supply the GitHub authentication mode.")
-        deadlines = []
-        try:
-            with closing(self._open()) as db, db:
-                db.execute("BEGIN IMMEDIATE")
-                self._initialize(db)
-                now = self.clock()
-                if not isfinite(now):
-                    raise GitHubRequestBudgetDeferred(_UNAVAILABLE)
-                db.execute("DELETE FROM github_rest_attempts WHERE started_at <= ?", (now - _WINDOW_SECONDS,))
-                total, oldest, events, oldest_event = db.execute("""
-                    SELECT COUNT(*), MIN(started_at), COUNT(CASE WHEN lane = 'events' THEN 1 END),
-                           MIN(CASE WHEN lane = 'events' THEN started_at END)
-                    FROM github_rest_attempts
-                """).fetchone()
-                if total >= _ATTEMPT_LIMIT:
-                    deadlines.append(oldest + _WINDOW_SECONDS)
-                if lane == "events" and events >= _EVENTS_LIMIT:
-                    deadlines.append(oldest_event + _WINDOW_SECONDS)
-                if not deadlines:
-                    db.execute("INSERT INTO github_rest_attempts VALUES (?, ?, ?)", (now, lane, int(authenticated)))
-        except (OSError, sqlite3.Error):
-            raise GitHubRequestBudgetDeferred(_UNAVAILABLE) from None
-        if deadlines:
-            raise GitHubRequestBudgetDeferred(_EXHAUSTED, ceil(max(deadlines)))
+    @contextmanager
+    def _transaction(self):
+        with closing(self._open()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            self._initialize(db)
+            yield db
 
 
-def shared_github_rest_budget():
+def shared_github_rest_budget(*, connection=None):
     """Read hosted enablement independently of the rolling attempt ledger."""
     directory = Path.home() / _BUDGET_DIRECTORY
     try:
@@ -101,6 +132,8 @@ def shared_github_rest_budget():
     if (not stat.S_ISREG(enabled.st_mode) or enabled.st_uid != os.geteuid()
             or stat.S_IMODE(enabled.st_mode) != 0o600):
         raise GitHubRequestBudgetDeferred(_UNAVAILABLE)
+    if connection is not None:
+        return LedgerGitHubRequestBudget(connection)
     return SharedGitHubRequestBudget(directory / _BUDGET_FILE)
 
 

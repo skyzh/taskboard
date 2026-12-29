@@ -43,13 +43,13 @@ def rate_limit_deadline(headers, now):
     return deadline if deadline > now else None
 
 
-def read_github(path, *, token=None):
+def read_github(path, *, token=None, connection=None):
     request = Request("https://api.github.com" + path, headers={
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
     })
     open_request = urlopen
-    budget = shared_github_rest_budget()
+    budget = shared_github_rest_budget(connection=connection)
     if budget is not None:
         budget.reserve("deploy", authenticated=token is not None)
     if token is not None:

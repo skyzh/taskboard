@@ -1,12 +1,10 @@
 """Offline candidate for one exact, deployment-only checked-main observation."""
 
-from contextlib import closing
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 import os
 import re
-import sqlite3
 from types import SimpleNamespace
 from typing import NamedTuple
 from time import monotonic
@@ -207,15 +205,12 @@ def _sender(config, path, layout, plan, grant, outcome, read_roster, records, wi
         raise ValueError("Wait for every approved sender to complete a fresh tick.")
 
 
-def _recorded(database, grant):
+def _recorded(layout, grant):
+    from release_storage import deployment_recorded
+
     # The delivery key and the Ready transition commit in the same transaction.
     key = f"release:{grant['generation']}:deployed:{grant['commit']}:release-main-{grant['commit']}"
-    try:
-        with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
-            return db.execute("SELECT 1 FROM extension_deliveries WHERE task_id=? AND source_id=? AND observation=?",
-                              (grant["task_id"], grant["source_id"], key)).fetchone() is not None
-    except sqlite3.Error as exc:
-        raise ValueError("Cannot reconcile the deployment receipt.") from exc
+    return deployment_recorded(layout, grant["task_id"], grant["source_id"], key)
 
 
 def observe_trial(config, path, layout, records, active, queue, *, handoff=None):
@@ -223,7 +218,7 @@ def observe_trial(config, path, layout, records, active, queue, *, handoff=None)
     with release_lock(layout) as release:
         pin = config["deployment_trial"]
         grant = _authorize(config, path, pin)
-        if _recorded(layout.database, grant):
+        if _recorded(layout, grant):
             return
         if active != grant["commit"]:
             _check_roster(config, records, grant)

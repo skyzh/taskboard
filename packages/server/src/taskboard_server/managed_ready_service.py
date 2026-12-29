@@ -28,11 +28,12 @@ from taskboard_server.managed_ready_operator import (
 )
 from taskboard_server.ready_backlog_delivery import ReadyBacklogDelivery
 from taskboard_server.ready_wake_operator import _Parser, _private_file, _read_token, _token_fd, _uuid
+from taskboard_server.sender_journal import Journal, scope_key
 from taskboard_server.sender_poll_timing import PollTiming
 from taskboard_server.sender_schedule import SchedulerCounts, ScopeSchedule, SenderSchedule
 import tasks_agent_delivery as agent_delivery
 from tasks_release_info import release_info
-from tasks_storage import has_table, open_sqlite, read, write
+from tasks_storage import has_table, job_anchor, read, sender_board, service_ledger, worker_runtime, write
 from tasks_wake_subscriptions import MANAGED_READY_PROJECT, OWNED_READY
 
 
@@ -113,7 +114,7 @@ class Enrollment:
         return scope
 
 
-def _config(path):
+def _config(path, *, job_board=None):
     with os.fdopen(_private_file(path), encoding="utf-8") as source:
         data = json.load(source)
     if (not isinstance(data, dict) or data.keys() - {"board_wide", "app_delivery", "recovery_profile"}
@@ -124,9 +125,8 @@ def _config(path):
     if (not isinstance(slug, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", slug)
             or not isinstance(rows, list) or not 1 <= len(rows) <= _MAX_SCOPES):
         raise ValueError("Supply a valid server slug and a bounded nonempty set of scopes.")
-    ledger = Path(data["ledger"]).resolve(strict=True)
-    if not ledger.is_file():
-        raise ValueError("Use the existing SQLite board ledger.")
+    server = _uuid(data["server"])
+    ledger = service_ledger(data["ledger"], path, server, job_board)
     board_wide = data.get("board_wide", False)
     # The documented public configuration enables quiet Inbox. Keep existing
     # installations that remove its selector on the Idle-gated rollback path.
@@ -150,7 +150,7 @@ def _config(path):
     if board_wide:
         marker = path.with_name(path.name + ".pause-T")
         scopes = [replace(scope, pause_marker=marker) for scope in scopes]
-    return ledger, _uuid(data["server"]), slug, scopes
+    return ledger, server, slug, scopes
 
 
 def _delivery_gate(db, identity, enrolled, presence=None):
@@ -170,6 +170,12 @@ def _observed_at():
 
 
 def _progress(state):
+    if isinstance(state, Journal):
+        with read(state.db):
+            saved = state._sender()
+            batches = [row["retry_at"] for slot in ("active", "recovery") if (row := state._get(slot=slot))]
+            return {"pending": saved["attempt_event"] is not None or bool(batches),
+                    "retry_at": max([saved["retry_at"], *batches])}
     saved = state.execute("SELECT attempt_event, retry_at FROM sender WHERE singleton = 1").fetchone()
     batches = [row["retry_at"] for table in ("inbox_batch", "inbox_recovery_pending") if has_table(state, table)
                for row in state.execute(f"SELECT retry_at FROM {table}")]
@@ -179,6 +185,8 @@ def _progress(state):
 
 def _join_board_wide(db, state, enrolled, saved, ledger):
     """Transfer every original journal at a quiet boundary, preserving each project cursor."""
+    if isinstance(state, Journal):
+        return _join_shared(db, state, enrolled, saved)
     if has_table(state, "board_wide_handover"):
         return
     owner = saved["owner"]
@@ -224,6 +232,56 @@ def _join_board_wide(db, state, enrolled, saved, ledger):
                 )
 
 
+def _join_shared(db, state, enrolled, saved):
+    """Transfer all retiring cursors and exact history under one board writer."""
+    with write(db):
+        if db.execute("SELECT 1 FROM sender_handover WHERE scope = ?", (state.scope,)).fetchone():
+            return
+        owner = saved["owner"]
+        required = {row[0] for row in db.execute("""
+            SELECT project FROM wake_subscriptions WHERE owner = ? AND event_type = ?
+            UNION SELECT SUBSTR(record_type, 10) FROM audit_events
+            WHERE actor = ? AND operation = 'accept-app-wake' AND record_type LIKE 'app-wake:%'
+        """, (owner, OWNED_READY, owner))}
+        projects = [enrolled.project, *(project for project, _ in enrolled.retiring)]
+        if required.intersection(SAMPLED_STATE_BY_PROJECT).difference(projects):
+            raise ValueError("Provide every retiring project journal for this recipient.")
+        if db.execute("SELECT 1 FROM goal_wake_receipts WHERE recipient = ? AND acceptance = 'pending' LIMIT 1",
+                      (owner,)).fetchone():
+            raise ValueError("Settle the pending legacy send before transferring delivery.")
+        for project in projects:
+            original = Journal(db, scope_key(saved, project))
+            row = original._sender()
+            if (row["marker"] != SAMPLED_STATE_BY_PROJECT[project] or row["attempt_event"] is not None
+                    or any(row[k] != saved[k] for k in ("ledger", "board", "server", "recipient", "owner"))
+                    or original._get() or original._get(slot="recovery")):
+                raise ValueError("Verify the exact retiring enrollment and settle its pending send.")
+            db.execute("INSERT INTO sender_handover VALUES (?, ?, ?)", (state.scope, project, row["through_event"]))
+            if original.scope == state.scope:
+                continue
+            for item in db.execute("""
+                SELECT event_key, document, members, metadata FROM sender_journal WHERE scope = ?
+            """, (original.scope,)):
+                existing = db.execute("""
+                    SELECT document, members, metadata FROM sender_journal WHERE scope = ? AND event_key = ?
+                """, (state.scope, item[0])).fetchone()
+                if existing is None:
+                    db.execute("INSERT INTO sender_journal VALUES (?, ?, NULL, ?, ?, ?)", (state.scope, *item))
+                elif tuple(existing) != tuple(item)[1:]:
+                    raise ValueError("Conflicting sender history at handover.")
+            if db.execute("""
+                SELECT 1 FROM sender_ready_backlog WHERE scope = ? AND active = 1 AND accepted = 0
+            """, (original.scope,)).fetchone():
+                raise ValueError("Settle retiring backlog deliveries before handover.")
+            db.execute("""
+                INSERT INTO sender_ready_backlog
+                SELECT ?, project, episode, active, document, accepted, retry_at
+                FROM sender_ready_backlog WHERE scope = ? AND project = ?
+            """, (state.scope, original.scope, project))
+            row["stopped"] = "subscription_stopped"
+            original._save(row)
+
+
 def _worker_observation(db, owner, enrollment, build, observed_state, *, quiet_inbox=False, recovery_profile=None, scan=None):
     if build:
         with write(db):
@@ -239,22 +297,28 @@ def _backlog_settings(db, project):
 
 
 def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_secret, read_build,
-               timing=None, *, legacy_private_stalled=False, schedule=None, scheduled_work=None, presence=None):
+               timing=None, *, legacy_private_stalled=False, schedule=None, scheduled_work=None, presence=None, runtime=None,
+               state_factory=None, initialize_state=None):
     identity = Identity(server, enrolled.recipient, "agent", None, None, None)
-    scope = SenderScope(ledger, identity, enrolled.client, enrolled.project, enrolled.board_wide)
     failure_reason = "journal_setup_failed"
     poll_step = None
     try:
-        with closing(open_sqlite(ledger)) as db, ExitStack() as stack:
+        with sender_board(
+            ledger, server=server, runtime=runtime, shared_journal=state_factory is not None,
+        ) as (db, binding), ExitStack() as stack:
+            anchor = job_anchor(ledger)
+            scope = SenderScope(binding, identity, enrolled.client, enrolled.project, enrolled.board_wide)
             while not stop.is_set():
                 try:
-                    state = stack.enter_context(locked_state(enrolled.state, ledger))
+                    journal = (state_factory(enrolled.state, anchor, db=db, scope=scope) if state_factory
+                               else locked_state(enrolled.state, anchor))
+                    state = stack.enter_context(journal)
                     break
                 except FileNotFoundError:
                     if enrolled.project is not None:
                         raise
                     try:
-                        initialize(enrolled.state, db, scope, sampled=True)
+                        (initialize_state or initialize)(enrolled.state, db, scope, sampled=True)
                     except FileExistsError:
                         continue  # Another startup completed the atomic journal creation.
                     except GrantStopped as wait:
@@ -262,7 +326,8 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                         stop.wait(_POLL_SECONDS)
             else:
                 return
-            saved = state.execute("SELECT * FROM sender WHERE singleton = 1").fetchone()
+            saved = (state.sender() if isinstance(state, Journal)
+                     else state.execute("SELECT * FROM sender WHERE singleton = 1").fetchone())
             with read(db):
                 if saved is None or scope.binding(db) != saved_binding(saved):
                     raise ValueError("Provide initialized state for the exact enrolled recipient.")
@@ -285,7 +350,7 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                                             legacy_private_stalled=legacy_private_stalled, scheduler_counts=counts,
                                             pause_marker=enrolled.pause_marker)
                 if enrolled.board_wide and enrolled.project is not None:
-                    _join_board_wide(db, state, enrolled, saved, ledger)
+                    _join_board_wide(db, state, enrolled, saved, anchor)
                 backlog = ReadyBacklogDelivery(sender, _backlog_settings)
                 progress = _progress(state)
                 report("starting" if enrolled.board_wide else "running", **progress)
@@ -433,7 +498,7 @@ def _read_slot_credential(scopes, credential):
 
 
 def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, transport=http_json,
-          stats=None, scheduled_work=None, planned=False):
+          stats=None, scheduled_work=None, planned=False, runtime=None, state_factory=None, initialize_state=None):
     timing_recipient = os.environ.get("TASKBOARD_SENDER_TIMING_RECIPIENT")
     timed_scope = None
     if timing_recipient and scopes:
@@ -523,12 +588,29 @@ def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, tra
                                 PollTiming() if scope is timed_scope else None,
                                 legacy_private_stalled=timed_scope is not None,
                                 schedule=schedule if scope.board_wide else None, scheduled_work=scheduled_work,
-                                presence=presence)
+                                presence=presence, runtime=runtime, state_factory=state_factory,
+                                initialize_state=initialize_state)
                 if stats:
                     pool.submit(stats, ledger, server, stop, report_stats)
             while not stop.wait(1):
                 snapshot()
     path.unlink(missing_ok=True)
+
+
+def require_current_jobs(runtime):
+    """Check the committed application revision before starting any job."""
+    from taskboard_server.migrate import application_head
+
+    with runtime.connection() as db, read(db):
+        versions = [row[0] for row in db.execute("SELECT version_num FROM taskboard_schema_revision")]
+    if versions != [application_head()]:
+        raise ValueError("Complete the application upgrade before starting jobs.")
+
+
+def require_sender_schema(ledger):
+    from taskboard_server.migrate import require_sender_schema as validate
+
+    validate(ledger)
 
 
 def command(argv, *, stats=None, release=None):
@@ -551,7 +633,8 @@ def command(argv, *, stats=None, release=None):
         if directory.st_uid != os.geteuid() or directory.st_mode & 0o077:
             raise ValueError("Use a private status directory owned by the operator.")
         ledger, server, slug, scopes = _config(args.config)
-        if args.shared_stats and stats is None:
+        configured_stats = args.shared_stats and stats is None
+        if configured_stats:
             from taskboard_server.sender_stats import run as stats
         if args.stats_transfer:
             if stats is None:
@@ -563,17 +646,30 @@ def command(argv, *, stats=None, release=None):
         lock_path = args.status.with_name(args.status.name + ".lock")
         with os.fdopen(os.open(lock_path, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600), "rb") as lock:
             flock(lock, LOCK_EX | LOCK_NB)
+            if isinstance(ledger, Path):
+                require_sender_schema(ledger)
             with ExitStack() as stack:
+                from taskboard_server.due_work import tick
+                from taskboard_server.scheduled_work import JobTerm, ScheduledWork, ownership
+
+                board = stack.enter_context(closing(worker_runtime(ledger, len(scopes))))
+                if args.scheduled_work and not scopes[0].board_wide:
+                    raise ValueError("Scheduled work requires the server-wide sender.")
+                selected = (("schedule", args.scheduled_work), ("delivery", True), ("stats", stats))
+                checks = [stack.enter_context(ownership(ledger, job)) for job, enabled in selected if enabled]
+                term = JobTerm(stop, checks, board) if any(checks) else None
+                if term is not None:
+                    board = term
+                require_current_jobs(board)
                 scheduled_work = None
                 if args.scheduled_work:
-                    from taskboard_server.scheduled_work import ScheduledWork, ownership
-
-                    if not scopes[0].board_wide:
-                        raise ValueError("Scheduled work requires the server-wide sender.")
-                    stack.enter_context(ownership(ledger))
-                    scheduled_work = ScheduledWork(ledger, server=server)
+                    scheduled_work = ScheduledWork(ledger, server=server, issue=partial(tick, runtime=board))
+                if configured_stats:
+                    stats = partial(stats, runtime=board)
                 serve(args.status, release or Path(__file__).resolve().parents[4], ledger, server, slug,
-                      scopes, stop, slot_secret, stats=stats, scheduled_work=scheduled_work)
+                      scopes, term or stop, slot_secret, stats=stats, scheduled_work=scheduled_work, runtime=board)
+                if term is not None and term.lost:
+                    return 1
     except (OSError, ValueError, TypeError, AttributeError):
         parser.exit(1, "Managed notification service could not start.\n")
     finally:

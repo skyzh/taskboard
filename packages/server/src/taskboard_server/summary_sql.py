@@ -1,4 +1,4 @@
-"""SQLite wall clocks for the opt-in public Summary sample."""
+"""Request-local SQL wall clocks for the opt-in public Summary sample."""
 
 import sqlite3
 from time import perf_counter_ns
@@ -52,3 +52,47 @@ def factory(clock):
         connection.clock = clock
         return connection
     return create
+
+
+def traced_postgres(acquire, clock):
+    """Count lease time, server execution and client row conversion per request."""
+    from tasks_storage import Postgres
+
+    def measure(stage, call, *args):
+        start = perf_counter_ns()
+        try:
+            return call(*args)
+        finally:
+            clock[stage] += perf_counter_ns() - start
+
+    class Rows:
+        def __init__(self, cursor):
+            self.cursor = cursor
+
+        def __getattr__(self, name):
+            return getattr(self.cursor, name)
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            return measure("fetch", next, self.cursor)
+
+        def fetchone(self):
+            return measure("fetch", self.cursor.fetchone)
+
+        def fetchmany(self, *args):
+            return measure("fetch", self.cursor.fetchmany, *args)
+
+        def fetchall(self):
+            return measure("fetch", self.cursor.fetchall)
+
+    class Sample(Postgres):
+        def execute(self, *args):
+            return Rows(measure("execute", super().execute, *args))
+
+        def prepared_read(self, *args):
+            return measure("execute", super().prepared_read, *args)
+
+    lease = measure("open", acquire)
+    return Sample(connection=lease.connection, release=lease.release)

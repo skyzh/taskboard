@@ -4,7 +4,6 @@ from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timezone
 from tempfile import TemporaryFile
-from time import time
 import json
 import os
 import sqlite3
@@ -13,7 +12,7 @@ from unittest.mock import Mock, patch
 from taskboard_cli.shared import shared_next
 from taskboard_client.wake_text import APP_DELIVERY_GUIDANCE
 from taskboard_server import inbox_batch
-from taskboard_server.managed_ready import ManagedReadySender, SampledIdleGate, SenderScope, initialize
+from taskboard_server.managed_ready import ManagedReadySender, SampledIdleGate
 from taskboard_server.managed_ready_grant import ManagedReadyGrant
 from taskboard_server import managed_ready_operator as operator
 from taskboard_server.managed_ready_operator import locked_state
@@ -24,7 +23,7 @@ import tasks_goal_outcomes as outcomes
 import tasks_goal_wake_receipts as goal_wakes
 from tasks_goal_wake_receipts import receipt as goal_receipt
 from tasks_ring1 import mark_private
-from tasks_storage import has_table, read, write
+from tasks_storage import ScheduleBoard, has_table, read, sender_board, write
 import tasks_wake_members as wake_members
 from tasks_wake_subscriptions import GOAL_OCCURRENCES
 import tasks_workflow_settings as workflow_settings
@@ -34,66 +33,20 @@ import test_tasks_service as service
 
 
 class InboxBatchTest(service.BackendTestCase):
-    sqlite_only = {
-        "test_pending_goal_counts_first_idle":
-            "Compares two SQLite sender journals after a lost Goal reply.",
-        "test_pending_goal_counts_first_veto_despite_later_acceptance":
-            "Compares two SQLite sender journals across final veto and retry.",
-        "test_wake_counters_leave_shared_reads_and_cold_delivery_unchanged":
-            "Compares two native sender runs with independent SQLite boards and journals.",
-        "test_no_board_presence_on_empty_full_and_skipped_polls_then_cold_wake":
-            "Runs a file-backed SQLite sender against its locked journal.",
-        "test_scope_resumes_after_marker_removal_without_ledger_change":
-            "Starts the shared sender on its SQLite file and checks scheduler invalidation.",
-        "test_unchanged_ready_samples_presence_until_eligible_then_reselects":
-            "Uses the managed worker with its locked SQLite journal and board file.",
-        "test_scheduled_scope_delivers_new_quiet_work_after_skipping_unchanged_poll":
-            "Exercises the native worker with a locked SQLite sender journal and board file.",
-        "test_scope_sends_ready_backlog_cue_while_recipient_is_working":
-            "Starts the local managed sender worker, which opens the configured SQLite ledger file.",
-        "test_scope_reports_bounded_poll_failure_after_two_quiet_ready_receipts":
-            "Starts the local managed sender worker, which opens the configured SQLite ledger file.",
-        "test_operator_uses_full_inbox_for_direct_delivery_with_or_without_old_flag":
-            "Invokes the managed sender operator's SQLite-only --db command.",
-    }
-
     class SenderFixture(managed.ManagedSenderTest):
         def __init__(self, postgres_dsn):
             super().__init__()
             self.postgres_dsn = postgres_dsn
 
         def setUp(self):
-            if not self.postgres_dsn:
-                super().setUp()
-                return
-
-            self.service = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
-            self.addCleanup(self.service.doCleanups)
-            self.service.setUp()
-            # The carrier journal remains a file. This marker gives its local
-            # lock and binding checks a distinct identity while board IO uses PostgreSQL.
-            self.ledger = self.service.scratch / "postgres-ledger-binding"
-            self.ledger.touch()
-            self.state = self.service.scratch / "managed-sender.sqlite"
-            self.identity = self.service.provider.wake_recipient(managed.RECIPIENT).identity
-            client, self.owner = self.service.login(self.service.app(portal_reader=True), managed.RECIPIENT)
-            self.board = SignedBoard(self.service, client)
-            self.provider = managed.FakeManagedRaft(self.identity)
-            self.scope = SenderScope(self.ledger, self.identity, "fixture-client")
-            self.now = time()
-            self.enterContext(patch("tasks_core.timestamp", side_effect=self.fixture_timestamp))
-            self.enterContext(patch("tasks_app_wake_activity.observation_at", side_effect=lambda: (
-                datetime.fromtimestamp(self.now, timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
-            )))
-            self.subscribe(True)
-
-        def baseline(self, *, pilot=False, sampled=False):
-            with closing(self.service.connect()) as db:
-                return initialize(self.state, db, self.scope, pilot=pilot, sampled=sampled)
-
-        def receipts(self):
-            with closing(self.service.connect(write_existing=False)) as db:
-                return [dict(row) for row in db.execute("SELECT * FROM wake_log ORDER BY source_event_id")]
+            super().setUp()
+            # The journal lock uses a local path. Service and operator restarts
+            # must also match the actual board identity saved at enrollment.
+            self.target = self.ledger.resolve()
+            if self.postgres_dsn:
+                self.target = ScheduleBoard(self.target, self.service.postgres_dsn)
+            with sender_board(self.target, server=self.identity.server_id) as (_, binding):
+                self.scope = replace(self.scope, ledger_path=binding)
 
     def setUp(self):
         self.fixture = self.SenderFixture(self.postgres_dsn)
@@ -405,9 +358,12 @@ class InboxBatchTest(service.BackendTestCase):
     def test_only_board_wide_service_uses_the_configuration_marker(self):
         fixture = self.fixture
         config = fixture.service.scratch / "sender.json"
+        if self.postgres_dsn:
+            self.enterContext(patch.dict(os.environ, TASKS_POSTGRES_DSN=fixture.service.postgres_dsn))
         for board_wide in (False, True):
             config.write_text(json.dumps({
-                "server": fixture.identity.server_id, "slug": "fixture", "ledger": str(fixture.ledger),
+                "server": fixture.identity.server_id, "slug": "fixture",
+                "ledger": "postgres" if self.postgres_dsn else str(fixture.ledger),
                 "board_wide": board_wide,
                 "scopes": [{"recipient": fixture.identity.subject, "project": "T", "state": str(fixture.state),
                             "client": "fixture-client", "secret": None, "goals": True, "batches": True}],
@@ -630,7 +586,7 @@ class InboxBatchTest(service.BackendTestCase):
         with (patch("taskboard_server.managed_ready_service.monotonic", clock),
               patch("taskboard_server.managed_ready_service.ManagedReadySender",
                     side_effect=lambda *args, **kw: ManagedReadySender(*args, **kw, clock=clock))):
-            _run_scope(fixture.ledger, fixture.identity.server_id, "fixture", enrollment, stop,
+            _run_scope(fixture.target, fixture.identity.server_id, "fixture", enrollment, stop,
                        report, self.transport, "fixture-secret", lambda: "a" * 40, schedule=schedule,
                        presence=presence)
         self.assertEqual(samples, [(80, False), (90, False), (100, False), (110, False), (110, True)])
@@ -678,13 +634,13 @@ class InboxBatchTest(service.BackendTestCase):
                   patch("taskboard_server.managed_ready_service.monotonic", clock),
                   patch("taskboard_server.managed_ready_service.ManagedReadySender",
                         side_effect=lambda *args, **kw: ManagedReadySender(*args, **kw, clock=clock))):
-                _run_scope(fixture.ledger, server, "fixture", enrollment, stop, Mock(), transport,
+                _run_scope(fixture.target, server, "fixture", enrollment, stop, Mock(), transport,
                            "fixture-secret", lambda: "a" * 40, schedule=schedule, presence=presence)
             return reads, posts
 
         baseline = replay(self.fixture, None)
         self.assertEqual(baseline, ([("server", t) for t in (60, 70, 80, 90, 100, 110, 110)], [(110, "wake")]))
-        measured = self.SenderFixture(None)
+        measured = self.SenderFixture(self.postgres_dsn)
         self.addCleanup(measured.doCleanups)
         measured.setUp()
         measured.baseline(sampled=True)
@@ -723,7 +679,7 @@ class InboxBatchTest(service.BackendTestCase):
             patch("taskboard_server.managed_ready_service.ManagedReadySender",
                   side_effect=lambda *args, **kw: ManagedReadySender(*args, **kw, clock=clock)),
         ):
-            _run_scope(fixture.ledger, fixture.identity.server_id, "fixture", enrollment, stop,
+            _run_scope(fixture.target, fixture.identity.server_id, "fixture", enrollment, stop,
                        report, self.transport, "fixture-secret", lambda: "a" * 40, schedule=schedule)
 
         self.assertEqual([call.args[0] for call in report.call_args_list],
@@ -779,7 +735,7 @@ class InboxBatchTest(service.BackendTestCase):
             patch("taskboard_server.managed_ready_service._recipient_status", return_value=lambda: "working"),
             patch("taskboard_server.managed_ready_service.monotonic", side_effect=lambda: fixture.now),
         ):
-            _run_scope(fixture.ledger, fixture.identity.server_id, "fixture", enrollment, stop,
+            _run_scope(fixture.target, fixture.identity.server_id, "fixture", enrollment, stop,
                        report, self.transport, "fixture-secret", lambda: "a" * 40, schedule=schedule)
 
         self.assertEqual([call.args[0] for call in report.call_args_list],
@@ -833,7 +789,7 @@ class InboxBatchTest(service.BackendTestCase):
                   side_effect=lambda *args, **kw: ManagedReadySender(*args, **kw, clock=lambda: fixture.now)),
             patch("taskboard_server.managed_ready_service._recipient_status", return_value=lambda: "working"),
         ):
-            _run_scope(fixture.ledger, fixture.identity.server_id, "fixture", enrollment, stop,
+            _run_scope(fixture.target, fixture.identity.server_id, "fixture", enrollment, stop,
                        report, self.transport, "fixture-secret", lambda: "a" * 40, schedule=schedule)
         self.assertEqual([(call.args[0], call.kwargs.get("paused_project")) for call in report.call_args_list],
                          [("starting", None), ("idle", "T"), ("accepted", None)])
@@ -863,7 +819,7 @@ class InboxBatchTest(service.BackendTestCase):
                   side_effect=lambda *args, **options: ManagedReadySender(*args, **options, clock=lambda: fixture.now)),
             patch("taskboard_server.managed_ready_service._recipient_status", return_value=lambda: "working"),
         ):
-            _run_scope(fixture.ledger, fixture.identity.server_id, "fixture", enrollment, stop,
+            _run_scope(fixture.target, fixture.identity.server_id, "fixture", enrollment, stop,
                        report, self.transport, "fixture-secret", lambda: "a" * 40)
         document, = (json.loads(wire) for wire in self.wire)
         self.assertTrue(document["externalEventId"].startswith("taskboard-ready-backlog-"))
@@ -913,7 +869,7 @@ class InboxBatchTest(service.BackendTestCase):
             patch("taskboard_server.managed_ready_service._recipient_status", return_value=lambda: "working"),
             patch("taskboard_server.managed_ready_service.monotonic", side_effect=lambda: fixture.now),
         ):
-            _run_scope(fixture.ledger, fixture.identity.server_id, "fixture", enrollment, stop,
+            _run_scope(fixture.target, fixture.identity.server_id, "fixture", enrollment, stop,
                        report, self.transport, "fixture-secret", lambda: "a" * 40)
 
         self.assertEqual([call.args[0] for call in report.call_args_list],
@@ -1539,7 +1495,7 @@ class InboxBatchTest(service.BackendTestCase):
 
     def test_operator_uses_full_inbox_for_direct_delivery_with_or_without_old_flag(self):
         fixture = self.fixture
-        common = ["--db", str(fixture.ledger), "--state", str(fixture.state),
+        common = [*fixture.operator_board(), "--state", str(fixture.state),
                   "--server-id", fixture.identity.server_id, "--recipient-id", fixture.identity.subject]
         command = ["run-sampled", "--server-slug", "fixture"]
         with (patch.object(operator, "_pilot_status", return_value=lambda: "idle"),
@@ -1667,6 +1623,7 @@ class InboxBatchTest(service.BackendTestCase):
         expected = [40, 50, 60, 70, 70] + ([80, 90, 100, 110, 110] if veto else [])
         self.assertEqual(baseline, [("server", t) for t in expected])
         measured = InboxBatchTest()
+        measured.postgres_dsn = self.postgres_dsn
         self.addCleanup(measured.doCleanups)
         measured.setUp()
         counts = SchedulerCounts()

@@ -1,13 +1,14 @@
 import json
 from pathlib import Path
 
-import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 import tasks_core
+from postgres_fixture import disposable_schema
 from signal_ledger import fixture_ledger
+from tasks_storage import Postgres, insert_id, write
 from tasks_github import GitHubReader, _source, ingest_linked_github, linked_source, service_settings
 import watches
 
@@ -40,22 +41,33 @@ class GitHubServiceSettingsTest(unittest.TestCase):
 
 
 class GitHubIntakeTest(unittest.TestCase):
+    postgres_dsn = None
+
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.path = self.root / "fixture.sqlite3"
-        self.db = fixture_ledger(self, self.path, historical=True)
-        with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
+        self.dsn = None
+        if self.postgres_dsn:
+            from tasks_service import prepare_postgres
+
+            self.dsn = disposable_schema(self.postgres_dsn, self.addCleanup)
+            prepare_postgres(self.dsn, None, None, initial_project=("T", "Taskboard"))
+            self.db = Postgres(self.dsn)
+            self.addCleanup(self.db.close)
+        else:
+            self.db = fixture_ledger(self, self.path, historical=True)
+        with write(self.db):
             for index, state in ((1, "waiting"), (2, "in_progress"), (3, "ready")):
                 self.db.execute("INSERT INTO tasks (id, title, dri, brief) VALUES (?, ?, ?, '')",
                                 (index, f"Task {index}", "Owner"))
                 tasks_core.record(self.db, index, "add", "Owner", state, "Current step", "Review", [])
-                source_id = self.db.execute(
+                source_id = insert_id(
+                    self.db,
                     "INSERT INTO sources (kind, source_key, target) VALUES ('tasknote', ?, ?)",
                     (f"note-{index}", str(self.root / f"note-{index}.md")),
-                ).lastrowid
+                )
                 self.db.execute("INSERT INTO task_sources (task_id, source_id) VALUES (?, ?)", (index, source_id))
                 watches.watch(self.db, index, "Watcher")
         self.responses = {}
@@ -63,7 +75,7 @@ class GitHubIntakeTest(unittest.TestCase):
         self.reader = GitHubReader(transport=self.transport)
 
     def link(self, number, key, target, kind="github"):
-        with self.db:
+        with write(self.db):
             watches.link_source(self.db, number, kind, key, target)
 
     def transport(self, upstream):
@@ -167,7 +179,7 @@ class GitHubIntakeTest(unittest.TestCase):
         self.fixture_pull()
         source = watches.find_source(self.db, "github", "example/board#9")
         opened_at = "2026-11-18T16:00:00Z"
-        with self.db:
+        with write(self.db):
             self.assertTrue(watches.accept_delivery(self.db, source["id"], "github:opened:399"))
             tasks_core.record(
                 self.db, 1, "source-event", "GitHub", "waiting", "author: Opened", None,
@@ -300,13 +312,14 @@ class GitHubIntakeTest(unittest.TestCase):
                          "agent", "fixture-owner", "Fixture Owner", None)
         origin = "https://board.test"
         portal_fixture = "synthetic-portal-fixture"
-        app = create_app(self.path, public_url=origin, identity_provider=lambda: owner,
+        app = create_app(None if self.dsn else self.path, postgres_dsn=self.dsn, public_url=origin,
+                         identity_provider=lambda: owner,
                          raft_config={"server_id": owner.server_id, "client_id": "fixture-board"},
                          portal_upstream_token=portal_fixture, github_reader=self.reader)
-        with self.db:
+        with write(self.db):
             bind_legacy(self.db, owner.server_id, owner.kind, owner.subject, "Owner")
             watches.watch(self.db, 1, "Owner")
-        watchers = list(self.db.execute("SELECT * FROM task_watches ORDER BY task_id, watcher"))
+        watchers = [dict(row) for row in self.db.execute("SELECT * FROM task_watches ORDER BY task_id, watcher")]
 
         browser = app.test_client()
         browser.environ_base["HTTP_X_PORTAL_UPSTREAM_TOKEN"] = portal_fixture
@@ -332,7 +345,8 @@ class GitHubIntakeTest(unittest.TestCase):
         self.assertEqual([len(self.events(number)) for number in (1, 2)], [1, 1])
         self.assertEqual([json.loads(row["context"])["source_key"]
                           for row in watches.updates(self.db, "Owner")], [legacy_key])
-        self.assertEqual(list(self.db.execute("SELECT * FROM task_watches ORDER BY task_id, watcher")), watchers)
+        self.assertEqual([dict(row) for row in self.db.execute(
+            "SELECT * FROM task_watches ORDER BY task_id, watcher")], watchers)
         self.assertEqual([tuple(row) for row in self.db.execute("SELECT * FROM source_deliveries")],
                          [(source_id, "github:closed:123")])
 
@@ -344,15 +358,18 @@ class GitHubIntakeTest(unittest.TestCase):
 
         def fail_one(db, number, *args):
             if number == 2:
-                raise sqlite3.OperationalError("fixture write failed")
+                self.assertEqual(len(self.events(1)), 1)
+                raise RuntimeError("fixture write failed")
             return real_record(db, number, *args)
 
         with patch("tasks_core.record", side_effect=fail_one):
-            with self.assertRaises(sqlite3.OperationalError):
+            with self.assertRaisesRegex(RuntimeError, "fixture write failed"):
                 ingest_linked_github(self.db, 1, self.reader)
-        self.assertEqual(self.events(1), [])
+        self.assertEqual([self.events(i) for i in (1, 2)], [[], []])
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM source_deliveries").fetchone()[0], 0)
         self.assertEqual(ingest_linked_github(self.db, 1, self.reader)["inserted"], 1)
+        self.assertEqual(ingest_linked_github(self.db, 2, self.reader)["inserted"], 0)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM source_deliveries").fetchone()[0], 1)
         self.assertEqual([len(self.events(index)) for index in (1, 2)], [1, 1])
 
 

@@ -7,7 +7,6 @@ from datetime import datetime, timedelta
 from http.client import HTTPConnection
 import json
 from pathlib import Path
-import sqlite3
 import subprocess
 from urllib.request import build_opener, ProxyHandler
 
@@ -152,16 +151,15 @@ def consistent(state, layout, pair, pin, receipt):
 
 
 def check_writer(layout):
-    with closing(sqlite3.connect(layout.database.as_uri() + "?mode=rw", uri=True, timeout=0)) as db:
-        db.execute("BEGIN IMMEDIATE")
-        rows = db.execute("SELECT version_num FROM taskboard_schema_revision").fetchall()
-        db.rollback()
+    from release_storage import writer_revision
+
+    revision = writer_revision(layout)
     supported = ("0020_release_watches", "0021_reference_lookup", "0022_wake_audit",
                  "0023_release_lookup", "0024_request_tags", "0025_ticket_creates", "0026_summary_owner",
-                 "0027_requester_reviews")
-    if len(rows) != 1 or rows[0][0] not in supported:
+                 "0027_requester_reviews", "0028_drop_create_receipts", "0029_secondary_stores")
+    if revision not in supported:
         raise ValueError("Unsupported retained ledger revision.")
-    return rows[0][0]
+    return revision
 
 
 def select(config, source, target, plan_path, config_path):

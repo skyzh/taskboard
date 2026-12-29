@@ -11,12 +11,12 @@ import stat
 from uuid import NAMESPACE_URL, uuid5
 
 from taskboard_client import SharedActionUnavailable, SharedReadError
+from taskboard_client.goal_wake_policy import GoalWakePolicy, OCCURRENCE_KINDS
 from taskboard_cli.shared import task_url
 
 
 GOAL_PROJECT = "T"
 _DUE_KINDS = {"deadline", "daily", "standing-daily", "timed", "interval"}
-_OCCURRENCE_KINDS = {"explore", "review"}
 
 
 class WakeScheduleStopped(RuntimeError):
@@ -53,17 +53,7 @@ def _day(value):
         return False
 
 
-def _candidate(row, day, episode):
-    offer = {
-        "task": row["ticket"], "goal_day": day, "goal_kind": row["kind"],
-        "goal_key": row["key"], "completed_checks": row["completed_checks"],
-    }
-    if row["kind"].startswith("standing-"):
-        offer["goal_episode"] = episode
-    return offer
-
-
-class GoalWakeState:
+class GoalWakeState(GoalWakePolicy):
     """Store queue episodes and ambiguously submitted reminders in an owner-bound file."""
 
     def __init__(self, path, board_url, owner, *, project=GOAL_PROJECT):
@@ -120,130 +110,51 @@ class GoalWakeState:
         with self.transaction() as db:
             db.execute("UPDATE handoff SET busy = 1 WHERE id = 1 AND busy = 0")
 
-    def observe_working(self):
-        self.working_seen = True
+    def _handoff(self, db):
+        return db.execute("SELECT busy, episode, drain_event FROM handoff WHERE id = 1").fetchone()
 
-    def ask_available(self, cue_key):
-        with self.transaction() as db:
-            return db.execute("SELECT 1 FROM cue WHERE key = ?", ("ask:" + cue_key,)).fetchone() is None
+    def _advance(self, db, episode, drain_event):
+        db.execute("UPDATE handoff SET busy = 0, episode = ?, drain_event = ? WHERE id = 1",
+                   (episode, drain_event))
 
-    def reserve_ask(self, offer):
-        key = "ask:" + offer["cue_key"]
-        with self.transaction() as db:
-            return db.execute("INSERT OR IGNORE INTO cue VALUES (?, ?, ?, 0, 'unknown', NULL)",
-                              (key, "ask:" + offer["ticket"], offer["remind_on"])).rowcount == 1
+    def _cue(self, db, key):
+        return db.execute("SELECT reminder FROM cue WHERE key = ?", (key,)).fetchone()
 
-    def release_unstarted_ask(self, cue_key):
-        with self.transaction() as db:
-            db.execute("DELETE FROM cue WHERE key = ? AND outcome = 'unknown'", ("ask:" + cue_key,))
+    def _insert(self, db, key, ticket, day, checks, outcome):
+        return db.execute("INSERT INTO cue VALUES (?, ?, ?, ?, ?, NULL) ON CONFLICT(key) DO NOTHING",
+                          (key, ticket, day, checks, outcome)).rowcount == 1
 
-    def record_ask_wake(self, cue_key, reminder):
-        with self.transaction() as db:
-            db.execute("UPDATE cue SET outcome = 'requested', reminder = ? WHERE key = ?",
-                       (reminder, "ask:" + cue_key))
+    def _release(self, db, key):
+        return db.execute("DELETE FROM cue WHERE key = ? AND outcome = 'unknown'", (key,)).rowcount
 
-    def select(self, snapshot):
-        if snapshot["ordinary_busy"]:
-            self.observe_busy()
-            return None
-        standing = snapshot["standing"]
-        continuation = standing.get("continuation_event") if standing else None
-        exploring_turn = self.working_seen and standing and standing.get("keep_exploring")
-        day = snapshot["day"]
-        drain_event = snapshot["drain_event"]
-        with self.transaction() as db:
-            if "occurrences" in snapshot:
-                return self.select_occurrence(db, snapshot, day)
-            busy, episode, previous = db.execute(
-                "SELECT busy, episode, drain_event FROM handoff WHERE id = 1"
-            ).fetchone()
-            if not episode or busy or exploring_turn or drain_event > previous:
-                episode += 1
-                db.execute("UPDATE handoff SET busy = 0, episode = ?, drain_event = ? WHERE id = 1",
-                           (episode, max(drain_event, previous)))
-            if exploring_turn:
-                self.working_seen = False
-            for row in snapshot["cues"]:
-                offer = _candidate(row, day, episode)
-                if self.available(db, offer):
-                    return offer
-            if not standing or (snapshot["busy"] and continuation is None):
-                return None
-            ticket = standing["ticket"]
-            kind, key = ("standing-drain", f"drain:{ticket}:{episode}")
-            if continuation is not None:
-                kind, key = ("standing-continuation", f"continue:{ticket}:{continuation}")
-            offer = _candidate({**standing, "kind": kind, "key": key}, day, episode)
-            return offer if self.available(db, offer) else None
+    def _release_drain(self, db, key, day):
+        db.execute("DELETE FROM cue WHERE key = ? AND day = ? AND outcome = 'coalesced'", (key, day))
 
-    def select_occurrence(self, db, snapshot, day):
-        occurrences = snapshot["occurrences"]
-        reviews = [row for row in occurrences if row["kind"] == "review"]
-        scheduled = {row["ticket"] for row in reviews}
-        # An exact scheduled Review takes the place of the legacy daily cue.
-        # A deadline without one and existing exact-time paths still have a carrier.
-        fallback = [row for row in snapshot["cues"] if row["kind"] == "timed"
-                    or (row["kind"] == "deadline" and row["ticket"] not in scheduled)]
-        explore = [row for row in occurrences if row["kind"] == "explore"]
-        for row in (*reviews, *fallback, *explore):
-            offer = _candidate(row, day, episode=None)
-            if self.available(db, offer):
-                return offer
-        return None
+    def _record(self, db, key, reminder):
+        db.execute("UPDATE cue SET outcome = 'requested', reminder = ? WHERE key = ?", (reminder, key))
 
-    @staticmethod
-    def available(db, offer):
-        if db.execute("SELECT 1 FROM cue WHERE key = ?", (offer["goal_key"],)).fetchone():
-            return False
-        if offer["goal_kind"] == "standing-continuation":
-            episode_key = f"drain:{offer['task']}:{offer['goal_episode']}"
-            return db.execute("SELECT 1 FROM cue WHERE key = ?", (episode_key,)).fetchone() is None
-        if offer["goal_kind"] in _OCCURRENCE_KINDS or offer["goal_kind"] == "timed":
-            return True
-        previous = db.execute(
+    def _previous(self, db, ticket, day):
+        return db.execute(
             """SELECT MAX(completed_checks) FROM cue WHERE ticket = ? AND day = ?
-               AND key NOT LIKE 'explore:%' AND key NOT LIKE 'review:%'""",
-            (offer["task"], offer["goal_day"]),
+               AND key NOT LIKE 'explore:%' AND key NOT LIKE 'review:%'""", (ticket, day),
         ).fetchone()[0]
-        if previous is None:
-            return True
-        return offer["goal_kind"] == "standing-drain" and offer["completed_checks"] > previous
-
-    def reserve(self, offer):
-        """Claim the one send before contacting the carrier. An interruption stays unknown."""
-        with self.transaction() as db:
-            if not self.available(db, offer):
-                return False
-            db.execute("INSERT INTO cue VALUES (?, ?, ?, ?, 'unknown', NULL)", (
-                offer["goal_key"], offer["task"], offer["goal_day"], offer["completed_checks"],
-            ))
-            if offer["goal_kind"] in ("standing-daily", "standing-continuation"):
-                drain = f"drain:{offer['task']}:{offer['goal_episode']}"
-                db.execute("INSERT OR IGNORE INTO cue VALUES (?, ?, ?, ?, 'coalesced', NULL)", (
-                    drain, offer["task"], offer["goal_day"], offer["completed_checks"],
-                ))
-        return True
-
-    def release_unstarted(self, offer):
-        with self.transaction() as db:
-            removed = db.execute("DELETE FROM cue WHERE key = ? AND outcome = 'unknown'",
-                                 (offer["goal_key"],)).rowcount
-            if removed and offer["goal_kind"] in ("standing-daily", "standing-continuation"):
-                drain = f"drain:{offer['task']}:{offer['goal_episode']}"
-                db.execute("DELETE FROM cue WHERE key = ? AND day = ? AND outcome = 'coalesced'",
-                           (drain, offer["goal_day"]))
-
-    def requested(self, offer, reminder):
-        with self.transaction() as db:
-            db.execute("UPDATE cue SET outcome = 'requested', reminder = ? WHERE key = ?",
-                       (reminder, offer["goal_key"]))
-
-    def reminder(self, offer):
-        with self.transaction() as db:
-            return db.execute("SELECT reminder FROM cue WHERE key = ?", (offer["goal_key"],)).fetchone()[0]
 
 
 class GoalWake:
+    @classmethod
+    def for_project(cls, board, board_url, actor, project, *, state_factory=None, path=None, **options):
+        """Resolve private state only after checking the signed board and actor."""
+        if state_factory is None:
+            state = GoalWakeState(path or default_state_path(board_url, actor, project),
+                                  board_url, actor, project=project)
+        else:
+            if path is not None:
+                raise ValueError("Choose a goal state path or a state factory.")
+            state = state_factory(board_url, actor, project)
+            if state.project != project or state.scope != f"{board_url}\n{actor}\n{project}":
+                raise ValueError("The goal watcher state belongs to a different board, agent or project.")
+        return cls(board, state, **options)
+
     def __init__(self, board, state, *, include_timed=False, for_wake=False, include_occurrences=False):
         self.board = board
         self.state = state
@@ -282,7 +193,7 @@ class GoalWake:
             if not isinstance(item, dict) or not _ticket(item.get("ticket"), self.state.project):
                 return False
             kind, key = item.get("kind"), item.get("key")
-            if (not isinstance(kind, str) or kind not in _OCCURRENCE_KINDS
+            if (not isinstance(kind, str) or kind not in OCCURRENCE_KINDS
                     or not isinstance(key, str) or item.get("day") != result["day"]):
                 return False
             first = f"{kind}:{item['ticket']}:{result['day']}"
@@ -395,7 +306,7 @@ def reminder_title(offer, *, legacy=False):
     ref = offer["task"]
     url = task_url(offer["board"], {"key": ref, "id": int(ref.rsplit("-", 1)[1])})
     marker = hashlib.sha256(offer["goal_key"].encode()).hexdigest()[:12]
-    if offer["goal_kind"] in _OCCURRENCE_KINDS:
+    if offer["goal_kind"] in OCCURRENCE_KINDS:
         label = "Scheduled goal Review" if offer["goal_kind"] == "review" else "Goal Explore"
         command = f"./tasks --shared goal-complete {ref} {offer['goal_key']} OUTCOME"
         return (f"{label} for {ref}. Check signed Inbox first, then open {url}. "

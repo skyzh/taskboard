@@ -2,7 +2,8 @@
 
 from tools.checkout import ROOT
 from signal_ledger import add_ticket
-from tasks_storage import open_sqlite
+from tasks_storage import Postgres, open_sqlite
+from postgres_fixture import disposable_schema
 
 from contextlib import closing
 import http.client
@@ -24,7 +25,10 @@ PORTAL = b"test-portal"
 
 @unittest.skipUnless(find_spec("flask_sock") and find_spec("gunicorn"), "install the websocket extra")
 class RevisionWebSocketTest(unittest.TestCase):
-    def setUp(self):
+    backend_matrix = True
+    postgres_dsn = None
+
+    def launch(self, placement=None):
         state = TemporaryDirectory()
         self.addCleanup(state.cleanup)
         self.database = Path(state.name) / "tasks.sqlite3"
@@ -35,31 +39,69 @@ class RevisionWebSocketTest(unittest.TestCase):
         config.write_text("[initial_project]\nprefix = 'T'\ntitle = 'Taskboard'\n", encoding="utf-8")
         env = {key: value for key, value in os.environ.items() if not key.startswith("TASKS_")}
         env.update(TASKS_PUBLIC_URL=ORIGIN + "/tasks", TASKS_PORTAL_UPSTREAM_TOKEN=PORTAL.decode())
+        ledger = ["--db", str(self.database)]
+        if self.postgres_dsn:
+            self.postgres_dsn = disposable_schema(self.postgres_dsn, self.addCleanup)
+            env["TASKS_POSTGRES_DSN"] = self.postgres_dsn
+            ledger = ["--postgres"]
+        if placement:
+            import tasks_service
+            server = "12345678-1234-4123-8123-123456789abc"
+            prepare = tasks_service.prepare_postgres if self.postgres_dsn else tasks_service.prepare
+            prepare(self.postgres_dsn or self.database, ORIGIN + "/tasks/", server,
+                    initial_project=("T", "Taskboard"))
+            plan = Path(state.name) / "jobs.json"
+            plan.write_text(json.dumps({
+                "server": server, "slug": "example", "ledger": "postgres" if self.postgres_dsn else str(self.database),
+                "default": placement, "jobs": {"schedule": "default"},
+            }))
+            plan.chmod(0o600)
+            env.update(TASKS_JOB_PLAN=str(plan), TASKS_RAFT_SERVER_ID=server,
+                       TASKS_RAFT_CLIENT_ID="fixture", TASKS_RAFT_CLIENT_SECRET="fixture",
+                       TASKS_RAFT_SESSION_DIR=str(Path(state.name) / "sessions"))
+            if placement == "watcher":
+                watcher = subprocess.Popen(
+                    [sys.executable, "-B", str(ROOT / "tasks_managed_ready.py"), "run-jobs", "--plan", str(plan)],
+                    cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                )
+                self.addCleanup(self.stop_server, watcher)
         self.process = subprocess.Popen(
-            [sys.executable, "-B", str(ROOT / "tasks"), "--db", str(self.database), "serve",
+            [sys.executable, "-B", str(ROOT / "tasks"), *ledger, "serve",
              "--config", str(config), "--portal-reader", "--websocket-revisions", "--port", str(self.port)],
             cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
         )
-        self.addCleanup(self.stop_server)
-        deadline = monotonic() + 5
+        self.addCleanup(self.stop_server, self.process)
+        deadline = monotonic() + 10
         while monotonic() < deadline and self.process.poll() is None:
             try:
                 if self.get("healthz")["status"] == "ok":
-                    return
+                    break
             except ConnectionRefusedError:
-                sleep(.05)
-        self.fail("The optional WebSocket server did not start.")
+                pass
+            sleep(.05)
+        else:
+            self.fail("The optional WebSocket server did not start.")
 
-    def stop_server(self):
-        if self.process.poll() is None:
-            self.process.terminate()
+        if placement:
+            # The scheduler publishes status once a second, independently of HTTP readiness.
+            status = plan.with_name(plan.name + "." + placement + ".status")
+            deadline = monotonic() + 5
+            while monotonic() < deadline and self.process.poll() is None:
+                if status.exists() and json.loads(status.read_text())["scheduled_work"]["full"]["status"] == "completed":
+                    return
+                sleep(.1)
+            self.fail(f"The {placement} scheduler did not report a completed run after HTTP readiness.")
+
+    def stop_server(self, process):
+        if process.poll() is None:
+            process.terminate()
         try:
-            _, errors = self.process.communicate(timeout=5)
+            _, errors = process.communicate(timeout=5)
         except subprocess.TimeoutExpired:
-            self.process.kill()
-            self.process.communicate()
+            process.kill()
+            process.communicate()
             self.fail("The optional WebSocket server did not stop gracefully.")
-        self.assertEqual(self.process.returncode, 0, errors)
+        self.assertEqual(process.returncode, 0, errors)
 
     def get(self, path):
         with closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=2)) as connection:
@@ -88,7 +130,22 @@ class RevisionWebSocketTest(unittest.TestCase):
 
         return transport, receive()
 
+    def test_updates_with_scheduler(self):
+        source = self.postgres_dsn
+        self.launch("server")
+        self.check_updates()
+
+        if self.postgres_dsn:
+            self.doCleanups()
+            self.postgres_dsn = source
+            self.launch("watcher")
+            self.check_updates()
+
     def test_publishes_only_the_revision_and_reconnects_to_latest_state(self):
+        self.launch()
+        self.check_updates()
+
+    def check_updates(self):
         from wsproto.events import AcceptConnection, TextMessage
 
         self.assertTrue(self.get("api/v1/session")["websocket_revisions"])
@@ -97,7 +154,7 @@ class RevisionWebSocketTest(unittest.TestCase):
         base = next(events)
         self.assertIsInstance(base, TextMessage)
         self.assertEqual(json.loads(base.data), self.get("api/v1/revision"))
-        with closing(open_sqlite(self.database)) as db:
+        with closing(Postgres(self.postgres_dsn) if self.postgres_dsn else open_sqlite(self.database)) as db:
             add_ticket(db, "Check the sample", "Fixture", "Verify it.")
         changed = next(events)
         self.assertIsInstance(changed, TextMessage)
@@ -110,6 +167,7 @@ class RevisionWebSocketTest(unittest.TestCase):
         self.assertEqual(next(reconnected).data, changed.data)
 
     def test_portal_admission_and_origin_are_checked_before_upgrade(self):
+        self.launch()
         from wsproto.events import RejectConnection
 
         for options in ({"portal": None}, {"origin": "https://other.example.test"}):

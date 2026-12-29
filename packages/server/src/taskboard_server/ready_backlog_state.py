@@ -1,7 +1,11 @@
 """Keep exact Ready backlog episodes in the locked recipient sender journal."""
 
 from dataclasses import dataclass
+from hashlib import sha256
 import json
+
+from taskboard_server.sender_journal import Journal
+import tasks_storage
 
 
 _SCHEMA = """
@@ -30,18 +34,45 @@ class Episode:
         return self.active and not self.accepted
 
 
+def event_key(saved, project, episode):
+    identity = f"{saved['board']}\n{saved['owner']}\n{project}\n{episode}"
+    return "taskboard-ready-backlog-" + sha256(identity.encode()).hexdigest()
+
+
 def initialize(state):
-    """Ensure the local table exists under the recipient's existing journal lock."""
-    with state:
-        state.execute(_SCHEMA)
+    """The board migration owns the hosted table. The standalone file keeps its original layout."""
+    if not isinstance(state, Journal):
+        with state:
+            state.execute(_SCHEMA)
+
+
+def _binding(state):
+    if isinstance(state, Journal):
+        return state.db, "sender_ready_backlog", "scope = ? AND ", (state.scope,)
+    return state, "ready_backlog_episodes", "", ()
+
+
+def _write(state):
+    if not isinstance(state, Journal):
+        return state
+    if state.db.in_transaction:
+        raise ValueError("Commit other work before reserving a Ready backlog episode.")
+    return tasks_storage.write(state.db)
+
+
+def pending(state):
+    db, table, where, params = _binding(state)
+    return db.execute(f"SELECT 1 FROM {table} WHERE {where}active = 1 AND accepted = 0 LIMIT 1",
+                      params).fetchone() is not None
 
 
 def read(state, project):
     """Read the current episode, including its disposition if it has closed."""
-    row = state.execute(
-        """SELECT project, episode, active, document, accepted, retry_at
-           FROM ready_backlog_episodes WHERE project = ?""",
-        (project,),
+    db, table, where, params = _binding(state)
+    row = db.execute(
+        f"""SELECT project, episode, active, document, accepted, retry_at
+            FROM {table} WHERE {where}project = ?""",
+        (*params, project),
     ).fetchone()
     if row is None:
         return None
@@ -49,51 +80,83 @@ def read(state, project):
 
 
 def observe(state, project, above, *, make_document):
-    """Persist a crossing before dispatch and reuse its exact JSON bytes until it closes."""
+    """Serialize threshold crossings and reuse the exact JSON bytes until the episode closes."""
     current = read(state, project)
-    if above:
-        if current is not None and current.active:
+    if bool(current and current.active) == above:
+        return current
+    db, table, where, params = _binding(state)
+    with _write(state):
+        # Another service may have persisted this crossing since our read.
+        current = read(state, project)
+        if bool(current and current.active) == above:
             return current
-        number = 1 if current is None else current.episode + 1
-        document = make_document(number)
-        if not isinstance(document, bytes) or not isinstance(json.loads(document), dict):
-            raise ValueError("Supply the exact Ready backlog event as a JSON object encoded in bytes.")
-        with state:
-            state.execute(
-                """INSERT INTO ready_backlog_episodes (project, episode, active, document)
-                   VALUES (?, ?, 1, ?)
-                   ON CONFLICT (project) DO UPDATE SET episode = excluded.episode, active = 1,
-                       document = excluded.document, accepted = 0, retry_at = 0""",
-                (project, number, document),
-            )
-    else:
-        if current is None or not current.active:
-            return current
-        with state:
-            state.execute(
-                "UPDATE ready_backlog_episodes SET active = 0, retry_at = 0 WHERE project = ?",
-                (project,),
-            )
-    return read(state, project)
+        if above:
+            number = 1 if current is None else current.episode + 1
+            document = make_document(number)
+            if not isinstance(document, bytes) or not isinstance(json.loads(document), dict):
+                raise ValueError("Supply the exact Ready backlog event as a JSON object encoded in bytes.")
+            if current:
+                db.execute(f"""UPDATE {table} SET episode = ?, active = 1, document = ?, accepted = 0, retry_at = 0
+                               WHERE {where}project = ?""", (number, document, *params, project))
+            else:
+                values = (*params, project, number, 1, document, 0, 0)
+                db.execute(f"INSERT INTO {table} VALUES ({', '.join('?' for _ in values)})", values)
+        else:
+            db.execute(f"UPDATE {table} SET active = 0, retry_at = 0 WHERE {where}project = ?", (*params, project))
+        return read(state, project)
 
 
-def accept(state, project, episode):
-    """Confirm only the exact, still-pending episode."""
-    with state:
-        result = state.execute(
-            """UPDATE ready_backlog_episodes SET accepted = 1, retry_at = 0
-               WHERE project = ? AND episode = ? AND active = 1 AND accepted = 0""",
-            (project, episode),
-        )
-    return result.rowcount == 1
+def claim(state, candidate, now, retry_at):
+    """Reserve exactly one attempt, committing its deadline before touching the carrier."""
+    if not retry_at > now:
+        raise ValueError("Choose a future retry deadline.")
+    db, table, where, params = _binding(state)
+    with _write(state):
+        if isinstance(state, Journal) and state._sender()["stopped"]:
+            return False
+        result = db.execute(f"""
+            UPDATE {table} SET retry_at = ? WHERE {where}project = ? AND episode = ?
+            AND active = 1 AND accepted = 0 AND retry_at = ? AND retry_at <= ?
+        """, (retry_at, *params, candidate.project, candidate.episode, candidate.retry_at, now))
+        return result.rowcount == 1
 
 
-def retry(state, project, episode, retry_at):
-    """Save a retry deadline without shortening a previously saved deadline."""
-    with state:
-        result = state.execute(
-            """UPDATE ready_backlog_episodes SET retry_at = MAX(retry_at, ?)
-               WHERE project = ? AND episode = ? AND active = 1 AND accepted = 0""",
-            (retry_at, project, episode),
-        )
-    return result.rowcount == 1
+def _finish(state, project, episode, retry_at, expected):
+    db, table, where, params = _binding(state)
+    with _write(state):
+        row = read(state, project)
+        if not row or not row.pending or row.episode != episode or (expected is not None and row.retry_at != expected):
+            return False
+        deadline = 0 if retry_at is None else max(retry_at, row.retry_at)
+        result = db.execute(f"""
+            UPDATE {table} SET accepted = ?, retry_at = ?
+            WHERE {where}project = ? AND episode = ? AND active = 1 AND accepted = 0 AND retry_at = ?
+        """, (int(retry_at is None), deadline, *params, project, episode, row.retry_at))
+        return result.rowcount == 1
+
+
+def accept(state, project, episode, *, expected=None):
+    return _finish(state, project, episode, None, expected)
+
+
+def retry(state, project, episode, retry_at, *, expected=None):
+    return _finish(state, project, episode, retry_at, expected)
+
+
+def import_in_transaction(db, scope, source):
+    """Copy and verify the stopped sender's episodes beside its imported journal."""
+    if not tasks_storage.has_table(source, "ready_backlog_episodes"):
+        return 0
+    saved = Journal(db, scope)._sender()
+    if db.execute("SELECT 1 FROM sender_ready_backlog WHERE scope = ?", (scope,)).fetchone():
+        raise ValueError("Cannot merge into existing Ready backlog episodes.")
+    expected = 0
+    for row in source.execute("SELECT project, episode, active, document, accepted, retry_at FROM ready_backlog_episodes"):
+        project, episode, _, document, _, _ = row
+        if not isinstance(document, bytes) or json.loads(document).get("externalEventId") != event_key(saved, project, episode):
+            raise ValueError("Ready backlog document does not match this recipient and episode.")
+        db.execute("INSERT INTO sender_ready_backlog VALUES (?, ?, ?, ?, ?, ?, ?)", (scope, *row))
+        expected += 1
+    if db.execute("SELECT COUNT(*) FROM sender_ready_backlog WHERE scope = ?", (scope,)).fetchone()[0] != expected:
+        raise ValueError("Ready backlog episode count differs from the original.")
+    return expected

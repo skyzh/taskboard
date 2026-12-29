@@ -23,6 +23,7 @@ from taskboard_server.managed_ready import (
 from taskboard_server.managed_ready_grant import RaftRetry
 from taskboard_server.ready_raft import ReadyEventSendError, send_inbox_event
 from taskboard_server.sender_poll_timing import timed
+from taskboard_server.sender_journal import Journal
 from taskboard_server.wake_plan_receipts import command_claimed
 from taskboard_client.wake_text import INBOX_DRAIN, STALLED_WORK_SUMMARY, stalled_wake_text
 import tasks_app_wake_activity as app_wake_activity
@@ -259,6 +260,10 @@ class InboxBatchDelivery:
         self.state = sender.state
         self.project = None if sender.scope.board_wide else sender.scope.project
         self.guidance = tasks_guidance.load(os.environ.get("TASKS_AGENT_GUIDANCE_FILE"))
+        self.portable = self.state if isinstance(self.state, Journal) else None
+        if self.portable:
+            self.online_journal = True
+            return
         marker, = self.state.execute("SELECT event FROM pilot").fetchone()
         if marker != sender.scope.sampled_marker():
             raise ValueError("Use state initialized for this sampled sender project.")
@@ -278,6 +283,8 @@ class InboxBatchDelivery:
                 self.online_journal = True
 
     def _was_observed(self, kind, key):
+        if self._observed is None and self.portable:
+            self._observed = self.portable.observed_in_transaction()
         if self._observed is None:
             self._observed = {(row[0], row[1]) for row in self.state.execute("""
                 SELECT json_extract(member.value, '$.kind'), json_extract(member.value, '$.key')
@@ -322,7 +329,10 @@ class InboxBatchDelivery:
                 counts.add("members", len(members))
             return members, selected, tip, pending_goal, requires_generic, stalled
 
-    def _clear(self):
+    def _clear(self, journal):
+        if self.portable:
+            self.portable.discard(journal)
+            return
         with self.state:
             self.state.execute("""
                 DELETE FROM inbox_batch_lanes
@@ -333,6 +343,8 @@ class InboxBatchDelivery:
             self.state.execute("DELETE FROM inbox_batch WHERE singleton = 1")
 
     def _move_recovery(self, *, suspend):
+        if self.portable:
+            return self.portable.move_recovery(suspend=suspend)
         active = "inbox_batch"
         source, target = (active, _RECOVERY_PENDING) if suspend else (_RECOVERY_PENDING, active)
         with self.state:
@@ -349,9 +361,12 @@ class InboxBatchDelivery:
         identity_parts = [saved["board"], saved["server"], saved["recipient"], self.project, exact]
         recovery_number = None
         if lane == "recovery":
-            recovery_number, = self.state.execute(
-                "SELECT COALESCE(MAX(recovery_number), 0) + 1 FROM inbox_batch_lanes",
-            ).fetchone()
+            if self.portable:
+                recovery_number = saved["recovery_number"] + 1
+            else:
+                recovery_number, = self.state.execute(
+                    "SELECT COALESCE(MAX(recovery_number), 0) + 1 FROM inbox_batch_lanes",
+                ).fetchone()
             identity_parts.extend((lane, recovery_number))
         identity = json.dumps(identity_parts)
         key = "taskboard-inbox-" + sha256(identity.encode()).hexdigest()
@@ -370,6 +385,12 @@ class InboxBatchDelivery:
         if delivery is not None:
             document["delivery"] = delivery
         document = json.dumps(document).encode()
+        if self.portable:
+            row = dict(singleton=1, event_key=key, document=document, members=exact, ledger_tip=tip,
+                       first_attempt=now, ready_order_at=ready_order_at, attempts=0, retry_at=0,
+                       renewed=0, submitted=0, accepted_at=None, online_ready=int(ticket_only),
+                       lane=lane, ready_age=ready_age, recovery_number=recovery_number)
+            return row if self.portable.prepare(row) else None
         with self.state:
             self.state.execute("""
                 INSERT INTO inbox_batch (singleton, event_key, document, members, ledger_tip, first_attempt, ready_order_at)
@@ -392,68 +413,80 @@ class InboxBatchDelivery:
 
     def _settle(self, saved, journal, members, acceptance, *, lane=None):
         """Commit the applicable item receipts together before clearing the journal."""
-        owner = saved["owner"]
         accepted_at = journal["accepted_at"]
         observed = app_wake_activity.whole_second(accepted_at) if accepted_at else ledger.timestamp()
+        if self.portable:
+            def record(db, row):
+                presence = row.get("presence")
+                if presence:
+                    presence = dict(zip(("gate", "observed_at"), presence, strict=True))
+                self._record(saved, row, members, acceptance, lane, observed, presence, row.get("delivery"))
+
+            return self.portable.finish(journal, acceptance=acceptance, observed_at=observed, record=record)
         presence = self.state.execute(
             "SELECT gate, observed_at FROM inbox_batch_presence WHERE event_key = ?", (journal["event_key"],),
         ).fetchone() if acceptance == "accepted" else None
         delivery = wake_members.journal_delivery(self.state, journal["event_key"])
-        changed = False
         with tasks_storage.write(self.db):
-            self.sender._check_binding(saved, self.sender.scope.binding(self.db))
-            self.sender._check_history(saved, journal["ledger_tip"])
-            history_members = [None] * len(members)
-            for position, member in enumerate(members):
-                project = projects.identifier(member.ticket)[0]
-                if (self.project is not None and ring1.private(self.db, project)
-                        or not ring1.visible(self.db, project, owner)):
-                    continue
-                row = ledger.find_task(self.db, member.task_id)
-                if row is None or projects.row_reference(row) != member.ticket:
-                    continue
-                history_members[position] = member
-                if row["dri"] != owner:
-                    continue
-                if member.kind == "ready":
-                    if lane == "recovery" or not self.sender._receipt_allows_attempt(member.source_event, owner):
-                        continue
-                    observations = {"acceptance": {"status": acceptance, "at": observed}, "carrier": "raft_app"}
-                    if acceptance == "accepted":
-                        observations["receipt_ref"] = journal["event_key"].removeprefix("taskboard-inbox-")
-                    event, recorded = record_wake(self.db, {
-                        "schema": WAKE_SCHEMA, "recipient": owner,
-                        "source": {"task": member.ticket, "event": member.source_event, "at": member.source_at},
-                        "observations": observations,
-                    })
-                    if recorded:
-                        audit.record(self.db, scope="operator", actor=None, operation="record-notification",
-                                     record_type="wake_log", record_id=event, at=observed)
-                        changed = True
-                elif member.kind in _GOAL_KINDS and goals.receipt(self.db, owner, member.key) is None:
-                    goals.record_in_transaction(
-                        self.db, owner, member.key, member.task_id, acceptance=acceptance,
-                        attempts=journal["attempts"], first_attempt=journal["first_attempt"], retry_at=0,
-                        renewed=journal["renewed"], observed_at=observed,
-                    )
-                    changed = True
-            changed |= wake_members.record(self.db, recipient=owner, envelope=journal["event_key"],
-                                           members=history_members, acceptance=acceptance, at=accepted_at or observed,
-                                           presence=tuple(presence) if presence is not None else None,
-                                           delivery=delivery)
-            if changed:
-                ledger.bump_revision(self.db)
-            if acceptance == "accepted":
-                app_wake_activity.record_acceptance(self.db, owner, self.project, journal["event_key"], accepted_at)
-                if (lane == "recovery" and presence is not None and presence["gate"] in ("idle", "online")
-                        and delivery is not None and delivery[1] == "wake"):
-                    app_wake_activity.record_idle_recovery(self.db, owner, journal["event_key"], presence["observed_at"])
+            self._record(saved, journal, members, acceptance, lane, observed, presence, delivery)
         with self.state:
             self.state.execute(
                 "INSERT INTO inbox_batch_history VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
                 (journal["event_key"], journal["document"], journal["members"], acceptance, observed),
             )
             self.state.execute("DELETE FROM inbox_batch WHERE singleton = 1")
+
+    def _record(self, saved, journal, members, acceptance, lane, observed, presence, delivery):
+        owner = saved["owner"]
+        accepted_at = journal["accepted_at"]
+        changed = False
+        self.sender._check_binding(saved, self.sender.scope.binding(self.db))
+        self.sender._check_history(saved, journal["ledger_tip"])
+        history_members = [None] * len(members)
+        for position, member in enumerate(members):
+            project = projects.identifier(member.ticket)[0]
+            if (self.project is not None and ring1.private(self.db, project)
+                    or not ring1.visible(self.db, project, owner)):
+                continue
+            row = ledger.find_task(self.db, member.task_id)
+            if row is None or projects.row_reference(row) != member.ticket:
+                continue
+            history_members[position] = member
+            if row["dri"] != owner:
+                continue
+            if member.kind == "ready":
+                if lane == "recovery" or not self.sender._receipt_allows_attempt(member.source_event, owner):
+                    continue
+                observations = {"acceptance": {"status": acceptance, "at": observed}, "carrier": "raft_app"}
+                if acceptance == "accepted":
+                    observations["receipt_ref"] = journal["event_key"].removeprefix("taskboard-inbox-")
+                event, recorded = record_wake(self.db, {
+                    "schema": WAKE_SCHEMA, "recipient": owner,
+                    "source": {"task": member.ticket, "event": member.source_event, "at": member.source_at},
+                    "observations": observations,
+                })
+                if recorded:
+                    audit.record(self.db, scope="operator", actor=None, operation="record-notification",
+                                 record_type="wake_log", record_id=event, at=observed)
+                    changed = True
+            elif member.kind in _GOAL_KINDS and goals.receipt(self.db, owner, member.key) is None:
+                goals.record_in_transaction(
+                    self.db, owner, member.key, member.task_id, acceptance=acceptance,
+                    attempts=journal["attempts"], first_attempt=journal["first_attempt"], retry_at=0,
+                    renewed=journal["renewed"], observed_at=observed,
+                )
+                changed = True
+        changed |= wake_members.record(self.db, recipient=owner, envelope=journal["event_key"],
+                                       members=history_members, acceptance=acceptance, at=accepted_at or observed,
+                                       presence=(presence["gate"], presence["observed_at"]) if presence is not None else None,
+                                       delivery=delivery)
+        if changed:
+            ledger.bump_revision(self.db)
+        if acceptance == "accepted":
+            app_wake_activity.record_acceptance(self.db, owner, self.project, journal["event_key"], accepted_at)
+            if (lane == "recovery" and presence is not None and presence["gate"] in ("idle", "online")
+                    and delivery is not None and delivery[1] == "wake"):
+                app_wake_activity.record_idle_recovery(self.db, owner, journal["event_key"], presence["observed_at"])
 
     def _recovery_due(self, saved, now):
         with tasks_storage.read(self.db):
@@ -462,7 +495,10 @@ class InboxBatchDelivery:
             )
         if status["attempts"] >= 3:
             return False
-        submitted, = self.state.execute("SELECT MAX(submitted_at) FROM inbox_batch_lanes WHERE lane = 'recovery'").fetchone()
+        if self.portable:
+            submitted = saved["last_recovery"]
+        else:
+            submitted, = self.state.execute("SELECT MAX(submitted_at) FROM inbox_batch_lanes WHERE lane = 'recovery'").fetchone()
         reset_at = status["latest_recovery_at"]
         if submitted is None or (reset_at is not None and submitted <= datetime.fromisoformat(reset_at).timestamp()):
             return True
@@ -487,24 +523,31 @@ class InboxBatchDelivery:
 
     def _tick(self, saved):
         now = self.sender.clock()
-        journal = self.state.execute("SELECT * FROM inbox_batch WHERE singleton = 1").fetchone()
+        journal = (self.portable.pending() if self.portable else
+                   self.state.execute("SELECT * FROM inbox_batch WHERE singleton = 1").fetchone())
         lane = "quiet" if self.sender.recovery_profile is not None else None
         ready_age = None
         if journal is None:
-            suspended = self.state.execute(f"SELECT ledger_tip FROM {_RECOVERY_PENDING} WHERE singleton = 1").fetchone()
+            suspended = (self.portable.pending(recovery=True) if self.portable else
+                         self.state.execute(f"SELECT ledger_tip FROM {_RECOVERY_PENDING} WHERE singleton = 1").fetchone())
             if suspended is not None and (lane is None or not self._selected(
                 saved, suspended["ledger_tip"], direct=True, lane="quiet",
             )[0]):
                 self._move_recovery(suspend=False)
-                journal = self.state.execute("SELECT * FROM inbox_batch WHERE singleton = 1").fetchone()
+                journal = (self.portable.pending() if self.portable else
+                           self.state.execute("SELECT * FROM inbox_batch WHERE singleton = 1").fetchone())
         if journal is not None:
             members = [BatchMember(**item) for item in json.loads(journal["members"])]
             key = journal["event_key"]
-            frozen = self.state.execute("SELECT lane, ready_age FROM inbox_batch_lanes WHERE event_key = ?", (key,)).fetchone()
+            frozen = ((journal.get("lane"), journal.get("ready_age")) if self.portable else
+                      self.state.execute("SELECT lane, ready_age FROM inbox_batch_lanes WHERE event_key = ?", (key,)).fetchone())
             lane, ready_age = tuple(frozen) if frozen is not None else (None, None)
             if journal["accepted_at"] is not None:
-                self._settle(saved, journal, members, "accepted", lane=lane)
+                if self._settle(saved, journal, members, "accepted", lane=lane) is False:
+                    return "waiting", None
                 return "accepted", key
+            if self.portable and now < journal.get("sending_until", 0):
+                return "waiting", None
         delivery = json.loads(journal["document"]).get("delivery") if journal is not None else self.sender.app_delivery
         direct = delivery == "inbox"
         # Cold and settled boards need no presence read. A pending poll still
@@ -531,7 +574,7 @@ class InboxBatchDelivery:
                 if journal["submitted"]:
                     self._move_recovery(suspend=True)
                 else:
-                    self._clear()
+                    self._clear(journal)
                 journal, lane, ready_age = None, "quiet", None
                 direct = eligible = True
         online = (lane is None and not eligible and self.sender.online_ready_enabled()
@@ -573,7 +616,7 @@ class InboxBatchDelivery:
                 if journal["submitted"]:
                     self._settle(saved, journal, members, "unknown", lane=lane)
                 else:
-                    self._clear()
+                    self._clear(journal)
                 return ("attempt_window_ended" if expired else "batch_superseded"), key
             if now < journal["retry_at"]:
                 return "waiting", None
@@ -600,10 +643,17 @@ class InboxBatchDelivery:
                                         lane=lane, ready_age=ready_age)
             except ValueError:
                 return "batch_payload_unavailable", None
+            if journal is None:
+                return "waiting", None
         return self._attempt(saved, journal, selected, now, ticket_only=ticket_only, online=online, direct=direct,
                              lane=lane, ready_age=ready_age)
 
-    def _restore_submission(self, journal, *, delay=0):
+    def _restore_submission(self, journal, claimed, *, delay=0):
+        if self.portable:
+            self.portable.restore(claimed, journal)
+            if delay:
+                self.portable.update_sender(retry_at=self.sender.clock() + delay)
+            return
         with self.state:
             self.state.execute("UPDATE inbox_batch SET submitted = ? WHERE singleton = 1", (journal["submitted"],))
             if delay:
@@ -642,11 +692,15 @@ class InboxBatchDelivery:
                 observed = datetime.fromtimestamp(sender.clock(), timezone.utc).isoformat(timespec="microseconds")
                 final_presence = (sender.idle_gate.status, observed.replace("+00:00", "Z"))
             preflight()
-            with self.state:
-                self.state.execute("UPDATE inbox_batch SET submitted = 1 WHERE singleton = 1")
-                if lane == "recovery":
-                    self.state.execute("""UPDATE inbox_batch_lanes SET submitted_at = COALESCE(submitted_at, ?)
-                                          WHERE event_key = ?""", (sender.clock(), key))
+            if self.portable:
+                if not self.portable.submitted(claimed, sender.clock()):
+                    raise _SampledChoiceChanged
+            else:
+                with self.state:
+                    self.state.execute("UPDATE inbox_batch SET submitted = 1 WHERE singleton = 1")
+                    if lane == "recovery":
+                        self.state.execute("""UPDATE inbox_batch_lanes SET submitted_at = COALESCE(submitted_at, ?)
+                                              WHERE event_key = ?""", (sender.clock(), key))
             check_stop()
             if online and not sender.online_ready_enabled():
                 raise _IdleGateClosed
@@ -661,18 +715,24 @@ class InboxBatchDelivery:
                     status, payload = sender.grant.event_transport(request)
             except RaftRetry as error:
                 if error.rejected:
-                    self._restore_submission(journal, delay=error.delay)
+                    self._restore_submission(journal, claimed, delay=error.delay)
                 raise
             if status == 401:
-                self._restore_submission(journal)
+                self._restore_submission(journal, claimed)
                 raise _Unauthorized
             return status, payload
 
-        with self.state:
-            self.state.execute(
-                """UPDATE inbox_batch SET attempts = attempts + 1, retry_at = ?
-                   WHERE singleton = 1""", (now + _DELAY,),
-            )
+        claimed = None
+        if self.portable:
+            claimed = self.portable.claim(key, now=now, retry_at=now + _DELAY)
+            if claimed is None:
+                return "waiting", None
+        else:
+            with self.state:
+                self.state.execute(
+                    """UPDATE inbox_batch SET attempts = attempts + 1, retry_at = ?
+                       WHERE singleton = 1""", (now + _DELAY,),
+                )
         renewed = journal["renewed"]
         delay, outcome = 0, "retry"
         try:
@@ -681,11 +741,14 @@ class InboxBatchDelivery:
             receipt = send_inbox_event(journal["document"], access_token=token, transport=submit)
         except (_IdleGateClosed, _SampledChoiceChanged, _SampledStopRequested,
                 _AppDeliveryPaused, _DeliveryEnrollmentChanged, _QuietInboxDeferred) as error:
-            with self.state:
-                self.state.execute(
-                    "UPDATE inbox_batch SET attempts = ?, retry_at = ?, submitted = ? WHERE singleton = 1",
-                    (journal["attempts"], journal["retry_at"], journal["submitted"]),
-                )
+            if self.portable:
+                self.portable.restore(claimed, journal, cancel=True)
+            else:
+                with self.state:
+                    self.state.execute(
+                        "UPDATE inbox_batch SET attempts = ?, retry_at = ?, submitted = ? WHERE singleton = 1",
+                        (journal["attempts"], journal["retry_at"], journal["submitted"]),
+                    )
             if isinstance(error, (_AppDeliveryPaused, _DeliveryEnrollmentChanged, _QuietInboxDeferred)):
                 raise
             return ("awaiting_idle", key) if isinstance(error, _IdleGateClosed) else ("waiting", None)
@@ -701,42 +764,56 @@ class InboxBatchDelivery:
             pass
         else:
             accepted_at = app_wake_activity.observation_at()
-            with self.state:
-                self.state.execute("UPDATE inbox_batch SET accepted_at = ? WHERE singleton = 1", (accepted_at,))
-                # A deduplicated retry does not say which attempt was admitted.
-                if (receipt.status == "queued" and final_presence is not None
-                        and (lane != "recovery" or not journal["submitted"])):
-                    self.state.execute("INSERT INTO inbox_batch_presence VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
-                                       (key, *final_presence))
-                requested = json.loads(journal["document"]).get("delivery")
-                if requested is not None or receipt.effective_delivery is not None:
-                    warnings = sorted({
-                        reason for prefix, reason in _FALLBACK_WARNING_PREFIXES.items()
-                        if any(warning.startswith(prefix) for warning in receipt.warnings)
-                    })
-                    self.state.execute(
-                        "INSERT INTO inbox_batch_delivery VALUES (?, ?, ?, ?)",
-                        (key, requested, receipt.effective_delivery, json.dumps(warnings)),
-                    )
-                if delay := sender._retry_delay():
-                    self._remember_deadline(sender.clock() + delay)
-            confirmed = self.state.execute("SELECT * FROM inbox_batch WHERE singleton = 1").fetchone()
-            self._settle(saved, confirmed, members, "accepted", lane=lane)
+            # A deduplicated retry does not say which attempt was admitted.
+            presence = final_presence if receipt.status == "queued" and (lane != "recovery" or not journal["submitted"]) else None
+            requested = json.loads(journal["document"]).get("delivery")
+            delivery = None
+            if requested is not None or receipt.effective_delivery is not None:
+                warnings = sorted({
+                    reason for prefix, reason in _FALLBACK_WARNING_PREFIXES.items()
+                    if any(warning.startswith(prefix) for warning in receipt.warnings)
+                })
+                delivery = (requested, receipt.effective_delivery, json.dumps(warnings))
+            delay = sender._retry_delay()
+            if self.portable:
+                confirmed = self.portable.accepted(claimed, accepted_at, presence=presence, delivery=delivery)
+                if confirmed is None:
+                    return "waiting", None
+                if delay:
+                    self.portable.update_sender(retry_at=sender.clock() + delay)
+            else:
+                with self.state:
+                    self.state.execute("UPDATE inbox_batch SET accepted_at = ? WHERE singleton = 1", (accepted_at,))
+                    if presence is not None:
+                        self.state.execute("INSERT INTO inbox_batch_presence VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+                                           (key, *presence))
+                    if delivery is not None:
+                        self.state.execute("INSERT INTO inbox_batch_delivery VALUES (?, ?, ?, ?)", (key, *delivery))
+                    if delay:
+                        self._remember_deadline(sender.clock() + delay)
+                confirmed = self.state.execute("SELECT * FROM inbox_batch WHERE singleton = 1").fetchone()
+            if self._settle(saved, confirmed, members, "accepted", lane=lane) is False:
+                return "waiting", None
             sender.idle_gate.reset()
             return "accepted", key
 
         sender.idle_gate.reset()
         provider_delay = sender._retry_delay()
         retry_at = sender.clock() + max(_DELAY, delay, provider_delay)
-        with self.state:
-            self.state.execute(
-                "UPDATE inbox_batch SET retry_at = ?, renewed = ? WHERE singleton = 1",
-                (retry_at, int(renewed)),
-            )
-            if lane != "recovery":
-                self._remember_deadline(retry_at)
-            elif provider_delay:
-                self._remember_deadline(sender.clock() + provider_delay)
+        if self.portable:
+            if self.portable.retry(claimed, retry_at=retry_at, renewed=renewed):
+                if lane != "recovery" or provider_delay:
+                    self.portable.update_sender(retry_at=retry_at if lane != "recovery" else sender.clock() + provider_delay)
+        else:
+            with self.state:
+                self.state.execute(
+                    "UPDATE inbox_batch SET retry_at = ?, renewed = ? WHERE singleton = 1",
+                    (retry_at, int(renewed)),
+                )
+                if lane != "recovery":
+                    self._remember_deadline(retry_at)
+                elif provider_delay:
+                    self._remember_deadline(sender.clock() + provider_delay)
         if submitted_at is not None:
             retry = datetime.fromtimestamp(retry_at, timezone.utc).isoformat()
             if self.attempt_key != key or not self.scan["attempts"]:

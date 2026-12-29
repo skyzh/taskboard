@@ -22,7 +22,16 @@ pass `--config` at startup. Existing tenant ledgers retain their projects.
 uv run --frozen ./tasks serve --marketplace-root /srv/taskboard-marketplace/ledgers --port 8765
 ```
 
-Each installed Server gets a ledger under the private Marketplace root, keyed by the UUID returned by Raft. The authenticated session retains that UUID and checks it against current userinfo before accessing a ledger. When an install is missing or revoked, Raft denies login or current userinfo and the app denies data access. Single-server mode uses its own serving configuration, ledger, and session storage.
+Use `./tasks --postgres serve --marketplace-root /srv/taskboard-marketplace/ledgers`
+with the PostgreSQL extra, a dedicated database, a stable default schema
+and permission to create schemas. Set TASKS_POSTGRES_DSN in the service
+environment. Keep the private directory and session store separate from
+other deployments. Supply the initial project for new tenants. Each
+installation uses a schema derived from the base schema and verified
+Server UUID. The service checks the stored Server binding before using
+the ledger. This option does not import SQLite ledgers.
+
+SQLite stores each Server ledger under the private Marketplace root, keyed by the UUID returned by Raft. The authenticated session retains that UUID and checks it against current userinfo before accessing a ledger. When an install is missing or revoked, Raft denies login or current userinfo and the app denies data access. Single-server mode uses its own serving configuration, ledger, and session storage.
 
 ## Verify before requesting review
 

@@ -21,7 +21,7 @@ from notification_worker import checked_worker, exec_notification_worker, schedu
 from publish_receipt import publish_outcome, release_event, signed_in_service
 from queue_provenance import GIT_COMMIT, ticket_number
 from release_plan import (
-    check_activation, attended_event, MountedCheckFailed, ReleaseLayout, ReleaseRejected, file_hash, release_lock, release_locked, run_release, verify_manifest,
+    schema_hold, committed_schema, check_activation, attended_event, MountedCheckFailed, ReleaseLayout, ReleaseRejected, file_hash, release_lock, release_locked, run_release, verify_manifest,
 )
 from release_slots import ReleaseSlots
 from stage_transfer import extract_transfer
@@ -192,7 +192,23 @@ def require_reconciled_attended_launches(receipt):
             raise attended_recovery_required(result.with_suffix(".activation"))
 
 
-def read_main_state(config, layout, commit, *, attempt=None):
+def check_schema_receipt(layout, receipt, *, slots=None, journal=None):
+    if schema_hold(layout).exists():
+        raise ValueError("Reconcile the pending migration before receipt reuse.")
+    if "upgrade" in receipt:
+        plan = receipt["upgrade"]
+        if slots is not None and slots.writer_fence is not None and journal and journal.is_file():
+            marker = json.loads(journal.read_text())
+            if any(marker.get(k) != receipt[k] for k in ("candidate", "base", "upgrade")):
+                raise ValueError("Reconcile the migration receipt with the original activation.")
+            directory = layout.releases / marker["candidate"]
+            if slots.writer_fence.confirm_open_owner(marker, directory, None) is True:
+                return
+        if committed_schema(layout.database) != (plan["identity"], plan["target"]):
+            raise ValueError("The current ledger no longer matches the migration receipt.")
+
+
+def read_main_state(config, layout, commit, *, attempt=None, slots=None):
     receipt = checked_main_receipt(config, commit, attempt)
     queue = receipt.parent.parent
     queue.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -200,6 +216,7 @@ def read_main_state(config, layout, commit, *, attempt=None):
         original = retry_origin(config, commit) if attempt is not None else None
         if receipt.is_file():
             outcome = json.loads(receipt.read_text(encoding="utf-8"))
+            check_schema_receipt(layout, outcome, slots=slots, journal=receipt.with_suffix(".activation"))
             require_reconciled_attended_receipt(receipt, outcome)
         else:
             require_reconciled_attended_launches(receipt)
@@ -235,6 +252,7 @@ def receive_checked_main(config, layout, commit, candidate, base, source, verify
                 result = json.loads(receipt.read_text(encoding="utf-8"))
                 if (result["commit"], result["candidate"], result["base"]) != (commit, candidate, base):
                     raise ReleaseRejected("The stored result belongs to different release inputs.")
+                check_schema_receipt(layout, result, slots=slots, journal=journal)
                 require_reconciled_attended_receipt(receipt, result)
                 return result
             require_reconciled_attended_launches(receipt)
@@ -279,7 +297,9 @@ def receive_checked_main(config, layout, commit, candidate, base, source, verify
                     result = run_release(layout, artifact, job, restart, healthy, journal,
                                          require_review=False, slots=slots, preflight=preflight)
             except ReleaseRejected as error:
-                if saved:
+                # The first attempt can create migration intent inside release_locked.
+                # A rejection receipt would hide that journal on every subsequent retry.
+                if saved or (journal.is_file() and "upgrade" in json.loads(journal.read_text(encoding="utf-8"))):
                     raise
                 result = {"ticket": ticket, "candidate": candidate, "status": "rejected",
                           "reason_code": stage if error.code == "invalid_entry" else error.code,
@@ -314,9 +334,20 @@ def project_checked_main(config, layout, commit, activity_url, python, run, *, a
     return json.loads(launched.stdout)
 
 
+def wire_writer_fence(layout, slots, host, checked_main, update_installed):
+    # Deliberate dependency injection only. No CLI or config switch supplies host proof.
+    from writer_fence import WriterFence
+    if not checked_main or slots is None or update_installed or not slots.development_fix_forward:
+        raise ValueError("Install and verify the upgrade operator independently first.")
+    if not callable(getattr(host, "target_ready", None)):
+        raise ValueError("Partial coverage cannot authorize migration without a reviewed target.")
+    slots.writer_fence = WriterFence(layout, slots, host)
+
+
 def run_config(config, record, run=subprocess.run, *, checked_main=None, candidate=None, base=None,
                activity_url=None, read_state=False, source=None, restore_selected_slot=False,
-               attempt=None, preflight=None, decision_answer=None, report=None, update_installed=False):
+               attempt=None, preflight=None, decision_answer=None, report=None, update_installed=False,
+               writer_host=None):
     require_operator(config)
     layout = deployment_layout(config)
     python = config.get("python", sys.executable)
@@ -325,7 +356,12 @@ def run_config(config, record, run=subprocess.run, *, checked_main=None, candida
             ReleaseSlots(config["slots"], layout.database, run=run).restore_selected(layout)
         return None
     if read_state:
-        return read_main_state(config, layout, checked_main, attempt=attempt)
+        slots = None
+        if writer_host is not None:
+            slots = ReleaseSlots(config["slots"], layout.database, run=run)
+            wire_writer_fence(layout, slots, writer_host, checked_main, update_installed)
+            slots.writer_fence.separate_sender = "notification_worker" in config
+        return read_main_state(config, layout, checked_main, attempt=attempt, slots=slots)
     if activity_url is not None:
         return project_checked_main(config, layout, checked_main, activity_url, python, run, attempt=attempt)
     if "notification_worker" in config and "release_observation_worker" in config:
@@ -341,6 +377,9 @@ def run_config(config, record, run=subprocess.run, *, checked_main=None, candida
             raise ValueError("An attended Edit answer grant requires the exact fresh two-slot release.")
         slot_options = {"decision_answer": decision_answer, "claim_records": Path(config["ci_state"]) / "hosted-deployments"}
     slots = ReleaseSlots(config["slots"], layout.database, run=run, **slot_options) if "slots" in config else None
+    if writer_host is not None:
+        wire_writer_fence(layout, slots, writer_host, checked_main, update_installed)
+        slots.writer_fence.separate_sender = "notification_worker" in config
     package, pin = config["checks_package"], config["checks_manifest"]
     verify = fixture_verifier(package, pin, python, config["suites"])
     restart = service_restart(config["unit"], run)
@@ -348,6 +387,8 @@ def run_config(config, record, run=subprocess.run, *, checked_main=None, candida
                                slots=slots)
 
     def bind_health(enabled):
+        if enabled and writer_host is not None:
+            raise ValueError("Cannot combine pending operator replacement and fenced recovery.")
         healthy, installed = mounted, None
         if enabled:
             from installed_update import InstalledUpdate
@@ -364,6 +405,14 @@ def run_config(config, record, run=subprocess.run, *, checked_main=None, candida
             worker_restart = service_restart(worker["unit"], run)
             healthy = checked_worker(healthy, worker["unit"], worker["status"], worker["scope_config"], worker_restart,
                                      schedule=schedule, run=run)
+        if writer_host is not None:
+            # checked_worker may start a scheduled tick. During a fenced migration
+            # use private mounted probes and require paused-sender proof at reopen.
+            normal = healthy
+            def healthy(expected):
+                if slots.writer_fence.closed is not None:
+                    return mounted(expected)
+                return normal(expected)
         return healthy, installed
 
     if checked_main is not None:
@@ -398,6 +447,7 @@ def main():
     action.add_argument("--restore-selected-slot", action="store_true", help="Start the configured pinned slot at boot.")
     action.add_argument("--run-notification-worker", nargs=2, metavar=("SCOPE_CONFIG", "STATUS"), type=Path,
                         help="Run enrolled notifications from the selected release and operator interpreter.")
+    parser.add_argument("--writer-generation", help="Literal approved digest for this queued managed action.")
     args = parser.parse_args()
     if args.notification_worker_pin is not None and not args.run_notification_worker:
         parser.error("Use --notification-worker-pin with --run-notification-worker.")
@@ -417,8 +467,13 @@ def main():
         parser.error("Read or project a saved outcome without a new transfer.")
     try:
         config = read_operator_config(args.config)
+        require_operator(config)
+        if (args.run_notification_worker or args.restore_selected_slot
+                or ("slots" in config and not (args.read_state or args.activity_url))):
+            from managed_start import preflight, require_generation
+            require_generation(config["slots"], args.writer_generation)
+            preflight(Path(config["ledger"]).resolve(strict=True), args.writer_generation)
         if args.run_notification_worker:
-            require_operator(config)
             exec_notification_worker(config, deployment_layout(config), *args.run_notification_worker,
                                      worker_pin=args.notification_worker_pin)
             return 0

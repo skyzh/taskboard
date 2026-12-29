@@ -961,21 +961,23 @@ An explicit origin ticket key saves an Originated from row in the creation trans
 
 ### Retry ordinary ticket creation
 
-After the [0025 upgrade](operators/DATABASE-MIGRATIONS.md#ticket-creation-receipts),
-choose a new key before the first attempt. Supply it as `request_key` in
-the signed action or POST, or use the CLI.
+For a shared CLI creation, choose a local action ID before sending.
 
 ```sh
 tasks --shared add 'Verify the report' --project T --step 'Compare the totals' --request-key report-check-42
 ```
 
-Use 1–100 letters (A–Z or a–z), digits, hyphens or underscores. If the reply
-is lost, repeat the same fields and key as the same signed creator. The two
-routes share the original ticket key and receipt. Permissions are checked
-again. Reusing a key with different ticket data, including a different project,
-returns a conflict. If the ticket moved, check the original reference before
-continuing. Use a fresh key for each intentional second ticket. Omission
-keeps the original behavior of creating a ticket on every successful request.
+The CLI records the action under `$XDG_STATE_HOME/taskboard/create-actions`
+(default `~/.local/state/taskboard/create-actions`). Repeating it with the same
+board, actor and fields shows the previously confirmed ticket number. Changed
+fields are rejected. If the outcome is unknown, the CLI stops without sending
+again. Check recent tickets and Activity before deciding whether to start a
+new action. Another machine, a different state directory or an old server
+receipt cannot recover that local record.
+
+Use a new ID or omit the flag to create another ticket intentionally.
+Neither the signed action nor browser POST accepts `request_key` for ticket
+creation. Other commands keep their own retry rules.
 
 ### Manage relationships from signed clients
 

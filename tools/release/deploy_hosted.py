@@ -92,8 +92,10 @@ def save_running_release(layout, evidence, outcome):
 def deploy_once(config, *, tip=git_main_tip, read=read_github, fetch=fetch_commit, operate=run_config,
                 retry_commit=None, attempt=None, reuse_public_proof=False, trust_protected_merge=False,
                 decision_answer=None, newest_checked_main=False, stage_report=False, report=None,
-                config_path=None):
+                config_path=None, writer_host=None):
     require_operator(config)
+    if writer_host is not None:
+        operate = partial(operate, writer_host=writer_host)
     if (retry_commit is None) != (attempt is None) or (attempt is not None and (
         GIT_COMMIT.fullmatch(retry_commit) is None or RETRY_ATTEMPT.fullmatch(attempt) is None
     )):
@@ -403,6 +405,7 @@ def main(argv=None):
                         help="Private exact one-use grant for an attended Edit answer startup.")
     parser.add_argument("--stage-report", action="store_true", help="Build the checked tip for manifest review only.")
     parser.add_argument("--report-launch-grant", type=Path, help="Private one-use Reports launch approval.")
+    parser.add_argument("--writer-generation", help="Pin the approved generation before queuing a slot start.")
     args = parser.parse_args(argv)
     try:
         launch = ({"decision_answer": DecisionAnswerLaunch.read(args.decision_answer_launch_grant)}
@@ -412,6 +415,11 @@ def main(argv=None):
         if args.report_launch_grant:
             launch["report"] = ReportLaunch.read(args.report_launch_grant)
         config = read_operator_config(args.config)
+        if "slots" in config:
+            from managed_start import preflight, require_generation
+            require_operator(config)
+            require_generation(config["slots"], args.writer_generation)
+            preflight(Path(config["ledger"]).resolve(strict=True), args.writer_generation)
         if config.get("release_observations") or "deployment_trial" in config:
             launch["config_path"] = args.config
         outcome = deploy_once(config, retry_commit=args.retry_commit,

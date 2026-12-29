@@ -1,37 +1,24 @@
 """Check pause accounting against direct app receipts and real signed fixture work."""
 
-from contextlib import closing, redirect_stdout
+from contextlib import closing, contextmanager, redirect_stdout
 from datetime import datetime
 from io import StringIO
 import json
+import os
 from unittest.mock import Mock, patch
 
 from taskboard_server.managed_ready import ManagedReadySender, SenderScope, initialize
 from taskboard_server.managed_ready_operator import locked_state, main as operator
 from taskboard_server.ready_wake import launch_ready_wake
+from taskboard_server.sender_journal import Journal, scope_key
 import tasks_app_wake_activity as activity
-from tasks_storage import read
+from tasks_storage import postgres_board_identity, read, write
 from tasks_wake_subscriptions import OWNED_READY
 from test_tasks_idle_offer import SignedBoard
 import test_tasks_service as service
 
 
 class AppWakeActivityTest(service.BackendTestCase):
-    sqlite_only = {
-        "test_three_unique_confirmations_pause_across_restart_and_native_signed_start_resumes":
-            "Restarts the local managed sender and invokes its SQLite ledger status command.",
-        "test_operator_resume_requires_current_scoped_binding":
-            "Invokes the managed sender operator's SQLite-only status and resume commands.",
-        "test_multi_item_batch_counts_once_after_restart_and_pauses_next_send":
-            "Restarts the local managed sender with a journal bound to the SQLite ledger file.",
-        "test_signed_start_before_first_acceptance_audit_excludes_late_batch_settlement":
-            "Reopens the local managed sender's journal bound to the SQLite ledger file.",
-        "test_same_second_confirmation_before_signed_start_stays_excluded_after_restart":
-            "Reopens the local managed sender's journal bound to the SQLite ledger file.",
-        "test_legacy_whole_second_acceptance_does_not_cross_same_second_recovery":
-            "Edits the historical local sender journal and reopens it against the bound SQLite ledger file.",
-    }
-
     def setUp(self):
         self.fixture = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(self.fixture.doCleanups)
@@ -49,12 +36,29 @@ class AppWakeActivityTest(service.BackendTestCase):
         self.avery.invoke("set-wake-subscription", {
             "project": "T", "event_type": OWNED_READY, "enabled": "true",
         }, write=True)
-        if not self.postgres_dsn:
-            self.ledger = self.fixture.database.resolve()
-            self.state = self.fixture.scratch / "managed-app-wake.sqlite"
-            self.scope = SenderScope(self.ledger, self.recipient.identity, "fixture-app")
-            with closing(self.fixture.connect()) as db:
+        # In PostgreSQL mode the ledger label binds the sender without creating a local file.
+        self.ledger = self.fixture.scratch / "postgres-board" if self.postgres_dsn else self.fixture.database.resolve()
+        self.scope = SenderScope(self.ledger, self.recipient.identity, "fixture-app")
+        self.state = self.fixture.scratch / "managed-app-wake.sqlite"
+        with closing(self.fixture.connect()) as db:
+            if self.postgres_dsn:
+                self.scope = SenderScope(postgres_board_identity(db), self.recipient.identity, "fixture-app")
+                _, board, server, recipient, _, _ = self.scope.binding(db)
+                self.key = scope_key(dict(board=board, server=server, recipient=recipient), self.scope.project)
+                initialize(Journal(db, self.key), db, self.scope, sampled=True)
+            else:
                 initialize(self.state, db, self.scope, sampled=True)
+
+    @contextmanager
+    def sender_state(self):
+        with closing(self.fixture.connect()) as db:
+            if self.postgres_dsn:
+                yield db, Journal(db, self.key)
+                self.assertFalse(self.state.exists())
+                self.assertFalse(self.ledger.exists())
+            else:
+                with locked_state(self.state, self.ledger) as state:
+                    yield db, state
 
     def observation_at(self):
         self.microseconds += 1
@@ -78,12 +82,20 @@ class AppWakeActivityTest(service.BackendTestCase):
     def start(self, owner, ticket):
         owner.invoke("advance-task", {"id": ticket, "transition": "start", "note": "Verify the fixture."}, write=True)
 
-    def call_operator(self, command, app="fixture-app"):
+    def assert_operator(self, command, expected, app="fixture-app"):
         identity = self.recipient.identity
-        with redirect_stdout(StringIO()) as output:
-            status = operator(["--db", str(self.ledger), "--state", str(self.state), "--server-id", identity.server_id,
+        if self.postgres_dsn:
+            plan = self.fixture.scratch / "sender-plan"
+            plan.write_text(json.dumps({"ledger": "postgres", "server": identity.server_id}))
+            plan.chmod(0o600)
+            args = ["--postgres-plan", str(plan), "--shared-journal"]
+        else:
+            args = ["--db", str(self.ledger), "--state", str(self.state)]
+        with redirect_stdout(StringIO()) as output, patch.dict(os.environ, TASKS_POSTGRES_DSN=self.fixture.postgres_dsn or ""):
+            status = operator([*args, "--server-id", identity.server_id,
                                "--recipient-id", identity.subject, "--client-id", app, command])
-        return status, json.loads(output.getvalue())
+        result = (1, {"status": "managed_sender_failed"}) if expected is None else (0, expected)
+        self.assertEqual((status, json.loads(output.getvalue())), result)
 
     def test_three_unique_confirmations_pause_across_restart_and_native_signed_start_resumes(self):
         first, second, third, fourth = [self.add(self.avery) for _ in range(4)]
@@ -106,12 +118,12 @@ class AppWakeActivityTest(service.BackendTestCase):
         self.assertEqual(self.send(third, accepted), "accepted")
         paused = {"paused": True, "reason": activity.PAUSED_REASON, "accepted_count": 3, "paused_at": self.now,
                   "latest_recovery_at": None, "recovery_kind": None}
-        self.assertEqual(self.call_operator("delivery-status"), (0, paused))
+        self.assert_operator("delivery-status", paused)
 
         grant, idle = Mock(), Mock(status="idle")
         idle.eligible.return_value = True
         for _ in range(2):
-            with closing(self.fixture.connect()) as db, locked_state(self.state, self.ledger) as state:
+            with self.sender_state() as (db, state):
                 sender = ManagedReadySender(db, state, self.scope, grant, idle_gate=idle, sampled=True,
                                             clock=lambda: datetime.fromisoformat(self.now).timestamp())
                 self.assertEqual(sender.tick(), ("delivery_paused", None))
@@ -140,12 +152,12 @@ class AppWakeActivityTest(service.BackendTestCase):
         sources = [self.add(self.avery) for _ in range(3)]
         for source in sources:
             self.assertEqual(self.send(source, accepted), "accepted")
-        self.assertEqual(self.call_operator("resume-delivery", app="wrong-app"), (1, {"status": "managed_sender_failed"}))
+        self.assert_operator("resume-delivery", None, app="wrong-app")
         self.assertTrue(self.status()["paused"])
-        self.assertEqual(self.call_operator("resume-delivery"), (0, {
+        self.assert_operator("resume-delivery", {
             "paused": False, "reason": None, "accepted_count": 0, "paused_at": None,
             "latest_recovery_at": self.now, "recovery_kind": "operator_resume",
-        }))
+        })
         self.assertEqual(self.send(sources[0], accepted), "already_accepted")
         self.assertEqual(self.status()["accepted_count"], 0)
 
@@ -185,14 +197,14 @@ class AppWakeActivityTest(service.BackendTestCase):
             return ManagedReadySender(db, state, self.scope, grant, idle_gate=idle, sampled=True, inbox_batches=True,
                                       clock=lambda: datetime.fromisoformat(self.now).timestamp())
 
-        with closing(self.fixture.connect()) as db, locked_state(self.state, self.ledger) as state:
+        with self.sender_state() as (db, state):
             sender = make_sender(db, state)
             with (patch.object(sender.inbox_batch, "_settle", side_effect=OSError("Fixture restart before recording.")),
                   self.assertRaises(OSError)):
                 sender.tick()
         self.assertEqual(self.status()["accepted_count"], 2)
         waiting = self.add(self.avery)
-        with closing(self.fixture.connect()) as db, locked_state(self.state, self.ledger) as state:
+        with self.sender_state() as (db, state):
             sender = make_sender(db, state)
             outcome, key = sender.tick()
             self.assertEqual(outcome, "accepted")
@@ -218,17 +230,22 @@ class AppWakeActivityTest(service.BackendTestCase):
             return ManagedReadySender(db, state, self.scope, grant, idle_gate=idle, sampled=True, inbox_batches=True,
                                       clock=lambda: datetime.fromisoformat(self.now).timestamp())
 
-        with closing(self.fixture.connect()) as db, locked_state(self.state, self.ledger) as state:
+        with self.sender_state() as (db, state):
             sender = make_sender(db, state)
             with (patch.object(sender.inbox_batch, "_settle", side_effect=OSError("Fixture restart before recording.")),
                   self.assertRaises(OSError)):
                 sender.tick()
-            accepted_at = state.execute("SELECT accepted_at FROM inbox_batch WHERE singleton = 1").fetchone()[0]
+            accepted_at = (state.pending()["accepted_at"] if self.postgres_dsn else
+                           state.execute("SELECT accepted_at FROM inbox_batch WHERE singleton = 1").fetchone()[0])
             self.assertEqual(accepted_at, "2030-04-01T19:00:00.000001Z")
             if legacy:
                 accepted_at = self.now
-                with state:
-                    state.execute("UPDATE inbox_batch SET accepted_at = ?", (accepted_at,))
+                if self.postgres_dsn:
+                    with write(db):
+                        state._update(dict(state._get(), accepted_at=accepted_at))
+                else:
+                    with state:
+                        state.execute("UPDATE inbox_batch SET accepted_at = ?", (accepted_at,))
 
         if not same_second:
             self.now = "2030-04-01T19:01:00Z"
@@ -236,7 +253,7 @@ class AppWakeActivityTest(service.BackendTestCase):
         boundary = self.fixture.task_event(self.avery.client, members[0]["task"])["at"]
         self.assertEqual(boundary, self.now)
         self.now = "2030-04-01T19:02:00Z"
-        with closing(self.fixture.connect()) as db, locked_state(self.state, self.ledger) as state:
+        with self.sender_state() as (db, state):
             self.assertEqual(make_sender(db, state).tick()[0], "accepted")
             accepted = db.execute(
                 "SELECT at FROM audit_events WHERE operation = 'accept-app-wake' AND actor = ?", (self.owner,),

@@ -1,10 +1,9 @@
 """Check new exact waits against current direct and peer dependencies."""
 
 from argparse import Namespace
-from contextlib import closing
-import sqlite3
 import unittest
 
+from selected_storage import empty_database, prepared_postgres, snapshot
 from taskboard_server.migrations.settings import CREATE_SETTINGS
 import tasks_core as ledger
 import tasks_peer_asks as peer_asks
@@ -16,9 +15,11 @@ import tasks_storage as storage
 
 class WaitCycleTest(unittest.TestCase):
     def setUp(self):
-        self.db = self.enterContext(closing(sqlite3.connect(":memory:")))
-        self.db.row_factory = sqlite3.Row
-        with self.db:
+        if getattr(self, "postgres_dsn", None):
+            _, self.db = prepared_postgres(self, "https://example.test/tasks")
+            return
+        self.db = empty_database(self, foreign_keys=False)
+        with storage.write(self.db):
             self.db.execute(CREATE_SETTINGS)
             prepare_ledger(self.db, "https://example.test/tasks", None, initial_project=("T", "Fixture tasks"))
 
@@ -54,12 +55,12 @@ class WaitCycleTest(unittest.TestCase):
         self.advance(target, blocked_by=self.key(origin))
 
         self.assertEqual(self.saved(named)[1]["prerequisite_ticket"], target)
-        before = self.db.serialize()
+        before = snapshot(self.db)
         with self.assertRaises(ledger.DependencyCycle) as blocked:
             self.advance(origin, blocked_by=self.key(direct))
         self.assertEqual(blocked.exception.path, (origin, direct, named, target, origin))
         self.assertEqual(str(blocked.exception), "That would create a dependency cycle.")
-        self.assertEqual(self.db.serialize(), before)
+        self.assertEqual(snapshot(self.db), before)
 
     def test_exact_current_peer_request_edge_counts_but_superseded_wait_does_not(self):
         origin, source = (self.add() for _ in range(2))
@@ -92,7 +93,7 @@ class WaitCycleTest(unittest.TestCase):
     def test_named_and_peer_create_reject_cycle_before_opening_peer_work(self):
         source, target = (self.add() for _ in range(2))
         self.advance(target, blocked_by=self.key(source))
-        before = self.db.serialize()
+        before = snapshot(self.db)
         for proposed in (
             lambda: self.advance(source, on="Blake", peer_recipient="Blake", prerequisite_ticket=self.key(target)),
             lambda: self.ask(source, prerequisite_ticket=self.key(target)),
@@ -100,7 +101,7 @@ class WaitCycleTest(unittest.TestCase):
             with self.assertRaises(ledger.DependencyCycle) as blocked:
                 proposed()
             self.assertEqual(blocked.exception.path, (source, target, source))
-            self.assertEqual(self.db.serialize(), before)
+            self.assertEqual(snapshot(self.db), before)
         self.assertIsNone(peer_asks.current_wait(self.db, ledger.get_task(self.db, source)))
 
     def test_peer_refresh_persists_exact_typed_wait_and_keeps_unrelated_actor_waits_independent(self):

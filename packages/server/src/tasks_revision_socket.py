@@ -34,7 +34,7 @@ def register_revision_socket(app, origin, authorize, read_revision):
 
 
 def serve_revision_socket(app, listener, *, witness=None, runtime_stage_probe=None, jobs=None, check_policy=None,
-                          retained_worker_validated=None):
+                          private_worker=None, retained_worker_validated=None):
     socket_fd = listener.detach()
 
     class Application(BaseApplication):
@@ -47,13 +47,15 @@ def serve_revision_socket(app, listener, *, witness=None, runtime_stage_probe=No
             if witness is not None:
                 self.cfg.set("when_ready", witness.begin)
                 self.cfg.set("on_exit", witness.end)
-            if check_policy is not None or runtime_stage_probe is not None or jobs:
+            if private_worker or check_policy is not None or runtime_stage_probe is not None or jobs or "postgres_worker" in app.extensions:
                 self.cfg.set("post_worker_init", self.start_worker)
                 self.cfg.set("worker_exit", self.stop_worker)
 
         @staticmethod
         def start_worker(worker):
             # Recheck retained policy and stores after every fork, before jobs or request acceptance.
+            if "postgres_worker" in app.extensions:
+                app.extensions["postgres_worker"]()
             if check_policy is not None:
                 check_policy()
                 if retained_worker_validated is not None:
@@ -63,9 +65,12 @@ def serve_revision_socket(app, listener, *, witness=None, runtime_stage_probe=No
                 not getattr(runtime_stage_probe, "first_worker_only", False) or worker.age == 1
             ):
                 runtime_stage_probe.arm(app.logger)
-            if jobs:
-                worker.board_jobs = ExitStack()
-                worker.board_jobs.enter_context(jobs.running())
+            with ExitStack() as resources:
+                if private_worker:
+                    resources.enter_context(private_worker())
+                if jobs:
+                    resources.enter_context(jobs.running())
+                worker.board_jobs = resources.pop_all()
 
         @staticmethod
         def stop_worker(server, worker):
@@ -73,6 +78,8 @@ def serve_revision_socket(app, listener, *, witness=None, runtime_stage_probe=No
                 worker.board_jobs.close()
             if runtime_stage_probe is not None:
                 runtime_stage_probe.stop()
+            if "postgres_stop" in app.extensions:
+                app.extensions["postgres_stop"]()
 
         def load(self):
             return app

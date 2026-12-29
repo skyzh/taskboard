@@ -655,6 +655,17 @@ uv run --frozen --extra postgres ./tasks --postgres serve --port 8765
 
 Use one board per PostgreSQL database or schema. Keep the gateway URL and the board's configured identity provider. Raft and OpenID Connect sign-in use their usual settings, including their independent session directories. Select the Raft or OIDC options above for the board's identity policy. Include both `--extra postgres` and `--extra oidc` when starting an OIDC board. Lakebase uses the same PostgreSQL path with the operator's connection and TLS settings. The board stores task data and revisions in durable tables so a replacement connection after an idle period can resume polling.
 
+For a short local preview of a trusted initialized PostgreSQL board, use
+`./tasks --postgres serve --local-readonly` on loopback. Every request
+uses the same exported read-only snapshot. Stop the preview promptly so
+PostgreSQL can reclaim old row versions. Restart to see newer commits.
+SQLite preview continues to use a private copy. Neither preview runs jobs.
+
+Both backends support the opt-in fixed-server runtime and Reports samples.
+The existing `sqlite_begin` label measures transaction entry on either
+backend. For PostgreSQL the Reports open clock includes pool acquisition
+and prepared reads include row conversion in execution time.
+
 For a migration, create a closed SQLite backup snapshot and select an empty PostgreSQL target. The following command copies tasks, events and their linked records. It reports the imported counts and preserves the source. It does not run during service startup.
 
 ```sh
@@ -697,7 +708,9 @@ The pool checks each connection before lending it to a request. Connection attem
 
 Database-dependent requests return HTTP 503 during an outage. If a connection breaks during a write, the service can return `POSTGRES_WRITE_OUTCOME_UNKNOWN`. It does not replay the write. Read the saved ticket or exact receipt before deciding whether to submit it again.
 
-Run `register-project`, `oidc-member`, `release-event`, or `recurring-tick` with `--postgres` to administer an initialized PostgreSQL board. See the [backend coverage](BACKEND-COVERAGE.md) for verified workflows and supported configurations. For normal task work, connect the CLI to the running board through verified Raft or approved HTTPS sign-in. PostgreSQL serving uses HTTP polling and the same HTTPS gateway. Marketplace, the local-file watcher, GitHub fetch and the SQLite Pi backup and rollback scripts use their existing storage paths. Back up a PostgreSQL board through its database operator.
+Use [job placement](JOB-PLACEMENT.md) to run scheduling, delivery and Stats in the server or split PostgreSQL jobs between server and watcher. Keep all SQLite jobs in the server process. A separate service must use the same board identity and confirmed enrollment.
+
+Run `bind-owner`, `import-assignee`, `source-event`, `register-project`, `oidc-member`, `release-event`, or `recurring-tick` with `--postgres` to administer an initialized PostgreSQL board. See the [backend coverage](BACKEND-COVERAGE.md) for verified workflows and supported configurations. For normal task work, connect the CLI to the running board through verified Raft or approved HTTPS sign-in. Both databases support configured GitHub reads and HTTP polling. Add the websocket extra and use `--portal-reader --websocket-revisions` for revision-only updates. The worker opens its PostgreSQL pool after fork and returns each lease before waiting for another frame. Keep portal authentication and the origin check enabled. See [Marketplace](MARKETPLACE.md) for tenant setup. Back up a PostgreSQL board through its database operator.
 
 ### Revert a board with goal tickets
 
@@ -1062,7 +1075,11 @@ Taskboard.
 
 ##### Run the SQLite deferral timer
 
-Downstream operators can [choose the server or one watcher for each board job](JOB-PLACEMENT.md).
+With a [job plan](JOB-PLACEMENT.md), keep every SQLite job in the serving
+process. PostgreSQL can place each job in the server or a separate watcher.
+After a database restart, check one running owner per job and a new completed
+scheduler receipt. A standby must acquire the job locks again before it works.
+Reconcile pending delivery receipts before resending anything.
 
 For a board-wide SQLite sender, [run scheduled work with delivery](../../tools/release/README.md#run-scheduled-work-with-delivery).
 Use the separate timer below only for a legacy installation or rollback.
@@ -1586,14 +1603,14 @@ Use the same project roster and runtime enrollments as the serving board.
 Keep credential custody with the board operator, for example in a separate
 owner-readable EnvironmentFile loaded only by the recurring service.
 
-The SQLite operator needs no new settings. Both hosts use the persistent
-`.taskboard-stats` directory beside the ledger (mode 0700), independent of
-the active release. The service account must be able to create it. Preserve
-its `directory-scans.sqlite` across rotation and rollback. The PostgreSQL
-operator runs alone and retains its existing behavior unless an absolute
-private `TASKS_RUNTIME_SCAN_DIR` is configured for claims.
+From revision 0029, both databases persist scan claims in the board.
+Stop existing collectors and [import previous claims](operators/DATABASE-MIGRATIONS.md#move-worker-state-to-shared-storage)
+before starting the upgraded workers. Keep the original file. SQLite still reads
+assignment plans from the private `.taskboard-stats` directory beside the ledger.
+A PostgreSQL sender reads plans from an absolute private `TASKS_RUNTIME_SCAN_DIR`.
+A standalone PostgreSQL collector can claim a minute without a local directory.
 
-With claims enabled, the collector commits the latest UTC minute for its
+The collector commits the latest UTC minute for its
 server before contacting Raft. A restart or handoff reports `already_claimed`
 for a consumed minute. Never clear claims to retry a failed or ambiguous
 read. Drain older binaries before switching and keep them stopped through

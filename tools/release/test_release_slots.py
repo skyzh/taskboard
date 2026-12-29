@@ -145,6 +145,158 @@ class ReleaseSlotsTest(unittest.TestCase):
             self.layout, self.artifact, self.entry, restart, smoke or self.smoke, self.journal, slots=self.slots,
         )
 
+    def migration_fixture(self):
+        # Earlier migration-only rehearsal uses a simulated manager without a managed process.
+        self.enterContext(patch("managed_start.require_enrollment"))
+        with closing(sqlite3.connect(self.layout.database)) as db, db:
+            db.execute("CREATE TABLE taskboard_schema_revision(version_num TEXT)")
+            db.execute("INSERT INTO taskboard_schema_revision VALUES ('old')")
+        for name in ("tools/checkout.py", "tools/migrate_database.py"):
+            path = self.artifact / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("# fixture")
+            with (self.artifact / "SHA256SUMS").open("a") as manifest:
+                manifest.write(f"{file_hash(path)}  {name}\n")
+        self.digest = file_hash(self.artifact / "SHA256SUMS")
+        self.candidate = self.layout.releases / self.digest
+        for item in (self.entry, self.entry["review"], self.entry["checks"][0]):
+            item["candidate"] = self.digest
+        self.slots.development_fix_forward = True
+        self.slots.writer_fence = Mock()
+        for method in ("rehearse", "require_exclusive", "verify_backup", "reconcile_and_open", "eligible", "closed_probe", "resume"):
+            getattr(self.slots.writer_fence, method).return_value = True
+        self.slots.writer_fence.exclude.return_value = {}
+        self.upgrades = 0
+
+        def staged(slots, directory, *args, env=None):
+            if args == ("head",):
+                return {"head": "new"}
+            self.assertEqual(args, ("--db", self.layout.database, "--portal-reader", "--app-from", "old", "app-upgrade"))
+            self.assertEqual(self.slots.selected(), PRIOR_PORT)
+            self.assertFalse(any(event[0] == "start" for event in self.events))
+            slots.writer_fence.verify_backup.assert_called()
+            slots.writer_fence.require_exclusive.assert_called()
+            self.upgrades += 1
+            with closing(sqlite3.connect(self.layout.database)) as db, db:
+                db.execute("UPDATE taskboard_schema_revision SET version_num='new'")
+            raise RuntimeError("lost commit acknowledgement")
+
+        stub = patch("release_plan.staged_schema", side_effect=staged)
+        self.addCleanup(stub.stop)
+        stub.start()
+
+    def test_outer_migration_rejection_keeps_journal_recoverable_without_config_hash(self):
+        self.migration_fixture()
+        root = self.journal.parent
+        config = {"queue": str(root / "queue"), "queue_ticket": "T-1149"}
+        commit = "a" * 40
+        archive = root / "fixture.tar"
+        stage_transfer(self.artifact, self.digest, archive)
+        receipt = checked_main_receipt(config, commit)
+        self.journal = receipt.with_suffix(".activation")
+        verify = Mock(return_value=[{"schema_version": 1, "status": "pass",
+                                    "manifest_sha256": self.digest, "checks": [{"status": "pass"}]}])
+
+        def submit():
+            with archive.open("rb") as source:
+                return receive_checked_main(config, self.layout, commit, self.digest, self.base, source,
+                                            verify, self.fail, self.smoke, slots=self.slots)
+
+        with patch("release_plan.activate_upgrade", side_effect=ReleaseRejected("after journal")):
+            with self.assertRaisesRegex(ReleaseRejected, "after journal"):
+                submit()
+        self.assertFalse(receipt.exists())
+        marker = json.loads(self.journal.read_bytes())
+        self.assertNotIn("operator_config_sha256", marker["execution"])
+        self.assertIn("upgrade", marker)
+        with self.assertRaisesRegex(RuntimeError, "writer exclusion"):
+            submit()
+        self.assertFalse(receipt.exists())
+        self.assertEqual(self.upgrades, 1)
+        runner = self.candidate / "tools/checkout.py"
+        original = runner.read_bytes()
+        runner.write_bytes(b"changed")
+        with self.assertRaises(ReleaseRejected):
+            submit()
+        self.assertFalse(receipt.exists())
+        self.assertEqual(self.slots.selected(), PRIOR_PORT)
+        runner.write_bytes(original)
+        result = submit()
+        self.assertEqual(result["status"], "released")
+        self.assertEqual(submit(), result)
+        self.assertEqual(self.upgrades, 1)
+        self.assertEqual(self.slots.selected(), CANDIDATE_PORT)
+
+    def test_committed_before_selection_resumes_forward_only(self):
+        self.migration_fixture()
+        with self.assertRaisesRegex(RuntimeError, "writer exclusion"):
+            self.release()
+        self.assertEqual(self.slots.selected(), PRIOR_PORT)
+        with self.assertRaisesRegex(ValueError, "migration journal"):
+            self.slots.restore_selected(self.layout)
+        self.slots.writer_fence.reconcile_and_open.assert_not_called()
+        result = self.release()
+        self.assertEqual(result["active"], self.digest)
+        self.assertEqual(self.upgrades, 1)
+        self.pair_check.assert_not_called()
+        self.assertEqual(self.slots.selected(), CANDIDATE_PORT)
+        self.slots.writer_fence.reconcile_and_open.assert_called_once()
+        from operator_deploy import check_schema_receipt
+        check_schema_receipt(self.layout, result)
+        with closing(sqlite3.connect(self.layout.database)) as db, db:
+            db.execute("UPDATE taskboard_schema_revision SET version_num='old'")
+        with self.assertRaisesRegex(ValueError, "no longer matches"):
+            check_schema_receipt(self.layout, result)
+
+    def test_exclusion_required_before_backup_or_upgrade(self):
+        self.migration_fixture()
+        self.slots.writer_fence = None
+        with self.assertRaisesRegex(ValueError, "exclusion"):
+            self.release()
+        self.assertFalse(self.journal.exists())
+        self.assertEqual(list(self.layout.backups.iterdir()), [])
+        self.assertEqual(self.upgrades, 0)
+
+    def test_exclusion_lost_before_commit(self):
+        self.migration_fixture()
+        self.slots.writer_fence.require_exclusive.side_effect = [True, RuntimeError("queued writer")]
+        with self.assertRaises(RuntimeError):
+            self.release()
+        self.assertEqual(self.upgrades, 0)
+        self.assertEqual(self.slots.selected(), PRIOR_PORT)
+        self.slots.writer_fence.reconcile_and_open.assert_not_called()
+
+    def test_unexpected_committed_revision_blocks_recovery(self):
+        self.migration_fixture()
+        with self.assertRaises(RuntimeError):
+            self.release()
+        with closing(sqlite3.connect(self.layout.database)) as db, db:
+            db.execute("UPDATE taskboard_schema_revision SET version_num='unknown'")
+        with self.assertRaises(RuntimeError):
+            self.release()
+        self.assertEqual(self.upgrades, 1)
+        self.assertEqual(self.slots.selected(), PRIOR_PORT)
+        self.slots.writer_fence.reconcile_and_open.assert_not_called()
+
+    def test_unverified_rehearsal_stops_before_exclusion(self):
+        self.migration_fixture()
+        self.slots.writer_fence.rehearse.return_value = False
+        with self.assertRaisesRegex(ValueError, "confirm"):
+            self.release()
+        self.slots.writer_fence.exclude.assert_not_called()
+        self.assertFalse(self.journal.exists())
+
+    def test_post_commit_launch_failure_stays_fenced(self):
+        self.migration_fixture()
+        with self.assertRaises(RuntimeError):
+            self.release()
+        with patch.object(self.slots.writer_fence, "closed_probe", side_effect=RuntimeError("probe failed")):
+            with self.assertRaises(RuntimeError):
+                self.release()
+        self.assertEqual(self.upgrades, 1)
+        self.assertEqual(self.slots.selected(), PRIOR_PORT)
+        self.slots.writer_fence.reconcile_and_open.assert_not_called()
+
     def test_mounted_branding_is_bound_to_each_selected_slot_including_rollback(self):
         package = self.layout.current.parent / "checks"
         pin = self.make_artifact(package, "checks")

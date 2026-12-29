@@ -1,10 +1,24 @@
 # Upgrade the Taskboard database
 
-By default, Taskboard runs the same ordered Alembic revisions when starting a SQLite or
-PostgreSQL server, preparing a PostgreSQL snapshot import, and applying an
-operator upgrade. Fresh setup runs the revisions and records the target
-revision before accepting requests. Use `taskboard-migrate` from the target
-release to check or apply those revisions ahead of startup.
+Ordinary shared SQLite and PostgreSQL startup applies the pending core
+Alembic chain under one backend transaction lock before serving. A failure
+stops startup. Check the committed revision before retrying. If the target
+is already recorded, startup validates it without replaying the revisions.
+The alternate Goal relationship store has no path into the main revision
+chain and keeps its existing compatibility checks.
+
+Stop other writers before upgrading. Database locks serialize migration
+participants only. Verify backup parity and rehearse recovery on a separate
+copy. Use the target service environment for each operation.
+
+- `check` and validate-only startup inspect the recognized revision.
+- The configured `app-upgrade` command applies the pending chain before
+  launching the service. An optional `--app-from REVISION` requires that
+  exact source under lock. Reserve `--app-from fresh` for an empty configured
+  installation. A portal without a TOML requires an existing ledger.
+- The explicit `upgrade` command keeps the intermediate operator steps
+  documented below. Use validation-only readers between these steps.
+- Snapshot imports and extension revisions have separate procedures.
 
 ## Require existing extension notification history
 
@@ -502,7 +516,7 @@ Repeat the same checks there before approving recovery.
 
 ### Sender audit history
 
-Automatic startup and validation retain 0019, 0020 and 0021. Fresh ledgers
+Validation retains 0019, 0020 and 0021. Fresh ledgers
 include both indexes. For existing ledgers, rehearse each step separately
 on a closed copy with a verified backup.
 
@@ -519,10 +533,79 @@ on a closed copy with a verified backup.
    fallback. A reader that predates 0022 support cannot open it. If either
    index fails validation, stop and preserve the ledger for recovery.
 
+### Move worker state to shared storage
+
+Fresh ledgers use `0029_secondary_stores`. Check that every reader understands
+0029 before starting any writer. Automatic startup applies the pending chain.
+For explicit upgrades, advance from 0028 once and verify the recorded revision.
+This step creates tables only. It never reads a local worker file.
+
+Keep the old and new workers stopped during import. Select each private source
+explicitly and retain the original. The offline Python entry point is
+`taskboard_server.worker_import.import_worker(db, path, kind, **binding)`.
+Use an idle connection to the upgraded board and an absolute path owned by the
+operator. A successful repeat returns zero. A conflicting source stops the import.
+
+| Kind | Binding | Verify before starting workers |
+| --- | --- | --- |
+| `scans` | None | Latest minute for every server |
+| `budget` | None | Both lanes, all original timestamps and the rolling allowance |
+| `goal` | `board_url`, `actor`, `project` | Handoff episode, last drain and cue outcomes |
+| `ready` | Original `ledger_path`, `board_url`, `owner` | Cursor, pending events and acknowledgments |
+| `merge` | Original `ledger_path`, `board_url` | Merge identities and receipts |
+| `sender` | Target `SenderScope` as `scope`, original `ledger_path` when moving hosts | Recipient, pilot pin, attempts, pending documents, backlog and accepted history |
+
+After moving an already upgraded board snapshot to PostgreSQL, call
+`taskboard_server.worker_import.rebind_sender(db, scope, original_ledger=...)`
+for each sender while all writers are stopped. Use the original ledger path
+and the target runtime's scope. Check that each sender opens with its original
+recipient, board, project, owner and application before allowing delivery.
+
+Import retiring sender projects before the board-wide handover. Resolve pending
+deliveries on their original scopes first. Use `--shared-outbox` for both Ready
+and merge commands after import. Set the same budget policy and connection
+provider for the deployment and Events readers before either makes a request.
+
+### Switch login sessions to a separate database
+
+Leave the private database settings unset to keep current file sessions.
+Stop every login service before switching. Keep the original provider settings
+and session directories. Configure exactly one target in the offline environment,
+outside board exports and backups, using the same engine as the board.
+
+* For SQLite, set `TASKS_PRIVATE_SESSION_DB` to an absolute path to a new
+  empty file owned by the service user with mode 0600 in a 0700 directory.
+* For PostgreSQL, supply `TASKS_PRIVATE_SESSION_DSN` for a dedicated private
+  database through the service secret manager. Use it across login replicas.
+
+From the checkout with the server dependencies installed, prepare the target.
+Repeat the second command for each existing provider file. Choose `raft`,
+`human` (long-lived Raft sessions), `marketplace` or `oidc` and its source directory.
+
+```sh
+PYTHONPATH=packages/server/src .venv/bin/python -m taskboard_server.private_runtime
+PYTHONPATH=packages/server/src .venv/bin/python -m taskboard_server.private_runtime \
+  --import-provider raft --directory "$TASKS_RAFT_SESSION_DIR"
+```
+
+Compare the imported counts with unexpired source rows. A repeat import of
+the same file returns zero and preserves revocations. Only then set the same
+private target on the serving processes. Startup checks the private schema
+and import records for configured files. It never imports sessions. Check
+login and logout across readers before restoring traffic. Keep the old files
+offline after cutover because they no longer receive revocations. Never put
+session values in reports or the board.
+
+### Remove obsolete ticket creation receipts
+
+The preceding revision `0028_drop_create_receipts` validates and drops only
+`ticket_create_receipts`. Historical imports validate the source layout
+and leave those rows behind. Check ticket IDs, Activity and requester review
+deadlines after upgrade and restart. A failed transaction preserves its starting revision. A committed drop cannot be reversed by a downgrade.
+
 ### Requester review deadlines
 
-Fresh ledgers use `0027_requester_reviews`. Existing 0026 ledgers retain
-their revision until an explicit upgrade. Stop writers and confirm both
+Revision `0027_requester_reviews` adds requester deadlines. Validation alone retains 0026. Stop writers and confirm both
 serving and fallback readers support 0027. Run the operator upgrade once
 from 0026, then verify the recorded revision with the schema check.
 
@@ -536,16 +619,14 @@ Compare pending request IDs and deadlines before and after the upgrade.
 At the deadline, verify that each pending request appears once in its
 sender’s signed Inbox. The ticket and any approval requirement remain
 unchanged. Restarting or rerunning the upgrade must keep the deadlines.
-A failed upgrade rolls back to 0026. After commit, use a compatible
+A failed step from 0026 rolls back to 0026. After commit, use a compatible
 fallback reader or follow the coordinated restore procedure.
 
 ### Summary owner lookup
 
-Revision `0026_summary_owner` adds a Summary lookup. Existing 0025 ledgers keep their
-revision on startup. An explicit upgrade from 0025 adds one SQLite partial
+Revision `0026_summary_owner` adds a Summary lookup. Validation alone retains 0025. An explicit upgrade from 0025 adds one SQLite partial
 index on task IDs for occurrence and completion logs. PostgreSQL advances
-the receipt without adding an index. Keyed ticket creation works on both
-revisions.
+the receipt without adding an index.
 
 Before upgrading, verify both readers and the fallback selector support
 0026. Rehearse on a restored copy and compare Summary results, writer lock
@@ -562,21 +643,15 @@ Check the receipt and index definition before resuming.
 
 ### Ticket creation receipts
 
-Revision `0025_ticket_creates` adds ticket creation receipts. Existing 0024 ledgers retain
-their revision on startup. Both unkeyed routes still work. Keyed creation
-returns a conflict until the explicit upgrade installs the receipt table.
-
-Before upgrading 0024, verify both readers and the installed fallback selector
-support 0025. Back up the ledger and rehearse the upgrade on a restored copy.
-Check the revision, [retry one keyed creation](../INTERFACE-PARITY.md#retry-ordinary-ticket-creation)
-on the other reader and confirm one ticket, one creation notice and the same
-receipt. Keep the receipt table with the ledger when switching readers or
-importing a snapshot. Do not restore an empty table over missing receipts.
+Revision `0025_ticket_creates` created a receipt table retained through 0027.
+Current servers reject creation keys even at these intermediate revisions.
+Use [local CLI action IDs](../INTERFACE-PARITY.md#retry-ordinary-ticket-creation)
+for new actions. Resolve outstanding attempts before switching clients.
 
 ### Request tags
 
 Revision `0024_request_tags` adds request tags. Existing 0022 and 0023 boards
-retain their revision on automatic startup and validation. They continue
+retain their revision during validation. They continue
 to accept untagged requests and reject explicit tag writes. An explicit
 upgrade from 0022 stops at 0023. Check that result before planning the
 separate upgrade from 0023 to 0024.
@@ -596,8 +671,7 @@ recovery procedure. Do not change the revision marker by hand.
 
 ### Release history lookup
 
-Fresh ledgers include `0023_release_lookup`. Automatic startup and validation
-retain `0022_wake_audit`. An explicit upgrade from 0022 adopts the existing
+Fresh ledgers include `0023_release_lookup`. Validation alone retains `0022_wake_audit`. An explicit upgrade from 0022 adopts the existing
 nonunique `release_tasks_by_task` index on `release_tasks (task_id, batch_id)`
 or creates it if absent. A conflicting definition stops the upgrade.
 A ledger already at 0023 must have the exact index.
@@ -624,8 +698,8 @@ Goal work rows and confirm that deleting a source removes its watches. Verify
 a matching PostgreSQL import before switching stores.
 
 An unpatched 0019 server cannot reopen 0020. Install the bridge first. Its
-startup and upgrade keep an existing 0019 ledger on 0019. The forward
-build also preserves 0019 during automatic startup and validation. The original
+startup and upgrade keep an existing 0019 ledger on 0019. The current
+build preserves 0019 during validation only. The original
 0020 upgrade added release watches. Current upgrades follow the steps above. Fresh databases still
 use the migration head. Verify the serving bridge and 0019 stamp before
 approving the upgrade. Keep the upgrade out of ordinary rotation.
@@ -661,18 +735,23 @@ ticket still determines the queue entry.
 
 ## When the managed Pi release migrates
 
-The deployment timer selects an eligible protected `main` revision with passing
-checks, builds it, and runs compatibility checks against the selected release.
-The operator saves a SQLite backup before starting the candidate on the inactive
-slot. Candidate startup opens the shared ledger and applies its migration
-transaction before that slot can pass readiness. The serving slot remains
-selected while these checks run.
+Install migration-aware operator tooling before the first upgrade. The
+normal self-update runs after health checks, too late for this step.
+Managed releases with a pending revision stop until the host supplies
+verified writer exclusion. Blocking incoming requests alone still permits
+direct database writes.
 
-The operator moves the selector to the candidate only after it is ready, then
-checks the routed mount. If a migration fails, its transaction rolls back and
-the previous slot stays selected. If a later release check fails after a
-successful migration, the supported predecessor serves the upgraded ledger.
-Use the backup recovery procedure for a predecessor that cannot read that schema.
+The operator must rehearse a compatible recovery build, journal intent,
+drain slots, queued and direct writers and scheduled work, suppress restarts,
+and verify the backup before running the staged upgrade once. Managed
+workers validate the current head at startup and on replacement. Reconcile
+the selector, release pins, scheduled work and signed checks before reopening.
+
+After interruption, recover the original journal. Check ledger identity and
+committed revision even if the old port is selected. At target, recover
+forward without replay. A failed manifest check leaves recovery pending.
+Keep writers stopped if the state is ambiguous. Never restart an incompatible
+base or treat a selected port as proof of rollback.
 
 ## Goal work compatibility
 

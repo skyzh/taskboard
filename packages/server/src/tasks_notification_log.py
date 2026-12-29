@@ -1,9 +1,7 @@
 """Project-visible evidence for Taskboard's own outbound notices."""
 
-from contextlib import closing
 from datetime import datetime, timezone
 import re
-import sqlite3
 
 import tasks_audit as audit
 from tasks_merges import ACCEPTED_SQUASHES
@@ -314,11 +312,11 @@ def record_wake(db, payload):
     return event, True
 
 
-def publish_outbox(ledger_path, receipts):
-    """Copy sanitized sender observations into the same initialized SQLite board."""
+def publish_outbox(connection, receipts):
+    """Copy sanitized sender observations into the same initialized board."""
     from tasks_core import bump_revision, timestamp
 
-    with closing(tasks_storage.open_sqlite(ledger_path)) as db, tasks_storage.write(db):
+    with connection() as db, tasks_storage.write(db):
         if not tasks_storage.has_table(db, "notification_log"):
             raise ValueError("Start a Taskboard version with Project log against this ledger before publishing.")
         changed = 0
@@ -357,13 +355,12 @@ def publish_outbox(ledger_path, receipts):
         return {"status": "synced", "changed": changed}
 
 
-def publish_after_sender(result, ledger_path, receipts):
+def publish_after_sender(result, connection, receipts):
     try:
-        publication = publish_outbox(ledger_path, receipts)
-    except (OSError, ValueError, sqlite3.Error) as error:
-        # The sender has already committed its private receipt. A later normal
-        # queue check can publish it without another external send.
-        return {**result, "project_log": {"status": "deferred", "reason": str(error)}}
+        publication = publish_outbox(connection, receipts)
+    except Exception:
+        # A committed receipt survives publication failure. Do not expose private connection details.
+        publication = {"status": "deferred", "reason": "Board publication unavailable."}
     return {**result, "project_log": publication}
 
 
