@@ -114,6 +114,10 @@ def report_results(backend, discovered, expected, result, summary_path):
         f"failed {counts['failed']}, errors {counts['errors']}, skipped {len(result.skips)}, "
         f"expected failures {counts['expected']}, unexpected successes {counts['unexpected']}.",
     ]
+    if any(name.endswith(".test_legacy_next_and_paginated_list_against_project_service") for name in expected):
+        artifact = "configured" if os.environ.get("TASKS_TEST_LEGACY_CLI") else "unavailable. Public queue contract only"
+        lines.extend(["", f"Legacy CLI artifact replay {artifact}."])
+        print(lines[-1], flush=True)
     if result.skips:
         lines.extend(["", "Runtime skips", ""])
         lines.extend(f"- `{name}` — {reason}" for name, reason in result.skips)
@@ -168,9 +172,6 @@ def main():
     parser.add_argument("--require-no-skips", action="store_true", help="Require every selected test to run.")
     parser.add_argument("--durations", type=int, metavar="N", help="Report the N slowest tests on Python 3.12 or newer.")
     args = parser.parse_args()
-    if args.backend == "both":
-        print("Legacy CLI artifact replay " + ("configured" if os.environ.get("TASKS_TEST_LEGACY_CLI")
-                                               else "unavailable. Public queue contract only."), flush=True)
     if args.jobs < 1 or (args.jobs > 1 and args.backend == "sqlite"):
         parser.error("--jobs must be positive and parallel jobs require --backend postgres.")
     if args.shard is not None and args.backend != "postgres":

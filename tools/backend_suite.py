@@ -31,7 +31,7 @@ def collect(names):
     if not names:
         expected = {
             path.resolve() for top in ("packages", "tests")
-            for path in (ROOT / top).rglob("test_*.py")
+            for path in (ROOT / top).rglob("test*.py")
         }
         found = {Path(sys.modules[case.__module__].__file__).resolve() for case in cases}
         missing = sorted(str(path.relative_to(ROOT)) for path in expected - found)

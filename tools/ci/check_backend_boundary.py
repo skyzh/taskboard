@@ -33,10 +33,62 @@ def imports(tree):
     return names
 
 
+# Review the exact local file operation. These are separate client state,
+# read-only conversion inputs and fenced offline checks, never worker leases.
+LOCAL_FILES = {
+    "packages/cli/src/taskboard_cli/create_action.py": ("create", "sqlite3.connect(folder / 'actions.sqlite')"),
+    "packages/server/src/raft_sessions.py": ("import_legacy", "sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)"),
+    "packages/server/src/taskboard_server/worker_import.py": (
+        "import_worker", "sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)"),
+    "tools/release/release_storage.py": ("admitted_schema", "sqlite3.connect(database.as_uri() + '?mode=ro', uri=True)"),
+    "tools/release/writer_fence.py": ("fingerprint", "sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=0)"),
+}
+
+
+def local_file_call(path, tree):
+    if path in LOCAL_FILES:
+        function, expected = LOCAL_FILES[path]
+        for definition in ast.walk(tree):
+            if isinstance(definition, ast.FunctionDef) and definition.name == function:
+                for node in ast.walk(definition):
+                    if isinstance(node, ast.Call) and ast.unparse(node) == expected:
+                        return node
+
+
+def release_test_registered(path, workflow):
+    if not path.startswith("tools/release/"):
+        return False
+    name = re.escape(Path(path).stem)
+    # Match an explicit invocation, not a comment, file check or job title.
+    return any(re.search(rf"(?<![\w-]){name}(?:\.py)?(?![\w-])", line)
+               for line in workflow_commands(workflow))
+
+
+def workflow_commands(workflow):
+    block = None
+    for raw in workflow.splitlines():
+        line = raw.partition("#")[0].rstrip()
+        if not line:
+            continue
+        indent = len(line) - len(line.lstrip())
+        if block is not None and indent <= block:
+            block = None
+        if line.strip().startswith("run:"):
+            line = line.strip()[4:].strip()
+            if line in {"|", ">", "|-", ">-"}:
+                block = indent
+                continue
+        elif block is None:
+            continue
+        if not line.strip().startswith(("test ", "echo ", "printf ")):
+            yield line
+
+
 def findings(path, source):
     tree = ast.parse(source, filename=path)
     aliases = imports(tree)
-    tests = path.startswith("tests/") or "/tests/" in path or Path(path).name.startswith("test_")
+    local_call = local_file_call(path, tree)
+    tests = path.startswith("tests/") or "/tests/" in path or (Path(path).name.startswith("test") and path != "tools/test_python.py")
     worker = Path(path).stem in WORKERS or Path(path).stem.endswith("_worker")
     for node in ast.walk(tree):
         if tests:
@@ -48,6 +100,12 @@ def findings(path, source):
                             yield key or value, "engine-specific selection"
                     elif not (isinstance(node.value, ast.Constant) and node.value.value is True):
                         yield node, "engine-specific selection"
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
+                for statement in node.body:
+                    if isinstance(statement, ast.If) and ENGINE.search(ast.unparse(statement.test)):
+                        for branch in (statement.body, statement.orelse):
+                            if branch and isinstance(branch[0], ast.Return):
+                                yield statement.test, "backend early return"
             for decorator in getattr(node, "decorator_list", []):
                 name = ast.unparse(decorator)
                 if aliases.get(name, name).split(".")[-1] == "expectedFailure":
@@ -63,7 +121,17 @@ def findings(path, source):
                 for stmt in branch:
                     if isinstance(stmt, ast.Raise) or (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)
                                                       and ast.unparse(stmt.value.func).endswith(".error")):
-                        yield node.test, "backend refusal"
+                        # Selecting two databases, missing connection options and
+                        # isolated mode conflicts are configuration validation.
+                        condition = ast.unparse(node.test)
+                        if condition not in {
+                            "postgres_dsn and database is not None",
+                            "postgres_runtime is not None and (marketplace or local_readonly)",
+                            "args.postgres and (not args.shared_outbox)",
+                            "args.postgres and (not os.environ.get('TASKS_POSTGRES_DSN'))",
+                            "args.backend != 'sqlite' and (not dsn)",
+                        }:
+                            yield node.test, "backend refusal"
         if not isinstance(node, ast.Call):
             continue
         first, dot, tail = ast.unparse(node.func).partition(".")
@@ -72,7 +140,8 @@ def findings(path, source):
             if name.split(".")[-1] in {"skip", "skipTest", "skipIf", "skipUnless", "SkipTest", "expectedFailure"}:
                 yield node, "test bypass"
         elif name in {"sqlite3.connect", "sqlite3.dbapi2.connect", "sqlite3.Connection"} and path not in STORAGE:
-            yield node, "SQLite outside storage"
+            if node is not local_call:
+                yield node, "SQLite outside storage"
         elif worker and (name in {"psycopg.connect", "psycopg2.connect", "sqlalchemy.create_engine"}
                          or name.split(".")[-1] in {"open_sqlite", "Postgres", "sqlite_engine", "postgres_engine"}):
             yield node, "worker opens database"
@@ -103,14 +172,15 @@ def main():
     parser.add_argument("--base", required=True)
     base = git("rev-parse", "--verify", parser.parse_args().base + "^{commit}").strip()
     paths = git("diff", "--no-renames", "--name-only", "--diff-filter=AM", "-z", base, "HEAD",
-                "--", "packages", "tests", "tools").split("\0")
+                "--", "*.py").split("\0")
     previous = set(git("ls-tree", "-rz", "--name-only", base).split("\0"))
+    workflow = git("show", "HEAD:.github/workflows/ci.yml")
     errors = []
     for path in paths:
         if path.endswith(".py"):
-            if path not in previous and Path(path).name.startswith("test_"):
+            if path not in previous and Path(path).name.startswith("test"):
                 from tools.checkout import TEST_DIRS
-                if str(Path(path).parent) not in TEST_DIRS:
+                if str(Path(path).parent) not in TEST_DIRS and not release_test_registered(path, workflow):
                     errors.append(f"{path}: unregistered test file outside discovery roots")
             old = git("show", f"{base}:{path}") if path in previous else ""
             errors.extend(additions(path, old, git("show", f"HEAD:{path}")))

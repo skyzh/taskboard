@@ -22,26 +22,43 @@ from tasks_attachments import FilesystemStorage, MAX_UPLOAD_BYTES, PostgresStora
 
 
 class AttachmentTest(unittest.TestCase):
+    postgres_dsn = None
+
     def setUp(self):
-        self.board = fixtures.TasksServiceTest()
-        self.board.setUp()
-        self.addCleanup(self.board.doCleanups)
+        self.use_board(self.postgres_dsn)
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         self.storage = FilesystemStorage(self.root)
+
+    def use_board(self, dsn):
+        self.board = fixtures.TasksServiceTest(postgres_dsn=dsn)
+        self.board.setUp()
+        self.addCleanup(self.board.doCleanups)
         self.options = {"project_admin_subject": self.board.provider.people["Sam"]["sub"]}
+
+    def schema_connection(self):
+        if self.board.postgres_dsn:
+            import psycopg
+            return psycopg.connect(self.board.postgres_dsn, autocommit=True)
+        return sqlite3.connect(self.board.database)
 
     def test_disabled_storage_is_not_created_or_repaired(self):
         self.board.app()
-        with closing(sqlite3.connect(self.board.database)) as db:
+        with closing(self.schema_connection()) as db:
             def tables():
+                if self.board.postgres_dsn:
+                    return db.execute("""SELECT tablename FROM pg_tables
+                                         WHERE schemaname=current_schema() AND tablename LIKE 'ticket_attach%'""").fetchall()
                 return db.execute("SELECT name FROM sqlite_schema WHERE name LIKE 'ticket_attach%'").fetchall()
 
             self.assertEqual(tables(), [])
             from taskboard_server.migrations import attachment_storage
             with patch.dict(attachment_storage.TABLES, {"ticket_attachment_bytes": "INVALID DDL"}):
-                with self.assertRaises(sqlite3.OperationalError):
+                error = sqlite3.OperationalError
+                if self.board.postgres_dsn:
+                    from psycopg.errors import SyntaxError as error
+                with self.assertRaises(error):
                     self.board.app(attachment_storage=self.storage)
             self.assertEqual(tables(), [])
             self.board.app(attachment_storage=self.storage)
@@ -56,6 +73,8 @@ class AttachmentTest(unittest.TestCase):
     def test_snapshot_refuses_missing_database_bytes_before_destination(self):
         from tasks_storage_import import import_snapshot
 
+        target = self.board.postgres_dsn
+        self.use_board(None)
         self.configure()
         self.upload(self.create(), uuid4().hex)
         # SQLite hosts a synthetic portable row, not a database-backed deployment.
@@ -67,7 +86,7 @@ class AttachmentTest(unittest.TestCase):
         before = snapshot.read_bytes()
         with patch("tasks_storage_import.prepare_postgres") as prepare:
             with self.assertRaisesRegex(ValueError, "Restore a verified backup"):
-                import_snapshot(snapshot, "unused")
+                import_snapshot(snapshot, target or "unused")
             prepare.assert_not_called()
         self.assertEqual(snapshot.read_bytes(), before)
 
@@ -77,11 +96,16 @@ class AttachmentTest(unittest.TestCase):
         self.board.app()
         for clause in (" ON DELETE CASCADE", " REFERENCES tasks (id)", " CHECK (size_bytes >= 0)",
                        ",\n    UNIQUE (task_id, upload_id)", " PRIMARY KEY"):
-            with self.subTest(clause=clause), closing(sqlite3.connect(self.board.database)) as db:
+            with self.subTest(clause=clause), closing(self.schema_connection()) as db:
                 db.execute("DROP TABLE IF EXISTS ticket_attachment_bytes")
                 db.execute("DROP TABLE IF EXISTS ticket_attachments")
                 for ddl in attachment_storage.TABLES.values():
-                    db.execute(ddl.replace(clause, ""))
+                    # Retain a valid referenced key so PostgreSQL can create the
+                    # malformed pair and validate the missing bytes primary key.
+                    if self.board.postgres_dsn and clause == " PRIMARY KEY" and ddl == attachment_storage.METADATA_SCHEMA:
+                        db.execute(ddl.replace(clause, " UNIQUE"))
+                    else:
+                        db.execute(ddl.replace(clause, ""))
                 with self.assertRaisesRegex(ValueError, "Restore a verified backup"):
                     self.board.app(attachment_storage=self.storage)
 
@@ -151,6 +175,8 @@ class AttachmentTest(unittest.TestCase):
         self.assertEqual(self.board.call(self.avery, path).json["attachments"], [])
 
     def test_read_only_agent_and_filesystem_backup_restore(self):
+        target = self.board.postgres_dsn
+        self.use_board(None)
         self.options["project_roster"] = {self.board.provider.people["Avery"]["sub"]: "Avery"}
         self.configure()
         path = self.create()
@@ -164,11 +190,16 @@ class AttachmentTest(unittest.TestCase):
         self.board.call(self.blake, path + "/" + item["id"], method="DELETE", status=403)
 
         restored = self.board.database.with_name("restored.sqlite3")
-        with closing(sqlite3.connect(self.board.database)) as source, closing(sqlite3.connect(restored)) as target:
-            source.backup(target)
+        with closing(sqlite3.connect(self.board.database)) as source, closing(sqlite3.connect(restored)) as destination:
+            source.backup(destination)
         copied_root = restored.parent / "restored-files"
         copytree(self.root, copied_root)
-        self.board.database = restored
+        if target:
+            from tasks_storage_import import import_snapshot
+            import_snapshot(restored, target)
+            self.board.postgres_dsn = target
+        else:
+            self.board.database = restored
         self.board.provider = fixtures.FixtureRaft()
         self.storage = FilesystemStorage(copied_root)
         self.configure()
