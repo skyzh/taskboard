@@ -122,6 +122,26 @@ def verify_notifications(source, connection):
     return count
 
 
+def require_project_registry(source, settings):
+    if ("default_project" not in settings
+            and not source.execute("SELECT 1 FROM tasks LIMIT 1").fetchone()
+            and not source.execute("SELECT 1 FROM projects LIMIT 1").fetchone()):
+        return
+    columns = {row["name"] for row in source.execute("PRAGMA table_info(projects)")}
+    if not {"prefix", "title", "dri"} <= columns:
+        raise ValueError("Missing projects columns. Restore a verified backup before import.")
+    if not source.execute(
+        "SELECT 1 FROM projects WHERE prefix = ?", (settings.get("default_project", projects.DEFAULT),)
+    ).fetchone():
+        raise ValueError("Unknown default project. Restore a verified backup before import.")
+    if source.execute("""
+        SELECT 1 FROM tasks
+        WHERE NOT EXISTS (SELECT 1 FROM projects WHERE projects.prefix = tasks.project_prefix)
+        LIMIT 1
+    """).fetchone():
+        raise ValueError("Unknown ticket project. Restore a verified backup before import.")
+
+
 def import_snapshot(path, dsn):
     engine = create_engine("sqlite+pysqlite://", creator=lambda: source_snapshot(path), poolclass=NullPool)
     with engine.connect() as connection:
@@ -230,6 +250,8 @@ def import_snapshot(path, dsn):
         settings = dict(source.execute("SELECT key, value FROM board_settings"))
         if settings.get("marketplace_server_id"):
             raise ValueError("Marketplace ledgers are outside this PostgreSQL import.")
+        if receipt and receipt[0] == SUMMARY_OWNER:
+            require_project_registry(source, settings)
         revisions = AUDIT_REVISIONS if wake_audit else REFERENCE_REVISIONS if lookup else ()
         counts = None
 
