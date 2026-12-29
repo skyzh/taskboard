@@ -139,6 +139,34 @@ class RetainedStartupTest(unittest.TestCase):
                 self.policy.write_bytes(original)
         self.assertEqual(before, self.snapshot())
 
+    @patch.dict(os.environ, TASKS_REQUIRE_MEMBER_SCHEMA="main")
+    def test_replacement_rechecks_retained_stores_before_jobs(self):
+        app = self.start()
+        jobs = unittest.mock.Mock()
+        with patch.object(tasks_revision_socket.BaseApplication, "run", autospec=True) as launch:
+            tasks_revision_socket.serve_revision_socket(
+                app, SimpleNamespace(detach=lambda: 42), jobs=jobs,
+                check_policy=app.extensions["retained_policy_check"],
+            )
+        cfg = launch.call_args.args[0].cfg
+        for path in self.files:
+            with self.subTest(store=path.name):
+                moved = path.with_suffix(".moved")
+                path.rename(moved)
+                try:
+                    with self.assertRaises(ValueError):
+                        cfg.post_worker_init(SimpleNamespace(age=2))
+                finally:
+                    moved.rename(path)
+        with closing(sqlite3.connect(self.board.database)) as db:
+            db.execute("DROP INDEX inbox_wake_members_ready_match")
+            db.commit()
+        before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, "schema drift"):
+            cfg.post_worker_init(SimpleNamespace(age=3))
+        jobs.running.assert_not_called()
+        self.assertEqual(before, self.snapshot())
+
     def test_ordinary_startup_still_accepts_admin_configuration(self):
         self.board.app(**self.options, project_admin_subject=str(UUID(int=102)))
 

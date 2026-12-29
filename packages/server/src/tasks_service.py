@@ -888,23 +888,25 @@ def create_app(
             measurement=watcher_measurement_ticket,
         )
         check_policy()
-        app.extensions["retained_policy_check"] = check_policy
-    if notification_guard is not None:
-        notification_guard.early(path, postgres_dsn)
-    # Login constructors can initialize durable sessions before board preparation.
-    # Retain the transactional recheck below even after this early inspection.
-    if schema_operation is None and not (marketplace or local_readonly):
-        expected = kh.schema()
-        if expected is not None:
-            if path is not None:
-                kh.need(path.is_file())
-            engine = postgres_engine(postgres_dsn) if postgres_dsn else sqlite_engine(path, readonly=True)
-            try:
-                with engine.connect() as connection:
-                    kh.require(connection.connection.driver_connection, expected)
-            finally:
-                engine.dispose()
 
+    def check_before_sessions():
+        if notification_guard is not None:
+            notification_guard.early(path, postgres_dsn)
+        # Login constructors can initialize durable sessions before board preparation.
+        # Retain the transactional recheck below even after this early inspection.
+        if schema_operation is None and not (marketplace or local_readonly):
+            expected = kh.schema()
+            if expected is not None:
+                if path is not None:
+                    kh.need(path.is_file())
+                engine = postgres_engine(postgres_dsn) if postgres_dsn else sqlite_engine(path, readonly=True)
+                try:
+                    with engine.connect() as connection:
+                        kh.require(connection.connection.driver_connection, expected)
+                finally:
+                    engine.dispose()
+
+    check_before_sessions()
     raft = None
     uses_raft_auth = bool(raft_config and identity_provider is None)
     if uses_raft_auth and schema_operation is None:
@@ -992,6 +994,14 @@ def create_app(
             push_schema.install(connection, None)
         prepare_features(connection)
 
+    def validate_retained_board():
+        check = retained_guard.validator(validate_retained, raft_config, base, project_extensions,
+                                         browser_push_config, personal_codex_pilot, runtime_enrollments)
+        return startup_schema.validate(
+            path, None, reference_schema, exhaustive=False, retained=check, history=notification_guard,
+            public_url=base + "/", server_id=raft_config["server_id"], issuer=issuer,
+        )
+
     def prepare_board(dsn):
         server = raft_config["server_id"] if raft_config else None
         bindings = {"history": notification_guard, "public_url": base + "/", "server_id": server, "issuer": issuer}
@@ -1000,10 +1010,7 @@ def create_app(
             prepare_features(tasks_storage.Postgres(connection=connection) if dsn else connection)
 
         if validate_retained:
-            from taskboard_server import retained_guard
-            check = retained_guard.validator(validate_retained, raft_config, base, project_extensions,
-                                             browser_push_config, personal_codex_pilot, runtime_enrollments)
-            return startup_schema.validate(path, dsn, reference_schema, exhaustive=False, retained=check, **bindings)
+            return validate_retained_board()
         if schema_operation == "check-upgrade":
             # Explicit upgrade can extend verified checklist and worker layouts. Normal
             # check, serving and post-upgrade validation still require the full layout.
@@ -1028,6 +1035,18 @@ def create_app(
                            require_initial=not local_readonly, legacy_preview=local_readonly, timing=timing,
                            finish=prepare_optional_features, verify=verify, attachments=attachment_storage is not None,
                            push_enabled=browser_push_config is not None, explicit_upgrade=schema_operation == "upgrade")
+
+    if validate_retained:
+        retained_guard.require(raft is not None, "session profile")
+
+        def check_worker():
+            check_policy()
+            check_before_sessions()
+            pins = retained_guard.pins(validate_retained, path, raft_config)
+            raft.validate_retained_sessions(pins)
+            validate_retained_board()
+
+        app.extensions["retained_policy_check"] = check_worker
 
     push_sign_in = member_mode == "oidc" or (uses_raft_auth and raft_config.get("server_id"))
     if browser_push_config is not None and (local_readonly or marketplace or not push_sign_in):

@@ -58,14 +58,11 @@ class DurableSessions:
             raise ValueError("Board session storage requires an absolute private directory on Unix.")
         if retained is None:
             folder.mkdir(mode=0o700, exist_ok=True)
-        self._check_private(folder, stat.S_ISDIR, 0o700)
+            self._check_private(folder, stat.S_ISDIR, 0o700)
         # Keep the existing fixed-server database readable by older deployments.
         self.path = folder / (filename or ("raft-marketplace-sessions.sqlite3" if marketplace else "raft-sessions.sqlite3"))
         if retained is not None:
-            from taskboard_server import retained_guard
-            retained_guard.identity(self.path, retained)
-            self._check_private(self.path, stat.S_ISREG, 0o600)
-            retained_guard.check_session(self.path, retained)
+            self.validate_retained(retained)
             self.audience = audience
             self._marketplace = marketplace
             return
@@ -95,6 +92,13 @@ class DurableSessions:
                 """
             )
             self._prune(db, time())
+
+    def validate_retained(self, expected):
+        from taskboard_server import retained_guard
+        self._check_private(self.path.parent, stat.S_ISDIR, 0o700)
+        retained_guard.identity(self.path, expected)
+        self._check_private(self.path, stat.S_ISREG, 0o600)
+        retained_guard.check_session(self.path, expected)
 
     @staticmethod
     def _check_private(path, expected_type, mode):
