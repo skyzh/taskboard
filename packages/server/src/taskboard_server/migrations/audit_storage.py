@@ -1,7 +1,17 @@
-"""Ensure audit storage before PostgreSQL writer promotion, including unbound imports."""
+"""Install audit storage for first writes and PostgreSQL writer promotion."""
 
-import tasks_audit
+SCHEMA = """
+    CREATE TABLE IF NOT EXISTS audit_events (
+        id INTEGER PRIMARY KEY,
+        scope TEXT NOT NULL CHECK (scope IN ('private', 'operator')),
+        actor TEXT,
+        operation TEXT NOT NULL,
+        record_type TEXT NOT NULL,
+        record_id TEXT NOT NULL,
+        at TEXT NOT NULL
+    )
+"""
 
 
 def install(db):
-    db.execute(tasks_audit.SCHEMA)
+    db.execute(SCHEMA)
