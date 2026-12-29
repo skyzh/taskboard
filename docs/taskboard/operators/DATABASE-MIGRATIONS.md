@@ -535,10 +535,10 @@ on a closed copy with a verified backup.
 
 ### Move worker state to shared storage
 
-Fresh ledgers use `0029_secondary_stores`. Check that every reader understands
-0029 before starting any writer. Automatic startup applies the pending chain.
+Fresh ledgers use `0030_legacy_create_receipts`. Check that every reader understands
+0030 before starting any writer. Automatic startup applies the pending chain.
 For explicit upgrades, advance from 0028 once and verify the recorded revision.
-This step creates tables only. It never reads a local worker file.
+Revision 0029 creates worker tables without reading local worker files.
 
 Keep the old and new workers stopped during import. Select each private source
 explicitly and retain the original. The offline Python entry point is
@@ -596,12 +596,18 @@ login and logout across readers before restoring traffic. Keep the old files
 offline after cutover because they no longer receive revocations. Never put
 session values in reports or the board.
 
-### Remove obsolete ticket creation receipts
+### Preserve ticket creation receipts
 
-The preceding revision `0028_drop_create_receipts` validates and drops only
-`ticket_create_receipts`. Historical imports validate the source layout
-and leave those rows behind. Check ticket IDs, Activity and requester review
-deadlines after upgrade and restart. A failed transaction preserves its starting revision. A committed drop cannot be reversed by a downgrade.
+Use the application upgrade path. From 0027 the operator upgrade goes
+directly to 0030 in one transaction. It validates and stages existing
+receipts before the historical 0028 drop and restores them before commit.
+An interruption rolls back the entire step. SQLite snapshot imports also
+copy existing receipts to PostgreSQL. Compare receipt counts and verify a
+known keyed replay after restart.
+
+Boards already at 0028 or 0029 start with an empty receipt table on 0030.
+Previously deleted receipts cannot be recovered by the upgrade. Reconcile
+unconfirmed requests against the tickets and Activity before retrying.
 
 ### Requester review deadlines
 
@@ -644,7 +650,7 @@ Check the receipt and index definition before resuming.
 ### Ticket creation receipts
 
 Revision `0025_ticket_creates` created a receipt table retained through 0027.
-Current servers reject creation keys even at these intermediate revisions.
+Current servers honor legacy creation keys on 0025–0027 and 0030.
 Use [local CLI action IDs](../INTERFACE-PARITY.md#retry-ordinary-ticket-creation)
 for new actions. Resolve outstanding attempts before switching clients.
 

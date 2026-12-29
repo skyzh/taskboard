@@ -171,7 +171,9 @@ class RequesterReviewMigrationTest(fixture.BackendTestCase):
                 if revision != migrate.DROP_CREATE_RECEIPTS:
                     db.execute(legacy_creates.TABLE)
                     db.execute("INSERT INTO ticket_create_receipts VALUES ('a','k','p',1,'T-1','original')")
-                    db.execute(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = ?", (revision,))
+                else:
+                    db.execute("DROP TABLE ticket_create_receipts")
+                db.execute(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = ?", (revision,))
                 if not legacy:
                     db.execute("INSERT INTO requester_reviews VALUES ('attention', 1, '2030-04-09T02:00:00Z', 'Keep')")
             with patch.object(requester_reviews, "datetime") as clock:
@@ -181,7 +183,9 @@ class RequesterReviewMigrationTest(fixture.BackendTestCase):
                 with closing(source.connect()) as db:
                     self.assertEqual(db.execute("SELECT receipt FROM ticket_create_receipts").fetchone()[0], "original")
             with closing(target.connect()) as db:
-                self.assertFalse(has_table(db, "ticket_create_receipts"))
+                self.assertTrue(has_table(db, "ticket_create_receipts"))
+                expected = [] if revision == migrate.DROP_CREATE_RECEIPTS else ["original"]
+                self.assertEqual([row[0] for row in db.execute("SELECT receipt FROM ticket_create_receipts")], expected)
                 rows = [tuple(row) for row in db.execute("SELECT due_at, evidence FROM requester_reviews")]
                 self.assertEqual(rows, [("2030-04-02T00:45:00Z", None) if legacy else ("2030-04-09T02:00:00Z", "Keep")])
 
@@ -243,7 +247,7 @@ class RequesterReviewMigrationTest(fixture.BackendTestCase):
             if repeat:
                 target.app(schema_operation="upgrade")
             with closing(target.connect()) as db:
-                self.assertFalse(has_table(db, "ticket_create_receipts"))
+                self.assertTrue(has_table(db, "ticket_create_receipts"))
                 rows = [tuple(row) for row in db.execute(
                     "SELECT kind, request_id, due_at, evidence FROM requester_reviews"
                 )]

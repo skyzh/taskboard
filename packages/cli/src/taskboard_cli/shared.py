@@ -821,10 +821,11 @@ def shared_write(board, args, *, context):
     fields = {key: value for key, value in data.items() if value is not None}
     if command == "delegate" and args.subagent:
         return register_subagent(board, args, context["actor"], fields)
-    if command == "add" and args.request_key is not None:
+    if command == "add" and (args.request_key or args.action_id):
         from taskboard_cli import create_action
 
-        return create_action.create(board, context, fields, args.request_key)
+        return create_action.create(board, context, fields, args.request_key or args.action_id,
+                                    legacy=args.request_key is not None)
     return board.invoke(action, fields, write=True)
 
 

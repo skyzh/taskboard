@@ -173,8 +173,8 @@ def serve_fixture(source, database, certificate, key, browser):
     if dsn := os.environ.get("TASKBOARD_COMPAT_POSTGRES_DSN"):
         options["postgres_dsn"] = dsn
         database = None
-    server.app = create_app(
-        database, public_url=origin + MOUNT, portal_reader=True,
+    config = dict(
+        public_url=origin + MOUNT, portal_reader=True,
         portal_upstream_token=PORTAL["X-Portal-Upstream-Token"],
         raft_config={
             "api_origin": "https://fixture-raft.invalid", "server_id": SERVER,
@@ -182,6 +182,21 @@ def serve_fixture(source, database, certificate, key, browser):
         },
         **options,
     )
+    if os.environ.get("TASKBOARD_COMPAT_UPGRADE") == "1":
+        from taskboard_server.migrate import application_head
+
+        prior = create_app(database, schema_operation="check-upgrade", **config)["recorded_revision"]
+        expect(prior, "Missing predecessor schema revision.")
+        if prior != application_head():
+            create_app(database, schema_operation="upgrade", app_from=prior, **config)
+        checked = create_app(database, schema_operation="check", **config)
+        expect(checked["recorded_revision"] == application_head(), "Incomplete application upgrade.")
+        os.environ["TASKS_REQUIRE_CURRENT_SCHEMA"] = "1"
+    server.app = create_app(database, **config)
+    if route_file := os.environ.get("TASKBOARD_COMPAT_ROUTES"):
+        routes = sorted((rule.rule, method) for rule in server.app.url_map.iter_rules()
+                        if rule.rule.startswith("/api/") for method in rule.methods - {"HEAD", "OPTIONS"})
+        Path(route_file).write_text(json.dumps(routes))
     if os.environ.get("TASKBOARD_COMPAT_DIRECT_READS") == "1":
         app = server.app
 
@@ -197,7 +212,7 @@ def serve_fixture(source, database, certificate, key, browser):
 @contextmanager
 def fixture_server(python, source, directory, certificate, key, *, browser=None, database=None,
                    project_admin=False, guidance=None, direct_reads=False, postgres_dsn=None, port=0,
-                   raft_channel=False, runtime_coverage=False):
+                   raft_channel=False, runtime_coverage=False, routes=None, upgrade=False):
     directory.mkdir()
     database = database if database is not None else directory / "fixture.sqlite3"
     command = [python, "-B", SCRIPT, "serve", source, database, certificate, key]
@@ -212,6 +227,8 @@ def fixture_server(python, source, directory, certificate, key, *, browser=None,
             "TASKBOARD_COMPAT_RUNTIME_COVERAGE": "1" if runtime_coverage else "0",
             "TASKBOARD_COMPAT_POSTGRES_DSN": postgres_dsn or "",
             "TASKBOARD_COMPAT_PORT": str(port),
+            "TASKBOARD_COMPAT_UPGRADE": "1" if upgrade else "0",
+            "TASKBOARD_COMPAT_ROUTES": str(routes) if routes else "",
         }
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=log, text=True, env=env) as process:
             try:

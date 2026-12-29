@@ -151,7 +151,7 @@ def validate(path, dsn, prepare_reference, *, history=None, public_url, server_i
                 upgrade_preflight=upgrade_preflight, exhaustive=exhaustive,
             )
             # Only after revision and default validation. Writers already check before seeding.
-            if report["recorded_revision"] in (SUMMARY_OWNER, "0027_requester_reviews", "0028_drop_create_receipts", "0029_secondary_stores"):
+            if report["recorded_revision"] in (SUMMARY_OWNER, "0027_requester_reviews", "0028_drop_create_receipts", "0029_secondary_stores", "0030_legacy_create_receipts"):
                 require_ticket_projects(connection)
             return report
     except SQLAlchemyError as error:

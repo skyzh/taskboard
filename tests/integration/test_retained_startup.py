@@ -34,6 +34,7 @@ class RetainedStartupTest(unittest.TestCase):
             from taskboard_server.migrations import secondary_stores
             for table in reversed(secondary_stores.TABLES):
                 db.execute(f"DROP TABLE {table}")
+            db.execute("DROP TABLE ticket_create_receipts")
             db.execute("DROP TABLE requester_reviews")
             db.execute("DROP INDEX events_summary_owner")
             db.execute("UPDATE taskboard_schema_revision SET version_num='0024_request_tags'")
