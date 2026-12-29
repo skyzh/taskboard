@@ -61,6 +61,34 @@ class RetainedStartupTest(unittest.TestCase):
         return self.board.app(**self.options, validate_retained=self.binding, retained_policy=self.policy,
                               schema_startup="validate-only", **changes)
 
+    def test_retained_session_layouts_are_paired_by_role(self):
+        ledger, raft, human, current, profile = self.binding.split(",")
+        for layout in retained_guard.LAYOUTS:
+            binding = ",".join([ledger, raft, human, layout, profile])
+            self.assertEqual(retained_guard.pins(binding, self.files[0], self.options),
+                             [(raft, retained_guard.SESSION), (human, retained_guard.SESSION)])
+        binding = ",".join([ledger, raft, human, retained_guard.WATCH_PROOF_LEDGER, profile])
+        pins = retained_guard.pins(binding, self.files[0], self.options)
+        self.assertEqual(pins, [(raft, retained_guard.WATCH_PROOF_RAFT), (human, retained_guard.SESSION)])
+        with self.assertRaisesRegex(ValueError, "session layout"):
+            retained_guard.check_session(self.files[1], *pins[0])
+        retained_guard.check_session(self.files[2], *pins[1])
+        with self.assertRaisesRegex(ValueError, "invalid binding"):
+            retained_guard.pins(self.binding.replace(current, "0" * 64), self.files[0], self.options)
+
+    def test_watch_proof_requires_exactly_one_revision_without_catalog_drift(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("CREATE TABLE taskboard_ext_release_proof_rev (version_num TEXT PRIMARY KEY)")
+            layout = retained_guard.layout(db)
+            for revisions in ((), ("wrong",), ("0001_watch_proof", "extra")):
+                db.execute("DELETE FROM taskboard_ext_release_proof_rev")
+                db.executemany("INSERT INTO taskboard_ext_release_proof_rev VALUES (?)", [(v,) for v in revisions])
+                self.assertEqual(retained_guard.layout(db), layout)
+                with self.assertRaisesRegex(ValueError, "release proof revision"):
+                    retained_guard.check_watch_proof(db)
+            db.execute("DELETE FROM taskboard_ext_release_proof_rev WHERE version_num='extra'")
+            retained_guard.check_watch_proof(db)
+
     def snapshot(self):
         result = []
         for path in self.files:

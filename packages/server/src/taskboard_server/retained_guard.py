@@ -14,6 +14,14 @@ LAYOUTS = {
     "89f5c0c78510e77ac0173aa38809de25107de9b30737c0254a39761465541c67",
 }
 SESSION = "4106e7e3c1f6300b52af6c396f613218d44e187b50eb55ebbe831cf585305418"
+
+
+# This reconstructed catalog pairs only with the original Raft session DDL.
+# The human-day store retains the standard layout for every ledger.
+WATCH_PROOF_LEDGER = "131928ccf4ed3ad6086128e5c781c19f3471cca353f92d10322189ee84d907d4"
+WATCH_PROOF_RAFT = "693d96ad3b0a26e28f171df4ccfba6d8e37a84c4638da2757afe5b408b8a370a"
+
+
 def identity(path, expected):
     path = Path(path)
     require(path.is_file() and not path.is_symlink(), "missing store")
@@ -23,22 +31,29 @@ def identity(path, expected):
 
 def pins(arg, board, config):
     pieces = arg.split(",")
-    require(len(pieces) == 5 and len(set(pieces[:3])) == 3 and pieces[3] in LAYOUTS,
+    require(len(pieces) == 5 and len(set(pieces[:3])) == 3 and (pieces[3] in LAYOUTS or pieces[3] == WATCH_PROOF_LEDGER),
             "invalid binding")
     require(config.get("session_dir") and config.get("human_session_installation_id"), "session profile")
     identity(board, pieces[0])
-    return pieces[1:3]
+    raft_layout = WATCH_PROOF_RAFT if pieces[3] == WATCH_PROOF_LEDGER else SESSION
+    return [(pieces[1], raft_layout), (pieces[2], SESSION)]
 
 
-def check_session(path, expected):
+def check_session(path, expected, expected_layout):
     identity(path, expected)
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-        require(layout(db) == SESSION, "session layout")
+        require(layout(db) == expected_layout, "session layout")
 
 
 def require(ok, reason):
     if not ok:
         raise ValueError(f"Retained startup refused: {reason}.")
+
+
+def check_watch_proof(db):
+    # The catalog fingerprint does not cover revision rows.
+    revisions = db.execute("SELECT version_num FROM main.taskboard_ext_release_proof_rev")
+    require([row[0] for row in revisions] == ["0001_watch_proof"], "release proof revision")
 
 
 def validator(binding, config, base, extensions, push, pilot, enrollments):
@@ -55,6 +70,8 @@ def validator(binding, config, base, extensions, push, pilot, enrollments):
         require(layout(db) == expected, "schema drift")
         require([r[0] for r in db.execute("SELECT version_num FROM taskboard_schema_revision")]
                 == ["0024_request_tags"], "revision")
+        if expected == WATCH_PROOF_LEDGER:
+            check_watch_proof(db)
         require(not db.execute("""SELECT 1 FROM board_settings
             WHERE key IN ('oidc_issuer','marketplace_server_id')""").fetchone(), "conflicting identity")
         for key in watchers:
