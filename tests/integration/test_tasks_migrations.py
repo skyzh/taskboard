@@ -3121,6 +3121,30 @@ class VersionedProfileMigrationTest(unittest.TestCase):
 
         replay_stamped_intake_errors(self, restart, self.engine)
 
+    def test_import_checks_current_registry_before_destination(self):
+        import tasks_storage_import
+
+        app = self.board.app(initial_project=("DEV", "Build"))
+        owner, _ = self.board.login(app, "Avery")
+        self.board.action(owner, "create-task", {"title": "Example", "step": "Check history."})
+        for statement, error in (
+            ("ALTER TABLE projects DROP COLUMN dri", "Missing projects columns"),
+            ("DELETE FROM projects", "Unknown default project"),
+            ("DELETE FROM board_settings WHERE key = 'default_project'", "Unknown default project"),
+            ("UPDATE tasks SET project_prefix = 'LOST'", "Unknown ticket project"),
+        ):
+            with self.subTest(statement=statement):
+                snapshot = self.board.database.with_name("registry.sqlite3")
+                copyfile(self.board.database, snapshot)
+                with closing(open_sqlite(snapshot)) as db, db:
+                    db.execute(statement)
+                before = snapshot.read_bytes()
+                with patch.object(tasks_storage_import, "prepare_postgres") as prepare:
+                    with self.assertRaisesRegex(ValueError, error):
+                        tasks_storage_import.import_snapshot(snapshot, "unused")
+                    prepare.assert_not_called()
+                self.assertEqual(before, snapshot.read_bytes())
+
     def test_import_refuses_missing_project_number_before_destination(self):
         import tasks_storage_import
 
