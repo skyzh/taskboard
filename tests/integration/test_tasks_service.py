@@ -11157,11 +11157,13 @@ class TasksServiceTest(BackendTestCase):
     def test_shared_cli_reports_lost_write_receipt_without_repeating_write(self):
         app = self.app(portal_reader=True)
         avery, _ = self.login(app, "Avery")
+        actions = []
         status, output, errors = self.shared_cli(
-            avery, "add", "Inspect sample", "--step", "Read the source.", lose_receipt=True,
+            avery, "add", "Inspect sample", "--step", "Read the source.", actions=actions, lose_receipt=True,
         )
         self.assertEqual((status, output), (1, ""))
-        self.assertIn("Shared write outcome unknown", errors)
+        self.assertIn("Ticket creation outcome unknown. Check recent tickets before creating another.", errors)
+        self.assertEqual(actions.count("create-task"), 1)
         self.assertEqual(self.shared_cli(avery, "list")[1].count("Inspect sample"), 1)
         self.assertIn(
             "Evidence needs an HTTP(S) URL.",
