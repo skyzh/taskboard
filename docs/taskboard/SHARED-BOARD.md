@@ -1075,7 +1075,11 @@ Taskboard.
 
 ##### Run the SQLite deferral timer
 
-Downstream operators can [choose the server or one watcher for each board job](JOB-PLACEMENT.md).
+With a [job plan](JOB-PLACEMENT.md), keep every SQLite job in the serving
+process. PostgreSQL can place each job in the server or a separate watcher.
+After a database restart, check one running owner per job and a new completed
+scheduler receipt. A standby must acquire the job locks again before it works.
+Reconcile pending delivery receipts before resending anything.
 
 For a board-wide SQLite sender, [run scheduled work with delivery](../../tools/release/README.md#run-scheduled-work-with-delivery).
 Use the separate timer below only for a legacy installation or rollback.

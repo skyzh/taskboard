@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from time import monotonic, sleep
 from urllib.request import Request
+from unittest.mock import patch
 from uuid import uuid4
 
 from tools.checkout import ROOT, add_packages, add_tests
@@ -186,6 +187,52 @@ def restart_schema(database):
             db.execute(f"DROP SCHEMA {schema} CASCADE")
 
 
+def await_jobs(condition, message):
+    deadline = monotonic() + TIMEOUT
+    while not condition():
+        expect(monotonic() < deadline, message)
+        sleep(0.05)
+
+
+def restart_jobs(scratch, dsn, outage):
+    """Run actual scheduler transactions on two hosts across a session reset."""
+    import tasks_service
+    from taskboard_server import job_host
+    from tasks_storage import ScheduleBoard
+
+    tasks_service.prepare_postgres(dsn, "https://fixture.example/tasks/", SERVER,
+                                   initial_project=("T", "Restart fixture"))
+    hosts = []
+    receipts = []
+    tick = job_host.tick
+
+    def record(ledger, *args, **kwargs):
+        tick(ledger, *args, **kwargs)
+        receipts.append(ledger.plan.name)
+
+    for name in ("first", "second"):
+        ledger = ScheduleBoard(scratch / name, dsn)
+        host = job_host.Host(scratch / (name + ".status"), ledger, SERVER, "fixture", [], None, {"schedule"}, None)
+        # Advance one half-minute slot each second, with a one-second wait.
+        host.clock = lambda: 1798500029 + int(monotonic()) * 30
+        hosts.append(host)
+    first, second = hosts
+    with patch.object(job_host, "tick", record), first.running():
+        await_jobs(lambda: receipts and first.health() == "running", "First scheduler never committed.")
+        with outage:
+            await_jobs(lambda: first.health() == "standby", "First host retained ownership during outage.")
+        with second.running():
+            receipts.clear()
+            await_jobs(lambda: len(receipts) >= 4, "No scheduler after restart.")
+            expect(len(set(receipts)) == 1, f"Two schedulers committed after restart: {receipts}")
+            owner, standby = (first, second) if receipts[0] == "first" else (second, first)
+            expect(owner.health() == "running" and standby.health() == "standby", "Unexpected scheduler health.")
+            owner.stop.set()
+            await_jobs(lambda: owner.health() == "stopped" and standby.health() == "running"
+                       and receipts[-1] == standby.ledger.plan.name, "Standby never committed after handoff.")
+    print("PostgreSQL two-host scheduler restart and handoff passed.")
+
+
 def run(container, database, predecessor, candidate):
     connection = conninfo_to_dict(database)
     ports = json.loads(docker("inspect", "--format", "{{json .HostConfig.PortBindings}}", container))
@@ -240,6 +287,8 @@ def run(container, database, predecessor, candidate):
                    after[0][2] == actor and after[1:] == history,
                    "The signed write must add one attributed Activity entry and retain prior history.")
             expect(process.poll() is None, "Waitress exited after PostgreSQL recovery.")
+        with restart_schema(database) as jobs_dsn:
+            restart_jobs(scratch, jobs_dsn, database_off(container, jobs_dsn))
     print(f"PostgreSQL cold and warm restart replay passed in {monotonic() - started:.3f} seconds.")
 
 

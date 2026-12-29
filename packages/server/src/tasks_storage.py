@@ -270,7 +270,7 @@ def job_lock_path(ledger, job):
 def job_ownership(ledger, job):
     """Hold a board-scoped session lock, or supply the existing local lock path."""
     if not isinstance(ledger, ScheduleBoard):
-        yield job_lock_path(ledger, job)
+        yield job_lock_path(ledger, job), None
         return
     # PostgreSQL scopes advisory locks to a database. Identify the board even
     # when several boards share it and workers use different local plans.
@@ -282,7 +282,19 @@ def job_ownership(ledger, job):
         ).fetchone()[0]
         if not acquired:
             raise BlockingIOError("Another worker owns this board job.")
-        yield None
+
+        def held():
+            # This connection never reconnects or unlocks during the term.
+            # A recovered pool connection cannot attest to the original session.
+            from psycopg import Error
+
+            try:
+                db.execute("SELECT 1").fetchone()
+            except Error:
+                return False
+            return True
+
+        yield None, held
 
 
 def open_job_ledger(ledger, *, write_existing=True):

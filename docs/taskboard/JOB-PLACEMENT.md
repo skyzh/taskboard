@@ -45,7 +45,12 @@ the watcher below. Leave the connection string out of the plan. Use one
 shared plan path on one machine for every candidate, including rotating
 slots. Each PostgreSQL job holds a separate session advisory lock scoped
 to the database, board table and job. Use a session-affine connection.
-A disconnected session loses its lock. Before moving delivery between
+A disconnected session loses its lock. The host checks those sessions while
+waiting and after it checks out a pooled connection for a job. Losing any
+selected lock stops the group and returns it to standby. The host must win
+all its locks again before starting new work. A new HTTP connection does
+not restore ownership. Reconcile uncertain delivery receipts before retrying.
+Before moving delivery between
 machines, verify the original sender stopped and reconcile pending receipts. The scheduler checks the stored Raft
 binding again in each write transaction. Verify one due Review in signed
 Inbox after switching hosts. Stop the previous scheduler before switching

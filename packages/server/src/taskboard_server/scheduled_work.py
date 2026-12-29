@@ -13,9 +13,9 @@ from tasks_storage import job_ownership
 
 @contextmanager
 def ownership(ledger, job="schedule"):
-    with job_ownership(ledger, job) as path:
+    with job_ownership(ledger, job) as (path, held):
         if path is None:
-            yield
+            yield held
             return
         flags = os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
         with os.fdopen(os.open(path, flags, 0o600), "rb") as lock:
@@ -65,7 +65,7 @@ class ScheduledWork:
                 if self.finished is None or slot // 2 != self.finished // 2:
                     receipts["full"] = self._attempt("full", at)
                 # A successful full transaction already released deferrals.
-                if not receipts or receipts["full"]["status"] == "failed":
+                if (not receipts or receipts["full"]["status"] == "failed") and not stop.is_set():
                     receipts["deferrals"] = self._attempt("deferrals", at)
                 with self.condition:
                     self.jobs.update(receipts)

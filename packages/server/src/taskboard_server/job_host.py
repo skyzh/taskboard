@@ -8,10 +8,10 @@ from pathlib import Path
 import signal
 import sys
 from threading import Event, Thread
-from time import time
+from time import monotonic, time
 
 import tasks_runtime_observations as runtime
-from tasks_storage import job_ledger, require_placement, require_scan_directory, verify_job_ledger, worker_runtime
+from tasks_storage import PostgresUnavailable, job_ledger, require_placement, require_scan_directory, verify_job_ledger, worker_runtime
 from taskboard_server import managed_ready_service as service, runtime_directory, sender_journal, sender_stats
 from taskboard_server.due_work import tick
 from taskboard_server.paths import CHECKOUT, PACKAGE
@@ -102,6 +102,42 @@ def load(path, host, *, database=None, postgres_dsn=None, raft=None, credential=
                 scopes, secret, selected, transfer)
 
 
+class _JobTerm(Event):
+    """Stop this election without stopping the host that must stand for election again."""
+
+    def __init__(self, host, checks, runtime):
+        super().__init__()
+        self.host = host
+        self.checks = checks
+        self.runtime = runtime
+
+    @contextmanager
+    def connection(self):
+        # Pool checkout can span a restart. Verify the old sessions *after* checkout.
+        with self.runtime.connection() as db:
+            if self.is_set():
+                raise PostgresUnavailable
+            yield db
+
+    def is_set(self):
+        if not super().is_set() and (self.host.stop.is_set() or not all(check() for check in self.checks)):
+            self.host.active.clear()
+            self.set()
+        return super().is_set()
+
+    def wait(self, timeout=None):
+        # The status loop wakes every second. Sleeping senders need no extra
+        # database probes until their own deadline or a shutdown signal.
+        deadline = None if timeout is None else monotonic() + timeout
+        while not self.host.stop.is_set():
+            remaining = 1 if deadline is None else deadline - monotonic()
+            if remaining <= 0:
+                break
+            if super().wait(min(1, remaining)):
+                return True
+        return self.is_set()
+
+
 class Host:
     def __init__(self, status, ledger, server, slug, scopes, secret, selected, transfer):
         self.status, self.ledger = status, ledger
@@ -151,28 +187,39 @@ class Host:
         while not self.stop.is_set():
             with ExitStack() as locks:
                 try:
-                    for job in JOBS:
-                        if job in self.selected:
-                            locks.enter_context(ownership(self.ledger, job))
-                except BlockingIOError:
+                    checks = [locks.enter_context(ownership(self.ledger, job))
+                              for job in JOBS if job in self.selected]
+                except (BlockingIOError, PostgresUnavailable):
                     pass
                 else:
-                    board = self.runtime or locks.enter_context(closing(worker_runtime(self.ledger, len(self.scopes))))
-                    service.require_current_jobs(board)
-                    schedule = None
-                    if "schedule" in self.selected:
-                        schedule = ScheduledWork(self.ledger, server=self.server, clock=self.clock, issue=partial(tick, runtime=board))
-                    stats = partial(sender_stats.run, transfer=self.transfer, runtime=board) if "stats" in self.selected else None
-                    if self.ready:
-                        self._start_ready(board, locks)
-                    self.active.set()
-                    locks.callback(self.active.clear)
-                    service.serve(self.status, CHECKOUT or PACKAGE, self.ledger, self.server, self.slug,
-                                  self.scopes, self.stop, self.secret, stats=stats, scheduled_work=schedule,
-                                  planned=True, runtime=board, state_factory=self.state_factory,
-                                  initialize_state=self.initialize_state)
-                    return
+                    try:
+                        board = self.runtime or locks.enter_context(closing(worker_runtime(self.ledger, len(self.scopes))))
+                        if any(checks):
+                            term = _JobTerm(self, checks, board)
+                            self._serve(locks, term, term)
+                        else:
+                            self._serve(locks, board, self.stop)
+                            return
+                    except PostgresUnavailable:
+                        pass
             self.stop.wait(2)
+
+    def _serve(self, locks, board, stop):
+        service.require_current_jobs(board)
+        if stop.is_set():
+            return
+        schedule = None
+        if "schedule" in self.selected:
+            schedule = ScheduledWork(self.ledger, server=self.server, clock=self.clock, issue=partial(tick, runtime=board))
+        stats = partial(sender_stats.run, transfer=self.transfer, runtime=board) if "stats" in self.selected else None
+        if self.ready:
+            self._start_ready(board, locks)
+        self.active.set()
+        locks.callback(self.active.clear)
+        service.serve(self.status, CHECKOUT or PACKAGE, self.ledger, self.server, self.slug,
+                      self.scopes, stop, self.secret, stats=stats, scheduled_work=schedule,
+                      planned=True, runtime=board, state_factory=self.state_factory,
+                      initialize_state=self.initialize_state)
 
     @contextmanager
     def running(self):

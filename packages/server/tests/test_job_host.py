@@ -183,6 +183,23 @@ class JobHostTest(TestCase):
         with jobs.ownership(self.board):
             pass
 
+    def test_lost_delivery_session_stops_all_jobs_before_recovered_checkout(self):
+        host = self.load()
+        host.active.set()
+        delivery = Event()
+        delivery.set()
+        pool = MagicMock()
+        pool.connection.return_value.__enter__.side_effect = delivery.clear
+        term = jobs._JobTerm(host, [lambda: True, delivery.is_set], pool)
+        self.assertFalse(term.is_set())
+        with self.assertRaises(jobs.PostgresUnavailable), term.connection():
+            self.fail("Recovered lease escaped the stale election.")
+        self.assertTrue(term.wait(0))
+        self.assertEqual(host.health(), "standby")
+        self.assertFalse(host.stop.is_set())
+        delivery.set()
+        self.assertTrue(term.is_set())
+
     def test_watcher_command_and_web_lifecycle(self):
         with self.assertRaisesRegex(ValueError, "No jobs"):
             self.load("watcher")
