@@ -399,6 +399,7 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
         goals.migrate_goal_tickets(db)
         goal_outcomes.ensure_schema(db, versioned=True)
         runtime_observations.ensure_schema(db)
+        db.execute(NOTIFICATION_PREFERENCES)
         notification_log.ensure_schema(db)
         wake_members.ensure_schema(db)
         wake_plan_receipts.ensure_schema(db)

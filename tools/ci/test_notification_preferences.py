@@ -1250,6 +1250,29 @@ class StorageReplayTest(unittest.TestCase):
         self.addCleanup(engine.dispose)
         replay_watch_index_repair(self, lambda **options: self.postgres_app(dsn, **options), engine)
 
+    def test_postgres_preference_audit_distinguishes_lost_choices_from_unrelated_history(self):
+        dsn = self.postgres_fixture()
+        app = self.postgres_app(dsn)
+        client, key = self.board.login(app, "Sam")
+        with closing(Postgres(dsn)) as db:
+            db.execute("DROP TABLE notification_preferences")
+            db.execute("""INSERT INTO audit_events (scope, actor, operation, record_type, record_id, at)
+                          VALUES ('private', ?, 'set-notification-preferences', 'notification_preferences',
+                                  'other', '2026-01-01T00:00:00Z')""", (key,))
+            app = self.postgres_app(dsn, creation_default_subject=self.board.provider.people["Sam"]["sub"])
+            client, _ = self.board.login(app, "Sam")
+            self.assertTrue(self.board.call(client, PREFERENCE).json["task_creations"])
+            self.board.call(client, PREFERENCE, method="POST", json={"task_creations": False})
+            self.assertEqual(db.execute("DELETE FROM notification_preferences WHERE task_creations=0").rowcount, 1)
+            for loss in ("row", "table", "partial layout"):
+                if loss == "table":
+                    db.execute("DROP TABLE notification_preferences")
+                if loss == "partial layout":
+                    db.execute("CREATE TABLE notification_preferences (principal TEXT PRIMARY KEY)")
+                for options in ({}, {"schema_startup": "validate-only"}, {"schema_operation": "upgrade"}):
+                    with self.subTest(loss=loss, options=options), self.assertRaisesRegex(ValueError, "notification_preferences"):
+                        self.postgres_app(dsn, **options)
+
     def test_postgres_missing_registry_or_history_cannot_be_reseeded(self):
         for table in ("projects", "task_steps", "ticket_rollouts"):
             with self.subTest(table=table):
