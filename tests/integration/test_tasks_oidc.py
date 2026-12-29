@@ -24,6 +24,7 @@ from werkzeug.serving import WSGIRequestHandler, make_server
 
 import tasks_browser_push as push
 from postgres_fixture import disposable_schema
+from raft_sessions import PrivateSessionStore
 from tasks_core import create_task_record
 from tasks_projects import for_task, register
 from tasks_ring1 import mark_private
@@ -157,6 +158,11 @@ class OIDCTest(unittest.TestCase):
         self.database = None if self.dsn else self.root / "tasks.sqlite3"
         self.settings = {"issuer": self.provider.url, "client_id": CLIENT, "client_secret": "synthetic-only",
                          "session_dir": self.root / "sessions"}
+        if self.dsn:
+            private = disposable_schema(self.postgres_dsn, self.addCleanup)
+            self.sessions = PrivateSessionStore(lambda: closing(Postgres(private)))
+            self.sessions.initialize()
+            self.settings["session_dir"] = self.sessions
         self.app = self.board()
         self.one = self.member("fixture-one")
         self.two = self.member("fixture-two")
@@ -248,8 +254,12 @@ class OIDCTest(unittest.TestCase):
         self.provider.name = "New Name"
         self.sign_in(visitor)
         self.assertEqual((self.actor(visitor)["id"], self.actor(visitor)["name"]), (self.one, "New Name"))
-        with closing(sqlite3.connect(Path(self.settings["session_dir"]) / "oidc-sessions.sqlite3")) as db:
-            self.assertEqual(db.execute("SELECT DISTINCT token FROM sessions").fetchall(), [("",)])
+        if self.dsn:
+            with self.sessions.connection() as db:
+                self.assertEqual([r[0] for r in db.execute("SELECT DISTINCT token FROM private_sessions")], [""])
+        else:
+            with closing(sqlite3.connect(self.root / "sessions" / "oidc-sessions.sqlite3")) as db:
+                self.assertEqual(db.execute("SELECT DISTINCT token FROM sessions").fetchall(), [("",)])
         self.member("fixture-one", admitted=False)
         self.call(visitor, "/api/v1/tasks", 401)
         self.assertIsNone(self.actor(visitor))
@@ -299,6 +309,11 @@ class OIDCTest(unittest.TestCase):
             with self.subTest(fragment=fragment):
                 self.sign_in(self.app.test_client(), fragment=fragment)
 
+    def assert_no_private_sessions(self):
+        if self.dsn:
+            with self.sessions.connection() as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM private_sessions").fetchone()[0], 0)
+
     def test_wrong_context_state_or_token_cannot_create_a_session(self):
         client = self.app.test_client()
         self.call(client, "/auth/callback", 400, query_string={"code": "unused", "state": "none"})
@@ -317,6 +332,7 @@ class OIDCTest(unittest.TestCase):
         self.provider.invalid_signature = True
         self.sign_in(client, status=401)
         self.assertIsNone(self.actor(client))
+        self.assert_no_private_sessions()
 
     def test_login_requires_validated_id_token_claims(self):
         client = self.app.test_client()
@@ -350,7 +366,7 @@ class OIDCTest(unittest.TestCase):
             configuration({"TASKS_IDENTITY_PROVIDER": "oidc"})
         environment = {"TASKS_IDENTITY_PROVIDER": "oidc", "TASKS_OIDC_ISSUER": self.provider.url,
                        "TASKS_OIDC_CLIENT_ID": CLIENT, "TASKS_OIDC_CLIENT_SECRET": "synthetic-only",
-                       "TASKS_OIDC_SESSION_DIR": str(self.settings["session_dir"]),
+                       "TASKS_OIDC_SESSION_DIR": str(self.root / "sessions"),
                        "TASKS_OIDC_PHOTO_ORIGIN": self.provider.origin}
         self.assertEqual(configuration(environment)["photo_origin"], self.provider.origin)
 
@@ -661,6 +677,7 @@ class OIDCTest(unittest.TestCase):
     def test_discovery_rejects_a_different_issuer_before_redirect(self):
         self.provider.metadata_issuer = "https://other.example.test"
         self.call(self.app.test_client(), "/auth/login", 503)
+        self.assert_no_private_sessions()
 
     def test_photo_import_requires_configuration_and_admitted_verified_claims(self):
         photo_url = self.provider.origin + "/photos/member.png"

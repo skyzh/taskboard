@@ -5,7 +5,6 @@ from contextlib import closing
 import tasks_service
 import test_tasks_marketplace as market
 import test_tasks_service as fixtures
-from postgres_fixture import disposable_schema
 
 
 class BackendFeaturesTest(fixtures.BackendTestCase):
@@ -22,6 +21,7 @@ class BackendFeaturesTest(fixtures.BackendTestCase):
         client = app.test_client()
         path = "/api/v1/tasks/"
         self.assertEqual(client.get(path + "1").json["task"]["title"], "Before")
+        self.assertEqual(client.get("/api/v1/notifications/inbox").status_code, 403)
         board.seed_ticket("Later", dri="Avery", step="Read.")
         self.assertEqual(client.get(path + "2").status_code, 404)
         self.assertEqual(client.post(path[:-1], json={"title": "Unexpected", "step": "Read."}).status_code, 403)
@@ -30,20 +30,10 @@ class BackendFeaturesTest(fixtures.BackendTestCase):
 
     def test_marketplace_separates_servers_and_rechecks_membership(self):
         fixture = market.MarketplaceTest()
-        fixture.setUp()
+        fixture.postgres_dsn = self.postgres_dsn
         self.addCleanup(fixture.doCleanups)
-        dsn = disposable_schema(self.postgres_dsn, self.addCleanup) if self.postgres_dsn else None
-        if dsn:
-            import psycopg
-            from psycopg import sql
-            from taskboard_server.postgres_features import tenant_schema
-
-            admin = self.enterContext(closing(psycopg.connect(dsn, autocommit=True)))
-            parent = admin.execute("SELECT current_schema()").fetchone()[0]
-            for server in (market.SERVER_A, market.SERVER_B):
-                schema = sql.Identifier(tenant_schema(parent, server))
-                self.addCleanup(admin.execute, sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(schema))
-        app = fixture.make_app(postgres_dsn=dsn)
+        fixture.setUp()
+        app = fixture.app
         a, b = app.test_client(), app.test_client()
         self.assertEqual(fixture.task(a).status_code, 401)
         for client, name in ((a, "a"), (b, "b")):
@@ -52,15 +42,15 @@ class BackendFeaturesTest(fixtures.BackendTestCase):
             self.assertEqual(fixture.add(client, name).status_code, 200)
         self.assertEqual(fixture.task(a, query_string={"server_id": market.SERVER_B}).json["task"]["title"], "a")
         self.assertEqual(fixture.task(b).json["task"]["title"], "b")
-        restarted = fixture.make_app(postgres_dsn=dsn).test_client()
+        restarted = fixture.make_app().test_client()
         self.assertEqual(fixture.agent(restarted, "agent-b").status_code, 200)
         self.assertEqual(fixture.task(restarted).json["task"]["title"], "b")
         fixture.provider.installed.remove(market.SERVER_A)
         self.assertEqual(fixture.task(a).status_code, 401)
         self.assertEqual(fixture.add(a, "Revoked").status_code, 401)
-        if dsn:
-            tenant = sql.Identifier(tenant_schema(parent, market.SERVER_B))
-            admin.execute(sql.SQL("DELETE FROM {}.board_settings WHERE key = 'marketplace_server_id'").format(tenant))
+        if fixture.dsn:
+            with closing(fixture.tenant(market.SERVER_B)) as db:
+                db.execute("DELETE FROM board_settings WHERE key = 'marketplace_server_id'")
             self.assertEqual(fixture.task(b).status_code, 503)
-            self.assertEqual(fixture.agent(fixture.make_app(postgres_dsn=dsn).test_client(), "agent-b").status_code, 503)
-            self.assertIsNone(admin.execute("SELECT to_regclass('tasks')").fetchone()[0])
+            self.assertEqual(fixture.agent(fixture.make_app().test_client(), "agent-b").status_code, 503)
+            self.assertIsNone(fixture.admin.execute("SELECT to_regclass('tasks')").fetchone()[0])
