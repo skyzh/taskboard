@@ -18,7 +18,7 @@ from ci_watch import build_checked_commit, git, resolve_commit
 from decision_answer_launch import DecisionAnswerLaunch
 from deploy_main import predecessor_for
 from github_main import (
-    GitHubRateLimited, newest_checked_commit, protected_tip, read_github, repository_path, required_check_evidence,
+    GitHubRateLimited, newest_checked_commit, protected_tip, read_github, repository_path,
     require_protected_tip, respect_rate_limit, verify_branch_policy, verify_required_checks,
 )
 from hosted_compatibility import public_compatibility_proof
@@ -339,13 +339,16 @@ def deploy_changed(config, layout, records, commit, *, tip, read, fetch, operate
                 require_protected_tip(settings, commit, read)
                 verify_policy_receipt(matrix, candidate, base, policy, predecessor, **scope)
 
-            def report_preflight():
-                report.require_open()
-                require_protected_tip(settings, commit, read)
-                if git(config["repo"], "show", "-s", "--format=%T%n%P", commit).decode().splitlines() != [
-                    report.tree, report.parent,
-                ]:
-                    raise ReleaseRejected("Reports requires the approved tree and sole parent.")
+            def main_preflight():
+                require_protected_tip(settings, protected_main, read)
+                if newest_checked_commit(settings, [commit], read) != gate:
+                    raise ReleaseRejected("The selected main release qualification changed.")
+                if report:
+                    report.require_open()
+                    if git(config["repo"], "show", "-s", "--format=%T%n%P", commit).decode().splitlines() != [
+                        report.tree, report.parent,
+                    ]:
+                        raise ReleaseRejected("Reports requires the approved tree and sole parent.")
 
             stage = "transfer"
             with TemporaryDirectory(prefix=".package-", dir=records) as directory:
@@ -354,9 +357,9 @@ def deploy_changed(config, layout, records, commit, *, tip, read, fetch, operate
                 finish_stage("transfer_staging")
                 stage = "protected_tip"
                 if protected_main is not None:
-                    require_protected_tip(settings, protected_main, read)
-                    latest = required_check_evidence(settings, commit, read, suite=gate["check_suite_id"])
-                    evidence["github"] = {**gate, **latest, "main_tip": protected_main}
+                    main_preflight()
+                    attempt_args["preflight"] = main_preflight
+                    evidence["github"] = {**gate, "main_tip": protected_main}
                 elif read is not None:
                     require_protected_tip(settings, commit, read)
                 elif tip(settings) != commit:
@@ -371,7 +374,7 @@ def deploy_changed(config, layout, records, commit, *, tip, read, fetch, operate
                     outcome = operate(config, lambda _: None, checked_main=commit, candidate=candidate,
                                       base=base, source=source, **attempt_args,
                                       **({"preflight": retry_preflight} if attempt is not None else {}),
-                                      **({"report": report, "preflight": report_preflight} if report else {}),
+                                      **({"report": report} if report else {}),
                                       **({"decision_answer": decision_answer} if decision_answer is not None else {}))
         except (GitHubRateLimited, GitHubRequestBudgetDeferred):
             raise

@@ -861,7 +861,7 @@ class ReportStageTest(unittest.TestCase):
         fixture.config.update(github={"repo": "fixture/taskboard"}, slots={})
         gate = {"commit": commit, "check_suite_id": 42}
         for key, value in (("protected_tip", commit), ("newest_checked_commit", gate),
-                           ("required_check_evidence", gate), ("verify_branch_policy", None),
+                           ("verify_branch_policy", None),
                            ("require_protected_tip", None), ("run_matrix", {}), ("verify_policy_receipt", None)):
             self.enterContext(patch("deploy_hosted." + key, return_value=value))
         operate = Mock()

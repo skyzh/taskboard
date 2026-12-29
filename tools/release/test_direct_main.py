@@ -18,6 +18,7 @@ from urllib.error import HTTPError
 
 import operator_deploy
 import test_ci_watch
+from test_hosted_compatibility import qualify_run
 from test_release_plan import release_board
 from deploy_hosted import deploy_once, git_main_tip, main as deploy_hosted_main, matching_public_runtime
 from deploy_main import run_main
@@ -276,6 +277,9 @@ class MainReleaseTest(unittest.TestCase):
                  "status": "in_progress" if commit == tip else "completed"}
                 for index, commit in enumerate(commits, start=1)]
         responses[repo + "/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=100"] = {"workflow_runs": runs}
+        portable = responses[f"{repo}/commits/{eligible}{checks_path}"]["check_runs"][0]
+        qualify_run(responses, runs[0], portable, active)
+        runs[1]["conclusion"] = "failure"
         read, fetch, operate = Mock(side_effect=responses.__getitem__), Mock(), Mock()
         with patch("deploy_hosted.deploy_changed", return_value={"commit": eligible, "status": "released"}) as deploy:
             host = object()
@@ -309,6 +313,82 @@ class MainReleaseTest(unittest.TestCase):
             deploy_once(self.config, read=moved, fetch=Mock(), operate=operate, newest_checked_main=True)
         deploy.assert_not_called()
         self.assertEqual(release_info(layout.current)["commit"], active)
+
+    def test_timer_rejects_changed_qualification_under_lock(self):
+        self.check_qualified_timer(fail_at_start=True)
+
+    def test_timer_selects_compatible_successor_after_failed_qualification(self):
+        self.check_qualified_timer(fail_at_start=False)
+
+    def check_qualified_timer(self, *, fail_at_start):
+        layout, base = self.prepare_target()
+        before = self.ci.check()["commit"]
+        self.ci.write("web/src/title.txt", "Compatible successor")
+        commit = self.ci.commit("Ship a compatible successor")
+        responses = self.github_responses(commit)
+        repo = "/repos/fixture/taskboard"
+        checks = responses[f"{repo}/commits/{commit}/check-runs?filter=latest&per_page=100"]["check_runs"]
+        for check in checks:
+            check["check_suite"] = {"id": 41}
+        run = dict(id=42, head_sha=commit, event="push", head_branch="main", check_suite_id=41,
+                   status="completed", head_repository={"full_name": "fixture/taskboard"})
+        responses[repo + "/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=100"] = {"workflow_runs": [run]}
+        job, notice = qualify_run(responses, run, checks[0], before)
+        restarts = []
+        stage = "selection"
+
+        def operate(config, record, *, checked_main, read_state=False, preflight=None, **kwargs):
+            if read_state:
+                return read_main_state(config, layout, checked_main)
+            self.assertIsNotNone(preflight)
+
+            def verify(artifact, entry):
+                if stage == "start":
+                    job["conclusion"] = "skipped"
+                return [{"schema_version": 1, "status": "pass", "manifest_sha256": entry["candidate"],
+                         "checks": [{"status": "pass"}]}]
+
+            return receive_checked_main(config, layout, checked_main, verify=verify, restart=lambda: restarts.append(True),
+                                        healthy=lambda digest: file_hash(layout.current / "SHA256SUMS") == digest,
+                                        preflight=preflight, **kwargs)
+
+        def tick():
+            return deploy_once(self.config, read=responses.__getitem__, fetch=Mock(), operate=operate,
+                               newest_checked_main=True)
+
+        original = notice["message"]
+        for record, field, value in (
+            (run, "conclusion", "failure"), (job, "conclusion", "failure"), (job, "conclusion", "skipped"),
+            (job, "name", "Release compatibility on the merge preview"), (job, "steps", []),
+            (job["steps"][0], "conclusion", "skipped"), (job, "run_attempt", 2), (job, "head_sha", before),
+            (notice, "message", original.replace(commit, before)), (notice, "message", original.replace("pass", "fail")),
+            (notice, "message", original.replace("true", "false")), (notice, "message", "{}"),
+        ):
+            with self.subTest(field=field, value=value), patch.dict(record, {field: value}):
+                self.assertEqual(tick()["status"], "awaiting-main-ci")
+
+        def matrix(*args, **kwargs):
+            if stage == "handoff":
+                job["conclusion"] = "failure"
+            return {"status": "pass"}
+
+        with patch("deploy_hosted.run_matrix", side_effect=matrix), patch("deploy_hosted.verify_policy_receipt"):
+            stage = "handoff"
+            with self.assertRaisesRegex(ReleaseRejected, "qualification changed"):
+                tick()
+            self.assertFalse(checked_main_receipt(self.config, commit).exists())
+            job["conclusion"] = "success"
+            if fail_at_start:
+                stage = "start"
+                self.assertEqual(tick()["status"], "rejected")
+                self.assertEqual(file_hash(layout.current / "SHA256SUMS"), base)
+                self.assertEqual(restarts, [])
+            else:
+                stage = "success"
+                result = tick()
+                self.assertEqual(result["status"], "released")
+                self.assertEqual(result["evidence"]["github"]["public_qualification"]["after"], commit)
+                self.assertEqual(restarts, [True])
 
     def test_checked_main_poll_reads_private_token_and_limits_it_to_fixed_rest_origin(self):
         secret = self.root / "github-token"

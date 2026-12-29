@@ -174,8 +174,8 @@ def run_public_matrix(artifact, candidate, predecessor, base, browser_policy, py
             "pairings": pairings, "browser": browser}
 
 
-def applicable_public_proof(proof, candidate, base, policy, predecessor, browser_version):
-    if (not isinstance(proof, dict) or policy.get("unavailable_action") is not None or not browser_version
+def public_pairings_match(proof, candidate, base):
+    if (not isinstance(proof, dict)
             or (proof.get("schema"), proof.get("status"), proof.get("candidate"), proof.get("base"))
             != (PUBLIC_SCHEMA, "pass", candidate, base)):
         return False
@@ -188,11 +188,17 @@ def applicable_public_proof(proof, candidate, base, policy, predecessor, browser
         return False
 
     browser = proof.get("browser")
+    return (isinstance(browser, dict) and browser.get("rendered") is True
+            and (browser.get("client"), browser.get("server"), browser.get("task")) == (base, candidate, "T-2"))
+
+
+def applicable_public_proof(proof, candidate, base, policy, predecessor, browser_version):
+    if (policy.get("unavailable_action") is not None or not browser_version
+            or not public_pairings_match(proof, candidate, base)):
+        return False
+    browser = proof["browser"]
     old_index = predecessor / "web/dist/index.html"
-    if (not isinstance(browser, dict) or not old_index.is_file()
-            or (browser.get("client"), browser.get("server"), browser.get("chromium"), browser.get("task"))
-            != (base, candidate, browser_version, "T-2")
-            or browser.get("rendered") is not True
+    if (not old_index.is_file() or browser.get("chromium") != browser_version
             or browser.get("old_html") != sha256(old_index.read_bytes()).hexdigest()):
         return False
 

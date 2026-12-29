@@ -15,6 +15,39 @@ BEFORE = "b" * 40
 APP, RUN, ATTEMPT, PORTABLE_JOB, QUALIFICATION_JOB = 31, 32, 2, 33, 34
 
 
+def qualify_run(responses, run, portable, before):
+    """Supply public REST fixtures for one qualifying main-push attempt."""
+    root = "/repos/" + run["head_repository"]["full_name"]
+    run.update(path=WORKFLOW, run_attempt=1, repository=run["head_repository"], conclusion="success")
+    commit = run["head_sha"]
+    job_id = portable["id"] + 1000
+    head = dict(head_sha=commit, status="completed", conclusion="success")
+    job = dict(head, run_id=run["id"], run_attempt=1, head_branch="main")
+    url = f"{root}/check-runs/{job_id}"
+    step = dict(name=STEP, status="completed", conclusion="success")
+    qualification = dict(job, id=job_id, name=QUALIFICATION, steps=[step], check_run_url="https://api.github.com" + url)
+    responses[f"{root}/actions/jobs/{portable['id']}"] = dict(
+        job, id=portable["id"], name=PORTABLE, check_run_url=f"https://api.github.com{root}/check-runs/{portable['id']}")
+    responses[f"{root}/actions/runs/{run['id']}/attempts/1/jobs?per_page=100"] = {
+        "jobs": [qualification], "total_count": 1,
+    }
+    responses[url] = dict(head, id=job_id, name=QUALIFICATION, app=portable["app"], check_suite=portable["check_suite"])
+    candidate, base = "c" * 64, "d" * 64
+    proof = {
+        "schema": "taskboard-public-compatibility/v1", "status": "pass", "candidate": candidate, "base": base,
+        "pairings": [
+            {"client": candidate, "server": base, "roles": ["candidate"], "workflow": "start-wait-resume",
+             "unavailable_action": "no-new-cli-action-selected"},
+            {"client": base, "server": candidate, "roles": ["predecessor"], "workflow": "start-wait-resume",
+             "default_scope": "all"},
+        ],
+        "browser": {"client": base, "server": candidate, "task": "T-2", "rendered": True},
+    }
+    notice = dict(title=NOTICE, annotation_level="notice", message=json.dumps(dict(before=before, after=commit, proof=proof)))
+    responses[url + "/annotations?per_page=100"] = [notice]
+    return qualification, notice
+
+
 class QualificationProvenanceTest(unittest.TestCase):
     def setUp(self):
         root = f"/repos/{REPO}"
