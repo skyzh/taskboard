@@ -77,7 +77,7 @@ def io_action(origin, name, *, cookie, data=None, query=None):
     return read_json(origin, MOUNT + "/api/v1/raft/" + name, data=data, query=query, cookie=cookie)
 
 
-def verify_contract(predecessor, candidate, *, development_fix_forward=False):
+def verify_contract(predecessor, candidate, *, development_fix_forward=False, create_key_refused=False):
     retired = {"highlights", "set-highlights"}
     removal = development_fix_forward is True and predecessor.keys() - candidate.keys() == retired
     for name, prior in predecessor.items():
@@ -88,6 +88,9 @@ def verify_contract(predecessor, candidate, *, development_fix_forward=False):
         expect(current["endpoint"] == prior["endpoint"], f"Shared action {name} changed method or route.")
         old_params, new_params = prior["parameters"], current["parameters"]
         for field, old in old_params.items():
+            if (create_key_refused is True and name == "create-task" and field == "request_key"
+                    and old["type"] == "string" and old["required"] is False and field not in new_params):
+                continue
             expect(field in new_params and new_params[field]["type"] == old["type"],
                    f"Shared action {name} removed or changed parameter {field}.")
         for field, new in new_params.items():

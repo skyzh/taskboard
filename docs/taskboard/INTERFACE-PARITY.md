@@ -977,7 +977,10 @@ receipt cannot recover that local record.
 
 Use a new ID or omit the flag to create another ticket intentionally.
 Neither the signed action nor browser POST accepts `request_key` for ticket
-creation. Other commands keep their own retry rules.
+creation. The signed action returns HTTP 400 `UNKNOWN_PARAMETER` for the
+retired field. Upgrade the CLI and refresh the action manifest before use.
+Never strip the key and automatically resubmit a failed or uncertain create.
+Other commands keep their own retry rules.
 
 ### Manage relationships from signed clients
 

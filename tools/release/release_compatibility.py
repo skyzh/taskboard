@@ -7,9 +7,10 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from urllib.error import HTTPError
 
 from compatibility_fixture import (
-    LEGACY_TASK, MANIFEST, MOUNT, actions, cli, expect, fixture_server, io_action, read_json, seed,
+    LEGACY_TASK, MANIFEST, MOUNT, CompatibilityFailure, actions, cli, expect, fixture_server, io_action, read_json, seed,
     verify_cli, verify_contract, verify_queue,
 )
 from release_plan import verify_manifest
@@ -123,6 +124,37 @@ def verify_rollback_ledger(python, predecessor, candidate):
                    "The prior release did not observe the upgraded ledger revision.")
 
 
+def verify_create_retirement(previous, candidate, old, current):
+    """Qualify explicit rejection, never compatibility for keyed creates."""
+    prior = previous.get("create-task", {}).get("parameters", {})
+    new = candidate.get("create-task")
+    key = prior.get("request_key")
+    if (not new or not key or key["type"] != "string" or key["required"] is not False
+            or "request_key" in new["parameters"]):
+        return False
+
+    fields = {"title": "Pairing sample", "step": "Verify creation.", "project": "T"}
+    keyed = dict(fields, request_key="pairing-create-1")
+    expect("receipt" in io_action(old[0], "create-task", cookie=old[1], data=keyed),
+           "The predecessor did not accept the keyed create.")
+    origin, cookie = current[:2]
+    revision = MOUNT + "/api/v1/revision"
+    before = read_json(origin, revision, cookie=cookie)
+    try:
+        io_action(origin, "create-task", cookie=cookie, data=keyed)
+    except HTTPError as error:
+        with error:
+            expect(error.code == 400 and json.load(error).get("error") == "UNKNOWN_PARAMETER",
+                   "Expected explicit rejection of create-task.request_key.")
+    else:
+        raise CompatibilityFailure("The candidate accepted a retired create-task.request_key.")
+    expect(read_json(origin, revision, cookie=cookie) == before,
+           "The rejected keyed create changed the candidate ledger.")
+    tickets = [io_action(origin, "create-task", cookie=cookie, data=fields)["key"] for _ in range(2)]
+    expect(tickets == ["T-1", "T-2"], "Unkeyed creates did not produce two distinct tickets.")
+    return True
+
+
 def candidate_pair(artifact, candidate, predecessor, base, policy, root, tls, python, *, development_fix_forward=False):
     with fixture_server(python, predecessor, root / "predecessor", *tls) as old:
         origin, cookie, database, env = old
@@ -132,9 +164,12 @@ def candidate_pair(artifact, candidate, predecessor, base, policy, root, tls, py
         verify_cli(python, artifact, env, origin, cookie, actor)
         with fixture_server(python, artifact, root / "candidate-contract", *tls) as current:
             candidate_actions = actions(read_json(current[0], MANIFEST))
-        retired = verify_contract(previous_actions, candidate_actions, development_fix_forward=development_fix_forward)
+            refused = verify_create_retirement(previous_actions, candidate_actions, old, current)
+        retired = verify_contract(previous_actions, candidate_actions, development_fix_forward=development_fix_forward,
+                                  create_key_refused=refused)
         unavailable = verify_missing_action(policy, artifact, candidate_actions, previous_actions, old, python)
     return {"client": candidate, "server": base, "roles": ["candidate"],
+            **({"candidate_rejects": "create-task.request_key"} if refused else {}),
             **({"retired_highlights": True} if retired else {}),
             "workflow": "start-wait-resume", "unavailable_action": unavailable}
 

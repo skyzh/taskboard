@@ -28,9 +28,19 @@ class TicketCreationTest(fixture.BackendTestCase):
         return self.board.call(client, "/api/v1/tasks", method="POST", json=data, status=status).json
 
     def test_distinct_creates_and_unsupported_keys(self):
-        for send in (self.create, self.post):
-            send(self.owner, dict(self.data, request_key="retired"), 400)
-        tickets = [send(self.owner, self.data)["key"] for send in (self.create, self.post, self.create)]
+        def snapshot():
+            with closing(self.board.connect()) as db:
+                return [[tuple(row) for row in db.execute(f"SELECT * FROM {table} ORDER BY id")]
+                        for table in ("tasks", "events")]
+
+        first = self.create(self.owner, self.data)["key"]
+        before = snapshot()
+        keyed = dict(self.data, request_key="pairing-create-1")
+        self.assertEqual(self.create(self.owner, keyed, 400)["error"], "UNKNOWN_PARAMETER")
+        self.assertEqual(snapshot(), before)
+        self.post(self.owner, keyed, 400)
+        self.assertEqual(snapshot(), before)
+        tickets = [first, self.post(self.owner, self.data)["key"], self.create(self.owner, self.data)["key"]]
         self.assertEqual(len(set(tickets)), 3)
         with closing(self.board.connect()) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM tasks").fetchone()[0], 3)

@@ -19,7 +19,7 @@ from compatibility_fixture import (
 from hosted_compatibility import QUALIFICATION, STEP, WORKFLOW
 from release_compatibility import (
     PUBLIC_SCHEMA, SCHEMA, certificate, run_matrix, supported_clients,
-    verify_missing_action, verify_policy_receipt, verify_receipt,
+    verify_create_retirement, verify_missing_action, verify_policy_receipt, verify_receipt,
 )
 from release_plan import ReleaseRejected
 
@@ -99,6 +99,40 @@ class ReleaseCompatibilityTest(unittest.TestCase):
         verify_receipt(receipt, HEAD, BASE, legacy=LEGACY, development_fix_forward=True)
         with self.assertRaisesRegex(CompatibilityFailure, "development fix-forward"):
             verify_receipt(receipt, HEAD, BASE, legacy=LEGACY)
+
+    def test_silent_acceptance_of_a_retired_key_fails_qualification(self):
+        old = {"create-task": {"parameters": {"request_key": {"type": "string", "required": False}}}}
+        current = {"create-task": {"parameters": {}}}
+        with (patch("release_compatibility.read_json", return_value={"revision": 1}),
+              patch("release_compatibility.io_action", return_value={"receipt": "created"}) as send,
+              self.assertRaisesRegex(CompatibilityFailure, "accepted a retired")):
+            verify_create_retirement(old, current, ("old", "cookie"), ("candidate", "cookie"))
+        self.assertEqual(send.call_count, 2)
+        self.assertEqual(send.call_args_list[0].kwargs["data"], send.call_args_list[1].kwargs["data"])
+
+    def test_only_the_refused_optional_create_key_can_be_retired(self):
+        key = {"type": "string", "required": False}
+        action = {"endpoint": {"method": "POST", "path": "/tasks/api/v1/raft/create-task"},
+                  "parameters": {"request_key": key, "brief": key}}
+        previous = {"create-task": action, "raise-attention": deepcopy(action)}
+        current = deepcopy(previous)
+        del current["create-task"]["parameters"]["request_key"]
+        with self.assertRaisesRegex(CompatibilityFailure, "request_key"):
+            verify_contract(previous, current)
+        verify_contract(previous, current, create_key_refused=True)
+        for name, field in (("create-task", "brief"), ("raise-attention", "request_key")):
+            changed = deepcopy(current)
+            del changed[name]["parameters"][field]
+            with self.assertRaisesRegex(CompatibilityFailure, field):
+                verify_contract(previous, changed, create_key_refused=True)
+        for change in ({"type": "boolean"}, {"required": True}):
+            prior = deepcopy(previous)
+            prior["create-task"]["parameters"]["request_key"] = dict(key, **change)
+            with self.assertRaisesRegex(CompatibilityFailure, "request_key"):
+                verify_contract(prior, current, create_key_refused=True)
+        current["create-task"]["parameters"]["request_key"] = dict(key, type="boolean")
+        with self.assertRaisesRegex(CompatibilityFailure, "request_key"):
+            verify_contract(previous, current, create_key_refused=True)
 
     def test_mounted_shared_cli_keeps_its_default_routes_and_receipts(self):
         with TemporaryDirectory() as directory:
