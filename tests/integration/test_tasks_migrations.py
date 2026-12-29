@@ -353,6 +353,17 @@ startup = "validate-only"
         operator("check", ready=False)
         test.assertEqual(snapshot(), before)
 
+    # The default T still exists, but the ticket points outside the registry.
+    with engine.begin() as connection:
+        connection.exec_driver_sql("UPDATE tasks SET project_prefix = 'LAB' WHERE id = 1")
+    with test.assertRaisesRegex(ValueError, "Unknown ticket project"):
+        restart(schema_startup="validate-only")
+    operator("check", ready=False)
+    with engine.begin() as connection:
+        test.assertEqual(connection.exec_driver_sql("SELECT project_prefix FROM tasks WHERE id = 1").scalar(), "LAB")
+        connection.exec_driver_sql("UPDATE tasks SET project_prefix = 'T' WHERE id = 1")
+    operator("check")
+
     with engine.begin() as connection:
         connection.exec_driver_sql("DROP TABLE external_agent_enrollments")
         connection.exec_driver_sql(external_agents.SCHEMA.replace(

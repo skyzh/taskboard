@@ -9,7 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from taskboard_client.references import DEFAULT
 from taskboard_server.migrate import (
-    GOAL_RELATIONSHIPS, postgres_engine, revision_report, sqlite_engine,
+    GOAL_RELATIONSHIPS, SUMMARY_OWNER, postgres_engine, require_ticket_projects, revision_report, sqlite_engine,
 )
 from taskboard_server.migrations import worker_runs
 from tasks_storage import PostgresUnavailable, postgres_disconnected
@@ -146,8 +146,14 @@ def validate(path, dsn, prepare_reference, *, history=None, public_url, server_i
             )
             if retained is not None:
                 retained(connection.connection.driver_connection)
-            return validate_connection(connection, required, history=history, public_url=public_url, server_id=server_id,
-                                       issuer=issuer, upgrade_preflight=upgrade_preflight, exhaustive=exhaustive)
+            report = validate_connection(
+                connection, required, history=history, public_url=public_url, server_id=server_id, issuer=issuer,
+                upgrade_preflight=upgrade_preflight, exhaustive=exhaustive,
+            )
+            # Only after revision and default validation. Writers already check before seeding.
+            if report["recorded_revision"] in (SUMMARY_OWNER, "0027_requester_reviews"):
+                require_ticket_projects(connection)
+            return report
     except SQLAlchemyError as error:
         underlying = getattr(error, "orig", error)
         if dsn and postgres_disconnected(underlying):
