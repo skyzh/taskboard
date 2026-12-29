@@ -1083,12 +1083,14 @@ class TasksTest(unittest.TestCase):
                 self.assertEqual(main([*flags, "recurring-tick", "--as-of", "2030-01-01T00:00:00Z"]), 0)
                 self.assertEqual(operator.run_operator.call_args.args[0].mode,
                                  "postgres" if flags == ["--postgres"] else "sqlite")
-            self.assertEqual(main(["--db", "board.sqlite3", "maintenance-show", "T", "--by", "Avery"]), 0)
+                self.assertEqual(main([*flags, "maintenance-show", "T", "--by", "Avery"]), 0)
+                with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+                    main([*flags, "maintenance-show", "T"])
             shared.assert_not_called()
             for command in (["recurring-tick", "--project", "T"], ["maintenance-show", "T"]):
                 self.assertEqual(main(command), 0)
                 self.assertEqual(shared.call_args.args[0].mode, "shared")
-            self.assertEqual(operator.run_operator.call_count, 3)
+            self.assertEqual(operator.run_operator.call_count, 4)
 
     def test_source_links_use_the_service_without_server_packages(self):
         context = {"actor": {"kind": "agent", "name": "Avery"}, "board": "https://board.example/tasks/"}

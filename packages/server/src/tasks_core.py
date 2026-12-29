@@ -3062,6 +3062,18 @@ def _run_project_or_receipt(args, *, path=None, db=None):
                 print(json.dumps(import_notification_on(ledger, json.load(receipt))))
 
 
+def _ledger_operation(db, args, path):
+    if args.command == maintenance.READ:
+        with tasks_storage.read(db):
+            project, schedule = maintenance.managed_schedule(db, args.project, args.by)
+            output = json.dumps(maintenance.describe(schedule, project))
+    else:
+        check_operator_schema(db)
+        output = save_task(db, args, evidence_links(getattr(args, "link", ())))
+        _collect_operator_stats(args, path)
+    return output
+
+
 def run_operator(args):
     """Run server and operator commands. Ticket commands use the service."""
     try:
@@ -3084,6 +3096,8 @@ def run_operator(args):
                 with closing(tasks_storage.Postgres(dsn)) as db:
                     if args.command in _PROJECT_AND_RECEIPT_COMMANDS:
                         _run_project_or_receipt(args, db=db)
+                    elif args.command in (maintenance.READ, maintenance.WRITE):
+                        print(_ledger_operation(db, args, None))
                     elif args.command == "recurring-tick":
                         output = save_task(db, args, [])
                         _collect_operator_stats(args, None)
@@ -3166,14 +3180,7 @@ def run_operator(args):
         if not path.is_file():
             raise ValueError("Select an initialized task ledger.")
         with closing(tasks_storage.open_sqlite(path, write_existing=args.command != maintenance.READ)) as db:
-            if args.command == maintenance.READ:
-                with tasks_storage.read(db):
-                    project, schedule = maintenance.managed_schedule(db, args.project, args.by)
-                    output = json.dumps(maintenance.describe(schedule, project))
-            else:
-                check_operator_schema(db)
-                output = save_task(db, args, evidence_links(getattr(args, "link", ())))
-                _collect_operator_stats(args, path)
+            output = _ledger_operation(db, args, path)
         print(output)
     except (LookupError, ValueError, OSError, OverflowError, RuntimeError, sqlite3.Error) as error:
         print(f"tasks: {error}", file=sys.stderr)

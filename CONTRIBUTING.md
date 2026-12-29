@@ -62,7 +62,7 @@ Keep logs in a separate evidence directory.
 ```sh
 pool="$HOME/.cache/taskboard-checks-v1"
 python3 tools/local_test.py --shared "$pool" --prepare
-python3 tools/local_test.py --shared "$pool" -- python -B tools/test_python.py test_local_test
+python3 tools/local_test.py --shared "$pool" -- python -B tools/test_python.py --backend sqlite test_local_test
 python3 tools/local_test.py --shared "$pool" -- sh -ec 'cd web && vite build --base ./ && node --test src/activityControls.test.mjs'
 ```
 
@@ -94,32 +94,40 @@ detached processes require operator cleanup.
 To reproduce the core checks, install dependencies from the lockfiles and build the web assets before running the service tests. The workflow records the exact tool versions.
 
 ```sh
-uv sync --locked --extra websocket --group lint
+uv sync --locked --extra websocket --extra webpush --extra oidc --extra postgres --group lint
 pnpm --dir web install --frozen-lockfile
 pnpm --dir web run build
 uv run --no-sync ruff check .
 pnpm --dir web run lint
-uv run --no-sync python -B -W error::ResourceWarning tools/test_python.py
+uv run --no-sync python -B -W error::ResourceWarning tools/test_python.py --backend sqlite
 (cd web && node --test)
 uv run --no-sync python -B -m unittest discover -s tools/release/checks -p test_release_smoke.py
 test -f tools/release/test_release_compatibility.py
 uv run --no-sync python -B -m unittest discover -s tools/release -p test_release_compatibility.py
 ```
 
-Run the shared backend cases on a disposable PostgreSQL instance with the locked
+Run the same Python tests on both engines using a disposable PostgreSQL instance with the locked
 PostgreSQL, OIDC, WebSocket and Web Push extras. Point the test DSN to a
 loopback database whose user can create and drop fixture schemas.
 
 ```sh
 uv sync --locked --extra postgres --extra oidc --extra websocket --extra webpush
-uv run --no-sync python -B -W error::ResourceWarning tools/test_python.py --backend postgres --matrix-summary matrix.md
+uv run --no-sync python -B -W error::ResourceWarning tools/test_python.py --matrix-summary matrix.md
 ```
 
 The suite reads the disposable DSN from `TASKBOARD_TEST_POSTGRES_DSN`.
-Shared fixtures create a unique schema per test. Keep local-ledger, backend-specific
-and mounted compatibility checks in their existing suites. Name specific engine
-exclusions where shared fixtures exercise both engines. The summary lists those
-exclusions and cases outside the shared matrix.
+Shared fixtures create a unique schema per test. A plain unittest case runs on
+both engines without registration. Use the injected `self.postgres_dsn` when
+constructing a ledger fixture. Running a SQLite file test twice does not verify
+PostgreSQL behavior. Keep engine-specific assertions in the same test and
+verify equivalent outcomes. CI splits the full PostgreSQL inventory into three
+disjoint shards and checks started IDs against selection. Skips are reported
+separately. Use `--backend postgres` to reproduce a single PostgreSQL run.
+
+The public legacy queue check verifies next and paginated list requests without
+a project parameter. Set both `TASKS_TEST_LEGACY_CLI` and
+`TASKS_TEST_LEGACY_CLI_SHA256` to also run the verified predecessor CLI.
+Hosted wire coverage alone does not verify that artifact.
 
 Some release tests require separately pinned artifacts. The test output names any missing fixture. Use synthetic inputs for contributor runs. The [operator guide](tools/release/README.md) covers the exact artifacts and receipts used for deployment.
 

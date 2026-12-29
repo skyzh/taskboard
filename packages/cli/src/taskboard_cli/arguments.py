@@ -161,7 +161,7 @@ def add_review_assessment_flags(command):
 
 EXPLICIT_LEDGER = {"oidc-member", "release-event", "release-observation", "notification-event", "restore-legacy-goals", "migrate-goals"}
 SERVER_COMMANDS = EXPLICIT_LEDGER | {"serve", "register-project", "bind-owner", "import-assignee", "source-event"}
-POSTGRES_OPERATORS = EXPLICIT_LEDGER | {"serve", "postgres-import", "register-project", "recurring-tick"}
+POSTGRES_OPERATORS = EXPLICIT_LEDGER | {READ, WRITE, "serve", "postgres-import", "register-project", "recurring-tick"}
 
 
 def arguments(argv=None):
@@ -1383,6 +1383,8 @@ def arguments(argv=None):
     if args.mode == "postgres":
         if args.db is not None:
             parser.error("--postgres selects the configured connection. Pass the SQLite snapshot to postgres-import.")
+        if args.command in (READ, WRITE) and args.by is None:
+            parser.error(f"{args.command} requires --by when using --postgres.")
         if args.command not in POSTGRES_OPERATORS:
             parser.error("Use --postgres for serving, snapshot import, project setup, membership, or operator actions.")
         if args.command == "serve" and (args.local_readonly or args.marketplace_root or args.websocket_revisions):

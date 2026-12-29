@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from postgres_plan import query_plan
 from datetime import datetime
 import json
 from threading import Barrier
@@ -19,11 +20,6 @@ import test_tasks_service as service
 
 class DiagnosticsFixture(service.BackendTestCase):
     monitor_stats = False
-
-    sqlite_only = {
-        "test_diagnostic_exclusion_does_not_rescan_creations_per_ticket":
-            "Inspects SQLite trace callbacks and EXPLAIN QUERY PLAN parent IDs.",
-    }
 
     def setUp(self):
         f = self.f = service.TasksServiceTest(postgres_dsn=self.postgres_dsn)
@@ -490,8 +486,16 @@ class DeliveryDiagnosticsTest(DiagnosticsFixture):
                         json={**self.options, "agent_scope": "selected", **changes}, status=code)
 
     def test_diagnostic_exclusion_does_not_rescan_creations_per_ticket(self):
-        self.create()
+        for _ in range(3):
+            self.create()
         with closing(self.f.connect()) as db:
+            if self.postgres_dsn:
+                at = self.time(15)
+                _, plan = query_plan(db, lambda: list(diagnostics.candidates(
+                    db, "T", self.options, datetime.fromisoformat(at), at)), "$.diagnostic_project")
+                lookups = [node for node in plan if node.get("Alias") == "e"]
+                self.assertEqual([node["Actual Loops"] for node in lookups], [1], plan)
+                return
             statements = []
             db.set_trace_callback(statements.append)
             at = self.time(15)

@@ -44,7 +44,7 @@ jobs:
       - &portable-install
         name: Install the locked dependencies
         run: |
-          uv sync --locked --extra websocket --extra webpush --group lint
+          uv sync --locked --extra websocket --extra webpush --extra oidc --extra postgres --group lint
           python3 -B tools/release/web_dependencies.py web install
 
       - &portable-build
@@ -101,7 +101,7 @@ jobs:
         run: |
           uv sync --locked --extra websocket --extra oidc
           uv run --no-sync python -B -W error::ResourceWarning tools/test_python.py \
-            --require-no-skips --matrix-summary "$GITHUB_STEP_SUMMARY" test_tasks_oidc
+            --backend sqlite --require-no-skips --matrix-summary "$GITHUB_STEP_SUMMARY" test_tasks_oidc
 
   portable-python:
     name: Portable Python tests
@@ -116,7 +116,7 @@ jobs:
       - name: Run Python tests
         run: >-
           uv run --no-sync python -B -W error::ResourceWarning tools/test_python.py
-          --durations 12 --matrix-summary "$GITHUB_STEP_SUMMARY"
+          --backend sqlite --require-no-skips --durations 12 --matrix-summary "$GITHUB_STEP_SUMMARY"
 
   portable:
     name: Portable checks
@@ -200,7 +200,15 @@ jobs:
           python3 -B tools/release/web_dependencies.py web install
           python3 -B tools/release/web_dependencies.py web build
 
-      - name: Run the shared backend suite on PostgreSQL
+      - name: Check new backend exclusions and worker database opens
+        if: matrix.suite == 'backend' && matrix.shard == '1/3'
+        env:
+          TASKBOARD_TEST_POSTGRES_DSN: postgresql://taskboard_test:taskboard_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/taskboard_test
+        run: |
+          uv run --no-sync python -B -m tools.ci.check_backend_boundary --base HEAD^
+          uv run --no-sync python -B tools/test_python.py --collect-only
+
+      - name: Run the full Python suite on PostgreSQL
         if: matrix.suite == 'backend'
         env:
           TASKBOARD_TEST_POSTGRES_DSN: postgresql://taskboard_test:taskboard_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/taskboard_test

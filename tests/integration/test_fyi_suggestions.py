@@ -1,5 +1,6 @@
 """Signed FYI acknowledgments and private follow-up requests."""
 from concurrent.futures import ThreadPoolExecutor
+from snapshot_fixture import restore
 from contextlib import closing
 from unittest.mock import patch
 
@@ -197,8 +198,6 @@ class FyiSuggestionTest(fixture.BackendTestCase):
                                               (self.number,)).fetchone()), (None, None))
 
     def test_import_retains_private_receipt(self):
-        if not self.postgres_dsn:
-            self.skipTest("Requires a disposable PostgreSQL target")
         import tasks_storage_import
 
         source = FyiSuggestionTest()
@@ -209,7 +208,7 @@ class FyiSuggestionTest(fixture.BackendTestCase):
         target = fixture.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(target.doCleanups)
         target.setUp()
-        tasks_storage_import.import_snapshot(source.board.database, target.postgres_dsn)
+        restore(source.board.database, target)
         app = target.app(portal_reader=True)
         sender, _ = target.login(app, "Avery")
         reader, _ = target.login(app, "Quinn")

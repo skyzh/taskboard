@@ -294,9 +294,11 @@ class AttachmentTest(unittest.TestCase):
         self.upload(path, upload_id)
 
 
-@unittest.skipUnless(os.environ.get("TASKBOARD_ATTACHMENTS_TEST_DSN"), "requires a disposable PostgreSQL database")
 class PostgresAttachmentTest(unittest.TestCase):
     def setUp(self):
+        self.dsn = None
+        if not os.environ.get("TASKBOARD_ATTACHMENTS_TEST_DSN"):
+            return
         import psycopg
         from psycopg.conninfo import make_conninfo
 
@@ -340,12 +342,15 @@ class PostgresAttachmentTest(unittest.TestCase):
         restored_files = files.with_name("restored-attachment-files")
         copytree(files, restored_files)
 
-        with patch.dict(os.environ, {"TASKS_POSTGRES_DSN": self.dsn}), redirect_stdout(StringIO()) as printed:
-            self.assertEqual(tasks_main(["--postgres", "postgres-import", str(snapshot)]), 0)
-            counts = json.loads(printed.getvalue())
-        self.assertEqual((counts["ticket_attachments"], counts["ticket_attachment_bytes"]), (1, 0))
-        self.assertEqual((counts["knowledge_publications"], counts["knowledge_publication_files"]), (1, 1))
-        board.database = None
+        if self.dsn:
+            with patch.dict(os.environ, {"TASKS_POSTGRES_DSN": self.dsn}), redirect_stdout(StringIO()) as printed:
+                self.assertEqual(tasks_main(["--postgres", "postgres-import", str(snapshot)]), 0)
+                counts = json.loads(printed.getvalue())
+            self.assertEqual((counts["ticket_attachments"], counts["ticket_attachment_bytes"]), (1, 0))
+            self.assertEqual((counts["knowledge_publications"], counts["knowledge_publication_files"]), (1, 1))
+            board.database = None
+        else:
+            board.database = snapshot
         board.provider = fixtures.FixtureRaft()
         app = board.app(postgres_dsn=self.dsn, attachment_storage=FilesystemStorage(restored_files))
         signed, _ = board.login(app, "Avery")
@@ -368,7 +373,8 @@ class PostgresAttachmentTest(unittest.TestCase):
         board = fixtures.TasksServiceTest()
         board.setUp()
         self.addCleanup(board.doCleanups)
-        board.database = None
+        if self.dsn:
+            board.database = None
         app = board.app(postgres_dsn=self.dsn, attachment_storage=PostgresStorage())
         avery, _ = board.login(app, "Avery")
         created = board.action(avery, "create-task", {"title": "Bytea fixture", "step": "Read the sample."})
@@ -381,13 +387,18 @@ class PostgresAttachmentTest(unittest.TestCase):
         board.call(avery, path + "/" + item["id"], method="DELETE", status=204)
         board.call(avery, download, status=404)
 
-    def test_retained_empty_file_requires_its_byte_row_even_when_disabled(self):
-        import psycopg
+    def connect(self, board):
+        if self.dsn:
+            import psycopg
+            return psycopg.connect(self.dsn)
+        return sqlite3.connect(board.database, isolation_level=None)
 
+    def test_retained_empty_file_requires_its_byte_row_even_when_disabled(self):
         board = fixtures.TasksServiceTest()
         board.setUp()
         self.addCleanup(board.doCleanups)
-        board.database = None
+        if self.dsn:
+            board.database = None
         app = board.app(postgres_dsn=self.dsn, attachment_storage=PostgresStorage())
         avery, _ = board.login(app, "Avery")
         ticket = board.action(avery, "create-task", {"title": "Empty file", "step": "Read."})["receipt"].split()[0]
@@ -395,18 +406,17 @@ class PostgresAttachmentTest(unittest.TestCase):
             "file": (BytesIO(b""), "empty.txt"), "upload_id": uuid4().hex,
         })
         board.app(postgres_dsn=self.dsn)
-        with psycopg.connect(self.dsn) as db:
+        with closing(self.connect(board)) as db, db:
             self.assertEqual(db.execute("SELECT contents FROM ticket_attachment_bytes").fetchone(), (b"",))
             db.execute("DELETE FROM ticket_attachment_bytes")
         for policy in ("validate-only", "auto"):
             with self.assertRaisesRegex(ValueError, "Restore a verified backup"):
                 board.app(postgres_dsn=self.dsn, schema_startup=policy)
-        with psycopg.connect(self.dsn) as db:
+        with closing(self.connect(board)) as db, db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM ticket_attachments").fetchone(), (1,))
             self.assertEqual(db.execute("SELECT COUNT(*) FROM ticket_attachment_bytes").fetchone(), (0,))
 
     def test_import_rejects_missing_cascade_before_copy(self):
-        import psycopg
         from tasks_storage_import import import_snapshot
 
         board = fixtures.TasksServiceTest()
@@ -416,10 +426,22 @@ class PostgresAttachmentTest(unittest.TestCase):
         snapshot = board.database.with_name("source.sqlite3")
         with closing(sqlite3.connect(board.database)) as source, closing(sqlite3.connect(snapshot)) as target:
             source.backup(target)
+        if not self.dsn:
+            from taskboard_server.migrations.attachment_storage import BYTE_SCHEMA
+            with closing(sqlite3.connect(snapshot)) as db:
+                db.execute("DROP TABLE ticket_attachment_bytes")
+                db.execute(BYTE_SCHEMA.replace(" ON DELETE CASCADE", ""))
+                before = db.execute("SELECT * FROM board_settings ORDER BY key").fetchall()
+            board.database = snapshot
+            with self.assertRaisesRegex(ValueError, "Restore a verified backup"):
+                board.app(schema_operation="upgrade")
+            with closing(sqlite3.connect(snapshot)) as db:
+                self.assertEqual(db.execute("SELECT * FROM board_settings ORDER BY key").fetchall(), before)
+            return
         board.database = None
         board.provider = fixtures.FixtureRaft()
         board.app(postgres_dsn=self.dsn, attachment_storage=PostgresStorage())
-        with psycopg.connect(self.dsn) as db:
+        with closing(self.connect(board)) as db, db:
             db.execute("ALTER TABLE ticket_attachment_bytes DROP CONSTRAINT ticket_attachment_bytes_attachment_id_fkey")
             db.execute("ALTER TABLE ticket_attachment_bytes ADD FOREIGN KEY (attachment_id) REFERENCES ticket_attachments(id)")
             before = db.execute("SELECT * FROM board_settings ORDER BY key").fetchall()
@@ -427,5 +449,5 @@ class PostgresAttachmentTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Restore a verified backup"):
                 import_snapshot(snapshot, self.dsn)
             copy.assert_not_called()
-        with psycopg.connect(self.dsn) as db:
+        with closing(self.connect(board)) as db, db:
             self.assertEqual(db.execute("SELECT * FROM board_settings ORDER BY key").fetchall(), before)

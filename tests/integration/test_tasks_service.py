@@ -213,8 +213,6 @@ class TasksServiceTest(BackendTestCase):
             "Checks the retired on-disk task-note route on the local read-only SQLite preview.",
         "test_taskboard_release_fields_follow_batch_receipts":
             "Verifies raw SQLite event equality and PRAGMA foreign_key_check after operator receipts.",
-        "test_verified_legacy_cli_next_and_list_against_project_service":
-            "Uses an optional pinned local predecessor fixture. The PostgreSQL job has a separate mounted predecessor replay.",
     }
     def __init__(self, methodName="runTest", *, postgres_dsn=None):
         super().__init__(methodName)
@@ -279,6 +277,42 @@ class TasksServiceTest(BackendTestCase):
         args = Namespace(command="add", title=title, dri=dri, step=step, project=project, brief=brief, by=None)
         with closing(self.connect()) as db:
             return save_task(db, args, []).split()[0]
+
+    def predecessor(self):
+        """Legacy inputs exist only on SQLite. Exercise the selected engine after adoption."""
+        if not self.postgres_dsn:
+            return self
+        source = TasksServiceTest()
+        source.setUp()
+        self.addCleanup(source.doCleanups)
+        source.provider = self.provider
+        return source
+
+    def adopt(self, source):
+        if source is self:
+            return
+        from tasks_storage_import import import_snapshot
+        source.app(portal_reader=True)
+        snapshot = source.scratch / "fixture.sqlite"
+        with closing(source.connect()) as db, closing(sqlite3.connect(snapshot)) as copy:
+            db.backup(copy)
+        import_snapshot(snapshot, self.postgres_dsn)
+
+    def check_references(self, db):
+        if self.postgres_dsn:
+            self.assertEqual(db.execute("""
+                SELECT conname FROM pg_constraint
+                WHERE connamespace = current_schema()::regnamespace AND contype = 'f' AND NOT convalidated
+            """).fetchall(), [])
+        else:
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def ledger_state(self):
+        if not self.postgres_dsn:
+            return self.database.read_bytes()
+        with closing(self.connect()) as db:
+            return {table: [tuple(row) for row in db.execute(f"SELECT * FROM {table} ORDER BY 1, 2, 3")]
+                    for table in ("tasks", "events", "board_principals")}
 
     def seed_historical_ticket(self, title, step, links=()):
         from signal_ledger import fixture_ledger
@@ -4742,11 +4776,29 @@ class TasksServiceTest(BackendTestCase):
         self.call(reader, "/api/v1/tasks/2", status=404)
         self.assertEqual(self.call(reader, "/api/v1/tasks/COURSE-1").json["task"]["key"], "COURSE-1")
 
-    def test_verified_legacy_cli_next_and_list_against_project_service(self):
+    def test_legacy_next_and_paginated_list_against_project_service(self):
+        # Replay the pre-project request shape including a continuation. Force
+        # one item per page so a foreign task sits between the two local IDs.
+        _, reader = self.legacy_queue_fixture()
+        ready = self.action(reader, "my-queue", query_string={"state": "ready", "order": "priority", "limit": "1"})
+        self.assertEqual([task["key"] for task in ready["items"]], ["T-1"])
+        self.action(reader, "create-task", {"title": "Second local task", "step": "Check page two."})
+        first = self.action(reader, "my-queue", query_string={"limit": "1"})
+        self.assertIsNotNone(first["next_cursor"])
+        second = self.action(reader, "my-queue", query_string={"limit": "1", "before": first["next_cursor"]})
+        self.assertIsNone(second["next_cursor"])
+        self.assertCountEqual([item["title"] for item in first["items"] + second["items"]],
+                              ["Original Ready task", "Second local task"])
+
+        # A configured operator replay additionally executes the real CLI.
+        # Keep the original two-task fixture independent of the pagination case.
+        self.verify_legacy_cli_if_configured()
+
+    def verify_legacy_cli_if_configured(self):
         legacy_root = os.environ.get("TASKS_TEST_LEGACY_CLI")
         legacy_digest = os.environ.get("TASKS_TEST_LEGACY_CLI_SHA256")
         if not (legacy_root or legacy_digest):
-            self.skipTest("Set the optional legacy CLI fixture path and digest.")
+            return
         self.assertTrue(legacy_root and legacy_digest, "Set TASKS_TEST_LEGACY_CLI and TASKS_TEST_LEGACY_CLI_SHA256.")
         old = Path(legacy_root).resolve()
         manifest = (old / "SHA256SUMS").read_bytes()
@@ -4762,7 +4814,10 @@ class TasksServiceTest(BackendTestCase):
                 return error.code
             self.fail("The legacy CLI did not exit.")
 
-        _, avery = self.legacy_queue_fixture()
+        board = TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        _, avery = board.legacy_queue_fixture()
         with patch.dict(sys.modules):
             for name in ("watches", "workers", "tasks_core", "tasks_shared_cli"):
                 spec = spec_from_file_location(name, old / f"{name}.py")
@@ -4770,7 +4825,7 @@ class TasksServiceTest(BackendTestCase):
                 sys.modules[name] = module
                 spec.loader.exec_module(module)
             for verb in ("next", "list"):
-                status, output, errors = self.shared_cli(avery, verb, entrypoint=old_main)
+                status, output, errors = board.shared_cli(avery, verb, entrypoint=old_main)
                 self.assertEqual((status, errors), (0, ""), verb)
                 self.assertIn("T-1", output)
                 self.assertIn("Original Ready task", output)
@@ -7264,11 +7319,12 @@ class TasksServiceTest(BackendTestCase):
             (None, "T"),
             (lifecycle, "LAB"),
         )
+        source = self.predecessor()
         for index, (change, project) in enumerate(cases):
             with self.subTest(change=change, project=project):
-                self.database = self.scratch / f"legacy-{index}.sqlite3"
-                self.seed_unscoped_registry_ledger()
-                with closing(sqlite3.connect(self.database)) as db, db:
+                source.database = self.scratch / f"legacy-{index}.sqlite3"
+                source.seed_unscoped_registry_ledger()
+                with closing(sqlite3.connect(source.database)) as db, db:
                     if change == maintenance or project:
                         db.execute("""
                             INSERT INTO recurring_definitions
@@ -7281,42 +7337,53 @@ class TasksServiceTest(BackendTestCase):
                         ensure_project_binding(db)
                         db.execute("UPDATE recurring_definitions SET project_prefix = ? WHERE id = 1", (project,))
                     self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "delete")
-                before = self.database.read_bytes()
+                before = source.database.read_bytes()
                 with patch.object(migrate, "bootstrap_writer") as writer:
                     for options in ({}, {"schema_operation": "upgrade"}):
                         with self.assertRaisesRegex(ValueError, "Missing project_owner_grants"):
-                            self.app(**options)
-                        self.assertEqual(self.database.read_bytes(), before)
-                        with closing(sqlite3.connect(self.database)) as db:
+                            source.app(**options)
+                        self.assertEqual(source.database.read_bytes(), before)
+                        with closing(sqlite3.connect(source.database)) as db:
                             self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "delete")
                     writer.assert_not_called()
+                if self.postgres_dsn:
+                    from tasks_storage_import import import_snapshot
+                    with self.assertRaises(ValueError):
+                        import_snapshot(source.database, self.postgres_dsn)
+                    with closing(self.connect()) as db:
+                        self.assertIsNone(db.execute("SELECT to_regclass('tasks')").fetchone()[0])
+                    self.assertEqual(source.database.read_bytes(), before)
 
     def test_project_registry_preserves_legacy_links_and_scopes_queues(self):
-        legacy_events = self.seed_unscoped_registry_ledger()
-        app = self.app(portal_reader=True)
-        with closing(sqlite3.connect(self.database)) as db:
+        source = self.predecessor()
+        legacy_events = source.seed_unscoped_registry_ledger()
+        app = source.app(portal_reader=True)
+        with closing(sqlite3.connect(source.database)) as db:
             self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "wal")
             self.assertEqual(db.execute("SELECT COUNT(*) FROM project_owner_grants").fetchone()[0], 0)
         for actor in ("Avery", "Blake"):
-            bind_owner(self.database, SERVER, "agent", self.provider.people[actor]["sub"], actor)
+            bind_owner(source.database, SERVER, "agent", self.provider.people[actor]["sub"], actor)
+        if self.postgres_dsn:
+            self.adopt(source)
+            app = self.app(portal_reader=True)
         avery, _ = self.login(app, "Avery")
         blake, _ = self.login(app, "Blake")
         viewer = app.test_client()
         self.cli("register-project", "T", "Taskboard", "--dri", "Avery")
         self.cli("register-project", "course", "Synthetic course", "--dri", "Blake")
 
-        with closing(sqlite3.connect(self.database)) as db:
-            self.assertEqual(db.execute("""
+        with closing(self.connect()) as db:
+            self.assertEqual(list(map(tuple, db.execute("""
                 SELECT id, task_id, action, actor, at, state, note, waiting_on, links, context FROM events ORDER BY id
-            """).fetchall(), legacy_events)
+            """))), legacy_events)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM events WHERE backfill").fetchone()[0], 0)
-            self.assertEqual(db.execute("""
+            self.assertEqual(list(map(tuple, db.execute("""
                 SELECT task_id, watcher, after_event, watch_mode, inbox_after_event FROM task_watches
-            """).fetchall(), [(1, "Blake", 1, "summary_and_inbox", None)])
-            self.assertEqual(db.execute("SELECT id, title, dri FROM tasks").fetchall(), [(1, "Original task", "Avery")])
-            self.assertEqual(db.execute("SELECT * FROM task_tags").fetchall(), [(1, "legacy")])
-            self.assertEqual(db.execute("SELECT * FROM milestones").fetchall(), [(1, "Release", "[]")])
-            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+            """))), [(1, "Blake", 1, "summary_and_inbox", None)])
+            self.assertEqual(list(map(tuple, db.execute("SELECT id, title, dri FROM tasks"))), [(1, "Original task", "Avery")])
+            self.assertEqual(list(map(tuple, db.execute("SELECT * FROM task_tags"))), [(1, "legacy")])
+            self.assertEqual(list(map(tuple, db.execute("SELECT * FROM milestones"))), [(1, "Release", "[]")])
+            self.check_references(db)
 
         directory = self.call(viewer, "/api/v1/projects").get_json()
         self.assertEqual([row["prefix"] for row in directory["items"]], ["T", "COURSE"])
@@ -14734,8 +14801,9 @@ class TasksServiceTest(BackendTestCase):
         )[0], 1)
 
     def test_prepare_preserves_requests_from_the_previous_schema(self):
-        self.seed_historical_ticket("Review the board", "Open the board.")
-        with closing(sqlite3.connect(self.database)) as db, db:
+        source = self.predecessor()
+        source.seed_historical_ticket("Review the board", "Open the board.")
+        with closing(sqlite3.connect(source.database)) as db, db:
             db.execute("""
                 CREATE TABLE attention_requests (
                     id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES tasks (id),
@@ -14754,15 +14822,16 @@ class TasksServiceTest(BackendTestCase):
                 )
             """)
             db.execute("INSERT INTO attention_wait_links VALUES (22, 1, NULL)")
+        self.adopt(source)
         self.app(portal_reader=True)
-        with closing(sqlite3.connect(self.database)) as db:
+        with closing(self.connect()) as db:
             requests = db.execute("""
                 SELECT id, task_id, sender, recipient, reason, links, raised_at, handled_at,
                        remind_on, unblocks_task_id, request_key, intent
                 FROM attention_requests
             """).fetchall()
-            self.assertEqual(requests, [(*before, None, None, None, None)])
-            self.assertEqual(db.execute("SELECT * FROM attention_wait_links").fetchall(), [(22, 1, None, None)])
+            self.assertEqual(list(map(tuple, requests)), [(*before, None, None, None, None)])
+            self.assertEqual([tuple(row) for row in db.execute("SELECT * FROM attention_wait_links")], [(22, 1, None, None)])
 
     def test_milestone_and_history_labels_preserve_stable_profile_keys(self):
         app = self.app(portal_reader=True)
@@ -14814,7 +14883,11 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(self.call(blake, route).get_json()["items"], newest["items"] + older["items"])
 
     def test_taskboard_release_fields_follow_batch_receipts(self):
-        self.seed_historical_ticket("First change", "Inspect the fixture.")
+        source = self.predecessor()
+        source.seed_historical_ticket("First change", "Inspect the fixture.")
+        if self.postgres_dsn:
+            bind_owner(source.database, SERVER, "agent", self.provider.people["Avery"]["sub"], "Avery")
+        self.adopt(source)
         self.cli("register-project", "COURSE", "Fictional course", "--dri", "Avery")
         app = self.app(portal_reader=True)
         avery, _ = self.login(app, "Avery")
@@ -14837,8 +14910,8 @@ class TasksServiceTest(BackendTestCase):
         def queue(suffix=""):
             return self.call(viewer, "/api/v1/deploy-queue" + suffix).get_json()
 
-        with closing(sqlite3.connect(self.database)) as db:
-            initial_events = db.execute("SELECT * FROM events ORDER BY id").fetchall()
+        with closing(self.connect()) as db:
+            initial_events = [tuple(row) for row in db.execute("SELECT * FROM events ORDER BY id")]
         directory = self.call(viewer, "/api/v1/projects").get_json()["items"]
         self.assertEqual(directory[0]["release_queue"]["ticket_fields"], ["queued_for_release", "release_number"])
         self.assertNotIn("release_queue", directory[1])
@@ -14892,9 +14965,9 @@ class TasksServiceTest(BackendTestCase):
         before = queue("?limit=1")["next_cursor"]
         self.assertEqual(queue(f"?limit=1&before={before}")["items"][0]["release_id"], "uncertain-batch")
         self.assertEqual(ticket("COURSE-1"), course)
-        with closing(sqlite3.connect(self.database)) as db:
-            self.assertEqual(db.execute("SELECT * FROM events ORDER BY id").fetchall(), initial_events)
-            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+        with closing(self.connect()) as db:
+            self.assertEqual([tuple(row) for row in db.execute("SELECT * FROM events ORDER BY id")], initial_events)
+            self.check_references(db)
 
     def test_reports_project_only_linked_terminal_receipts_and_keep_the_owner_step(self):
         app = self.app(portal_reader=True)
@@ -17043,24 +17116,26 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(receipt(sam, first), answer)
 
     def test_decision_receipt_preserves_a_newer_profile_and_the_bound_recipient(self):
+        source = self.predecessor()
         recipient = "Sam's historical ledger key"
-        db = self.seed_historical_ticket("Choose the export", "Collect examples.")
+        db = source.seed_historical_ticket("Choose the export", "Collect examples.")
         self.seed_decision(db, 1, "Inspect the sample.", "Which format?", recipient)
-        bind_owner(self.database, SERVER, "human", self.provider.people["Sam"]["sub"], recipient)
+        bind_owner(source.database, SERVER, "human", self.provider.people["Sam"]["sub"], recipient)
+        self.adopt(source)
         app = self.app(portal_reader=True)
         sam, key = self.login(app, "Sam")
         self.assertEqual(key, recipient)
-        with closing(sqlite3.connect(self.database)) as db, db:
+        with closing(self.connect()) as db, write(db):
             request_id = db.execute("SELECT id FROM events WHERE action = 'assign-human'").fetchone()[0]
             db.execute("UPDATE board_principals SET name = ? WHERE ledger_key = ?",
                        ("Sam's newer display name", recipient))
-        before = self.database.read_bytes()
+        before = self.ledger_state()
 
         response = self.call(sam, f"/api/v1/tasks/T-1/decision/{request_id}")
         self.assertEqual(response.json, {"status": "open", "answer": None})
         self.assertEqual(response.headers["Cache-Control"], "no-store")
-        self.assertEqual(self.database.read_bytes(), before)
-        with closing(sqlite3.connect(self.database)) as db:
+        self.assertEqual(self.ledger_state(), before)
+        with closing(self.connect()) as db:
             self.assertEqual(
                 db.execute("SELECT name FROM board_principals WHERE ledger_key = ?", (recipient,)).fetchone()[0],
                 "Sam's newer display name",
@@ -17612,6 +17687,7 @@ class TasksServiceTest(BackendTestCase):
             self.assertEqual(fetch.call_count, 2)
 
     def test_existing_profile_rows_keep_board_edits_during_upgrade(self):
+        source = self.predecessor()
         from signal_ledger import fixture_ledger
 
         name = "Sam"
@@ -17622,7 +17698,7 @@ class TasksServiceTest(BackendTestCase):
         photo = BytesIO()
         Image.new("RGB", (3, 3), "blue").save(photo, format="PNG")
         digest = sha256(photo.getvalue()).hexdigest()
-        db = fixture_ledger(self, self.database, historical=True)
+        db = fixture_ledger(self, source.database, historical=True)
         with db:
             db.execute("""
                 CREATE TABLE board_principals (
@@ -17637,6 +17713,7 @@ class TasksServiceTest(BackendTestCase):
                 (SERVER, "human", person["sub"], key, "sam", name, picture, None, "", photo.getvalue(), digest),
             )
 
+        self.adopt(source)
         with patch("raft_auth._send_photo") as fetch:
             sam, actor_id = self.login(self.app(), name)
             actor = self.call(sam, "/api/v1/session").json["actor"]
@@ -17759,13 +17836,15 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual((handoff["state"], handoff["note"]), ("ready", "JSON · Approved."))
 
     def test_service_hides_legacy_evidence_and_preserves_existing_export(self):
+        source = self.predecessor()
         evidence = self.scratch / "private path.txt"
         evidence.write_text("Synthetic local evidence", encoding="utf-8")
-        self.seed_historical_ticket("Existing task", "Read evidence.", [("Existing evidence", evidence.as_uri())])
-        export = self.database.with_name(self.database.name + ".tasks.board.html")
+        source.seed_historical_ticket("Existing task", "Read evidence.", [("Existing evidence", evidence.as_uri())])
+        export = source.database.with_name(source.database.name + ".tasks.board.html")
         export.write_bytes(b"Historical export")
         export_before = export.read_bytes()
-        bind_owner(self.database, SERVER, "agent", self.provider.people["Avery"]["sub"], "Avery")
+        bind_owner(source.database, SERVER, "agent", self.provider.people["Avery"]["sub"], "Avery")
+        self.adopt(source)
         app = self.app()
         avery, actor_id = self.login(app, "Avery")
         self.assertEqual(actor_id, "Avery")
@@ -18348,22 +18427,24 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(self.call(viewer, "/api/v1/tasks/T-1").json["task"]["title"], "Existing ticket")
 
     def test_portal_reader_opens_board_views_and_preserves_shared_boundaries(self):
+        source = self.predecessor()
         evidence = self.scratch / "Local evidence.txt"
         evidence.write_text("Host-only fixture.", encoding="utf-8")
-        db = self.seed_historical_ticket("Prepare release", "Read the plan.")
+        db = source.seed_historical_ticket("Prepare release", "Read the plan.")
         save_task(db, Namespace(command="start", id=1, by="Avery", note="Verify the results.",
                                 checklist_step=["Review samples"], start_check=[], check=[1]),
                   [("Local evidence", evidence.as_uri())])
         with write(db):
             db.execute("INSERT INTO task_tags VALUES (1, 'legacy')")
             db.execute("INSERT INTO milestones VALUES (1, 'Release', '[]')")
-        self.seed_historical_ticket("Choose release time", "Ask the reviewer.")
+        source.seed_historical_ticket("Choose release time", "Ask the reviewer.")
         self.seed_decision(db, 2, "Prepare the question.", "Release today?", "Sam")
         dist = self.scratch / "static"
         dist.mkdir()
         (dist / "index.html").write_text("<title>Tasks fixture</title>", encoding="utf-8")
+        self.adopt(source)
         app = create_app(
-            self.database, public_url=ORIGIN + BASE, portal_reader=True,
+            None if self.postgres_dsn else self.database, postgres_dsn=self.postgres_dsn, public_url=ORIGIN + BASE, portal_reader=True,
             portal_upstream_token=PORTAL_FIXTURE, dist=dist,
         )
         viewer = app.test_client()
@@ -18871,18 +18952,26 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(self.action(avery, "my-queue")["items"][0]["note"], "Other · Approved.")
 
     def test_occupied_port_leaves_the_selected_sqlite_ledger_untouched(self):
-        self.seed_historical_ticket("Offline task", "Read the sample.")
-        original = self.database.read_bytes()
+        source = self.predecessor()
+        source.seed_historical_ticket("Offline task", "Read the sample.")
+        self.adopt(source)
+        original = self.ledger_state()
         static = self.scratch / "fixture-assets"
         static.mkdir()
         (static / "index.html").write_text("<title>Fixture</title>", encoding="utf-8")
+        if self.postgres_dsn:
+            self.enterContext(patch.dict(os.environ, {
+                "TASKS_PUBLIC_URL": ORIGIN + BASE, "TASKS_PORTAL_UPSTREAM_TOKEN": PORTAL_FIXTURE,
+                "TASKS_RAFT_CLIENT_SECRET": "",
+            }))
         with socket.socket() as occupied:
             occupied.bind(("127.0.0.1", 0))
             occupied.listen()
             port = occupied.getsockname()[1]
             with patch("tasks_service.DIST", static), self.assertRaises(OSError):
-                serve(self.database, "127.0.0.1", port, local_readonly=True)
-        self.assertEqual(self.database.read_bytes(), original)
+                serve(None if self.postgres_dsn else self.database, "127.0.0.1", port,
+                      local_readonly=not self.postgres_dsn, portal_reader=bool(self.postgres_dsn), postgres_dsn=self.postgres_dsn)
+        self.assertEqual(self.ledger_state(), original)
 
     def test_verified_browser_sign_in_returns_to_the_task_and_event_fragments(self):
         ticket = self.seed_ticket("Approve the export", dri="Avery", step="Review the sample.")

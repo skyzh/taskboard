@@ -570,12 +570,15 @@ class ReportsSummaryTest(unittest.TestCase):
 
     def test_pooled_active_owner_query_matches_the_ordinary_connection(self):
         with closing(self.board.connect()) as db:
-            if not isinstance(db, Postgres):
-                self.skipTest("Server-side preparation requires PostgreSQL.")
             queries = BoardQueries(db, "https://board.example/", principal=self.viewer)
             for project in ("T", None):
                 args = dict(view="active", before=None, limit=10, project=project, summary=True, viewer=self.viewer)
                 expected = queries.reports(**args)
+                if not isinstance(db, Postgres):
+                    with closing(self.board.connect()) as fresh:
+                        other = BoardQueries(fresh, "https://board.example/", principal=self.viewer)
+                        self.assertEqual(other.reports(**args), expected)
+                    continue
                 with patch.object(db, "release", Mock()), patch.object(db, "prepared_read", wraps=db.prepared_read) as read:
                     self.assertEqual(queries.reports(**args), expected)
                     self.assertTrue(read.called)

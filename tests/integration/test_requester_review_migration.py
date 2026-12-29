@@ -1,5 +1,6 @@
 """Populated requester review upgrades on both supported databases."""
 
+from snapshot_fixture import restore
 from contextlib import closing
 from datetime import datetime, timezone
 from unittest.mock import patch
@@ -124,8 +125,6 @@ class RequesterReviewMigrationTest(fixture.BackendTestCase):
                 self.restart(schema_startup=mode)
 
     def test_import_preserves_deadlines_or_backfills_legacy_snapshot(self):
-        if not self.postgres_dsn:
-            self.skipTest("Import requires a PostgreSQL destination.")
         from tasks_storage_import import import_snapshot
 
         for legacy in (False, True):
@@ -149,14 +148,12 @@ class RequesterReviewMigrationTest(fixture.BackendTestCase):
                     db.execute("INSERT INTO requester_reviews VALUES ('attention', 1, '2030-04-09T02:00:00Z', 'Keep')")
             with patch.object(requester_reviews, "datetime") as clock:
                 clock.now.return_value = datetime(2030, 4, 1, 23, 45, tzinfo=timezone.utc)
-                import_snapshot(source.database, target.postgres_dsn)
+                restore(source.database, target)
             with closing(target.connect()) as db:
                 rows = [tuple(row) for row in db.execute("SELECT due_at, evidence FROM requester_reviews")]
                 self.assertEqual(rows, [("2030-04-02T00:45:00Z", None) if legacy else ("2030-04-09T02:00:00Z", "Keep")])
 
     def test_mixed_legacy_import_fills_only_missing_open_reviews(self):
-        if not self.postgres_dsn:
-            self.skipTest("Import requires a PostgreSQL destination.")
         from pathlib import Path
         from tasks_storage_import import import_snapshot
         from tasks_storage import Postgres
@@ -190,16 +187,25 @@ class RequesterReviewMigrationTest(fixture.BackendTestCase):
         target = fixture.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         target.setUp()
         self.addCleanup(target.doCleanups)
-        with patch("tasks_storage_import.verify_notifications", side_effect=ValueError("abort after copy")):
+        if self.postgres_dsn:
+            with patch("tasks_storage_import.verify_notifications", side_effect=ValueError("abort after copy")):
+                with self.assertRaisesRegex(ValueError, "abort after copy"):
+                    restore(path, target)
+            with closing(Postgres(target.postgres_dsn)) as db:
+                self.assertFalse(db.has_table("events"))
+        else:
+            def abort(counts):
+                self.assertEqual(counts["requester_reviews"], 2)
+                raise ValueError("abort after copy")
+
             with self.assertRaisesRegex(ValueError, "abort after copy"):
-                import_snapshot(path, target.postgres_dsn)
-        with closing(Postgres(target.postgres_dsn)) as db:
-            self.assertFalse(db.has_table("events"))
+                restore(path, target, after_copy=abort)
+            self.assertFalse(target.database.exists())
         self.assertTrue(path.read_bytes() == before)
 
         with patch.object(requester_reviews, "datetime") as clock:
             clock.now.return_value = datetime(2030, 4, 1, 23, 45, tzinfo=timezone.utc)
-            import_snapshot(path, target.postgres_dsn)
+            restore(path, target)
         self.assertTrue(path.read_bytes() == before)
         for repeat in (False, True):
             if repeat:

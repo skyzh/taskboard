@@ -933,14 +933,6 @@ def replay_review_start_window(test, fixture, app, open_board):
 class RecurringFixtureTest(unittest.TestCase):
     backend_matrix = True
     postgres_dsn = None
-    sqlite_only = {
-        "test_local_operators_without_sqlalchemy": "Runs the standalone SQLite operator commands.",
-        "test_parallel_local_replay_issues_one_task": "Uses two operator processes writing the same SQLite file.",
-        "test_scheduler_requires_explicit_local_database": "Checks argument guards for the SQLite operator.",
-        "test_project_setup_retry_and_schedule_edits_preserve_occurrence_ids": "Checks SQLite maintenance commands.",
-        "test_browser_schedules_scope_reads_and_share_cli_transitions": "Compares SQLite maintenance-show with the browser.",
-    }
-
     def signed_board(self):
         fixture = service_fixture.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(fixture.doCleanups)
@@ -1535,14 +1527,14 @@ class RecurringFixtureTest(unittest.TestCase):
 
     def test_local_operators_without_sqlalchemy(self):
         self.define()
-        with TemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory, self.fixture.operator_args() as operator:
             # The operator environment has Pillow but no server migration stack.
             (Path(directory) / "sqlalchemy.py").write_text("raise ImportError('unexpected SQLAlchemy import')\n")
             sources = [directory, *(str(ROOT / "packages" / name / "src") for name in ("server", "client"))]
 
             def run(script, *args):
                 return subprocess.run(
-                    [sys.executable, "-B", str(ROOT / script), "--db", str(self.fixture.database), *args],
+                    [sys.executable, "-B", str(ROOT / script), *operator, *args],
                     env={**os.environ, "PYTHONPATH": os.pathsep.join(sources)},
                     check=True, text=True, capture_output=True, timeout=15,
                 ).stdout
@@ -1554,8 +1546,8 @@ class RecurringFixtureTest(unittest.TestCase):
 
     def test_parallel_local_replay_issues_one_task(self):
         self.define()
-        args = [sys.executable, "-B", str((ROOT / "tasks")),
-                "--db", str(self.fixture.database), "recurring-tick", "--as-of", ZERO]
+        operator = self.enterContext(self.fixture.operator_args())
+        args = [sys.executable, "-B", str(ROOT / "tasks"), *operator, "recurring-tick", "--as-of", ZERO]
 
         def run_tick(_):
             result = subprocess.run(args, check=True, text=True, capture_output=True, timeout=15)

@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 from pathlib import Path
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -19,7 +20,7 @@ from uuid import UUID
 from postgres_fixture import disposable_schema
 from tasks_core import create_task_record
 from tasks_service import prepare
-from tasks_storage import write
+from tasks_storage import Postgres, open_sqlite, write
 from tools.checkout import ROOT
 
 with patch.object(sys, "path", [str(ROOT / "tools/release"), *sys.path]):
@@ -59,18 +60,16 @@ def local_reader(origin, environment, folder, public_cert, sam):
 class MountedCliTest(unittest.TestCase):
     backend_matrix = True
     postgres_dsn = None
-    sqlite_only = {
-        "test_ready_history_matches_cli_cursor_and_recipient":
-            "Seeds historical wake members directly into a SQLite file.",
-        "test_existing_ticket_survives_service_edit_and_stopped_server":
-            "Seeds a migrated SQLite file and verifies its exact bytes after shutdown.",
-    }
 
     def test_existing_ticket_survives_service_edit_and_stopped_server(self):
         with TemporaryDirectory() as directory:
             folder = Path(directory)
             database = folder / "existing.sqlite3"
-            prepare(database, "https://fixture.invalid" + MOUNT, str(UUID(int=17)), initial_project=("T", "Tasks"))
+            # PostgreSQL validates the persisted public URL at startup.
+            with socket.socket() as listener:
+                listener.bind(("127.0.0.1", 0))
+                port = listener.getsockname()[1]
+            prepare(database, f"https://127.0.0.1:{port}" + MOUNT + "/", str(UUID(int=17)), initial_project=("T", "Tasks"))
             public_cert, key = certificate(folder)
             title, step = "Review the original export", "Compare the existing sample."
             with closing(sqlite3.connect(database)) as db, write(db):
@@ -85,8 +84,13 @@ class MountedCliTest(unittest.TestCase):
             binding = run(None, "--db", database, "bind-owner", "--server", str(UUID(int=17)),
                           "--kind", "agent", "--subject", str(UUID(int=40)), "--ledger-key", "Avery")
             self.assertEqual(binding.returncode, 0, binding.stderr)
+            dsn = None
+            if self.postgres_dsn:
+                from tasks_storage_import import import_snapshot
+                dsn = disposable_schema(self.postgres_dsn, self.addCleanup)
+                import_snapshot(database, dsn)
             with fixture_server(sys.executable, ROOT, folder / "service", public_cert, key,
-                                database=database) as mounted:
+                                database=database, postgres_dsn=dsn, port=port) as mounted:
                 origin, cookie, _, env = mounted
                 read = run(env, "show", "T-1", "--json")
                 self.assertEqual(read.returncode, 0, read.stderr)
@@ -107,7 +111,15 @@ class MountedCliTest(unittest.TestCase):
                                  [("log", "Avery", "Ticket details updated."), ("add", "Avery", step)])
                 self.assertEqual(activity[0]["details"], reason)
 
-            before = database.read_bytes()
+            def persisted():
+                if not dsn:
+                    return database.read_bytes()
+                import psycopg
+                with psycopg.connect(dsn) as db:
+                    return [db.execute(f"SELECT * FROM {table} ORDER BY id").fetchall()
+                            for table in ("tasks", "events")]
+
+            before = persisted()
             direct = {"TASKBOARD_URL": origin + MOUNT, "SSL_CERT_FILE": str(public_cert),
                       "XDG_CONFIG_HOME": str(folder / "empty-config"), "NO_PROXY": "127.0.0.1"}
             for args in (("show", "T-1"), ("edit", "T-1", "Try after stopping.", "--title", "Rejected")):
@@ -115,10 +127,11 @@ class MountedCliTest(unittest.TestCase):
                     stopped = run(direct, *args)
                     self.assertEqual(stopped.returncode, 1, stopped.stderr)
                     self.assertIn("Could not reach Taskboard.", stopped.stderr)
-                    self.assertEqual(database.read_bytes(), before)
+                    self.assertEqual(persisted(), before)
 
     def mount(self, **options):
         dsn = disposable_schema(self.postgres_dsn, self.addCleanup) if self.postgres_dsn else None
+        self.mounted_dsn = dsn
         self.folder = Path(self.enterContext(TemporaryDirectory()))
         self.public_cert, key = certificate(self.folder)
         origin, cookie, self.database, env = self.enterContext(fixture_server(
@@ -253,22 +266,21 @@ class MountedCliTest(unittest.TestCase):
             "project": "T", "title": "Reviewer roster fixture", "step": "Read the sample.",
         })
         picked, unknown = (f"taskboard-inbox-{marker * 64}" for marker in ("1", "2"))
-        with closing(sqlite3.connect(self.database)) as db, db:
+        ledger = Postgres(self.mounted_dsn) if self.mounted_dsn else open_sqlite(self.database, write_existing=True)
+        with closing(ledger) as db, write(db):
             task_id, source = db.execute(
                 "SELECT tasks.id, events.id FROM tasks JOIN events ON events.task_id = tasks.id "
                 "WHERE tasks.project_prefix = 'T' AND tasks.id = 1 AND events.action = 'add'",
             ).fetchone()
-            db.executemany(
-                """INSERT INTO inbox_wake_members (
+            for envelope, acceptance, at in (
+                (picked, "accepted", "2099-01-01T00:00:00Z"),
+                (unknown, "unknown", "2099-01-01T00:01:00Z"),
+            ):
+                db.execute("""INSERT INTO inbox_wake_members (
                     id, recipient, project, task_id, ticket, cue_kind, cue_key, source_event_id,
                     receipt_ref, acceptance, observed_at
                 ) VALUES (?, ?, 'T', ?, 'T-1', 'ready', ?, ?, ?, ?, ?)""",
-                [(f"{envelope}:000000", self.actor, task_id, f"ready:{source}", source, envelope, acceptance, at)
-                 for envelope, acceptance, at in (
-                    (picked, "accepted", "2099-01-01T00:00:00Z"),
-                    (unknown, "unknown", "2099-01-01T00:01:00Z"),
-                )],
-            )
+                    (f"{envelope}:000000", self.actor, task_id, f"ready:{source}", source, envelope, acceptance, at))
         reference = f"{picked}:000000"
         offer = io_action(origin, "open-ready-wake", cookie=cookie, data={"wake_member": reference})
         start = io_action(origin, "advance-task", cookie=cookie, data={

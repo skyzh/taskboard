@@ -14,12 +14,10 @@ import test_tasks_service as fixture
 
 
 class MemberHistoryGuard(unittest.TestCase):
-    def test_sqlite(self):
-        self.exercise(None)
+    postgres_dsn = None
 
-    @unittest.skipUnless(os.environ.get("TASKBOARD_TEST_POSTGRES_DSN"), "requires disposable PostgreSQL")
-    def test_postgres(self):
-        self.exercise(os.environ["TASKBOARD_TEST_POSTGRES_DSN"])
+    def test_selected_engine(self):
+        self.exercise(self.postgres_dsn)
 
     def exercise(self, dsn):
         board = fixture.TasksServiceTest(postgres_dsn=dsn)
