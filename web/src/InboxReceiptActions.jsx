@@ -88,13 +88,33 @@ export function actionableInboxPath(project, { eventId, after, pass, type, limit
   })
 }
 
-function QueuePreview({ project, pass, revision, after, next, open, disabled, returnHref }) {
+const QuestionReads = React.createContext(null)
+
+// The ticket URL already identifies the signed queue position. Start these
+// reads alongside detail, but only consume them in a matching receipt.
+export function QuestionInboxReads({ project, revision, pass, after, children }) {
+  const path = actionableInboxPath(project, { after, pass })
+  const queue = useResource(path, revision)
+  const preview = React.useContext(InboxPreviewEnabled)
+  const page = usePreviewPage(project, pass, revision, preview, path)
+  return <QuestionReads.Provider value={{ path, queue, page }}>{children}</QuestionReads.Provider>
+}
+
+function usePreviewPage(project, pass, revision, enabled, cacheScope) {
   const filters = {
     ...projectFilters(project), view: 'unified', state: 'open',
     type: pass?.at ? 'question' : pass?.fyi ? 'fyi' : undefined,
     ...driFilter(pass?.agent), tag: pass?.tag, sort: pass?.sort,
   }
-  const page = useLoadedPages('/notifications/inbox', filters, revision, { limit: 100, loadAll: true })
+  const page = useLoadedPages(enabled ? '/notifications/inbox' : null, filters, revision,
+    { limit: 100, loadAll: true, cacheScope })
+  return { ...page, filters }
+}
+
+function QueuePreview({ project, pass, revision, after, next, open, disabled, returnHref, shared }) {
+  const local = usePreviewPage(project, pass, revision, !shared)
+  const page = shared || local
+  const { filters } = page
   if (page.error) return <button type="button" onClick={page.retry}>Retry Inbox preview</button>
   if (!page.data) return null
   async function findSelected(row, signal) {
@@ -161,7 +181,10 @@ export default function InboxReceiptActions({
 }) {
   const preview = React.useContext(InboxPreviewEnabled) === true && showNext && Boolean(after && actionBar)
   const path = actionableInboxPath(project, { after, pass })
-  const queue = useResource(showNext ? path : null, revision)
+  const reads = React.useContext(QuestionReads)
+  const shared = showNext && reads?.path === path ? reads : null
+  const local = useResource(showNext && !shared ? path : null, revision)
+  const queue = shared?.queue || local
   const askCount = useResource(showAskCount && pass ? actionableInboxPath(project, { type: 'question', pass }) : null, revision)
   const passCount = askCount.lastError ? null : askCount.data?.actionable_count ?? null
   const count = showAskCount && pass ? passCount : actionableCount
@@ -251,7 +274,7 @@ export default function InboxReceiptActions({
       </button>
     )
     return <footer className="acknowledgment-footer">
-      {preview && queue.data && !queue.lastError && !message && <QueuePreview key={path}
+      {preview && queue.data && !queue.lastError && !message && <QueuePreview key={path} shared={shared?.page}
         {...{ project, pass, revision, after, next }} open={openNext} disabled={checking || disabled} returnHref={returnHref} />}
       <div className={groupedActions || keepReadSlot ? 'acknowledgment-actions acknowledgment-actions--advance' : 'acknowledgment-actions'}
         role="group" aria-label="Inbox actions"
