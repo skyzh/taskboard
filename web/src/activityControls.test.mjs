@@ -2556,6 +2556,7 @@ test('Inbox shows scoped actions from the unified list and expands the same item
   const ask = { ...request, id: 4, reason: 'Please confirm the timing.', sender: 'Blair Hill', sender_profile: null }
   const event = { id: 56, task_id: 8, task_key: 'T-8', task_title: 'Goal review', actor: 'Avery',
     label: 'Activity logged', note: 'A watched task changed.', at, action: 'log' }
+  let section = 'open'
   fixture.resources = {}
   fixture.pages = {
     '/notifications/inbox': filters => {
@@ -2566,14 +2567,14 @@ test('Inbox shows scoped actions from the unified list and expands the same item
       assert.deepEqual(filters, { agent_options: 'true', project: 'T', view: 'unified', type: undefined, state: 'active', track_deadline: 'true' })
       return { data: { items: [
         { key: 'decision:41', id: 41, type: 'question', kind: 'decision', state: 'open', at, item: decision, effective_priority: 'high' },
-        { key: 'request:3', id: 3, type: 'fyi', kind: 'request', state: 'open', at, item: request },
+        { key: 'request:3', id: 3, type: 'fyi', kind: 'request', state: section, at, item: request },
         { key: 'request:4', id: 4, type: 'question', kind: 'request', state: 'open', at, item: ask, effective_priority: 'low' },
         { key: 'watched:56', id: 56, type: 'watched', kind: 'watched', state: 'open', at, item: event },
       ] } }
     },
   }
-  const render = mode => {
-    fixture.state = [mode]
+  const render = (mode, drafts = {}) => {
+    fixture.state = [mode, null, [], drafts]
     return renderToStaticMarkup(React.createElement(Notifications, { session, verified: true, project: 'T' }))
   }
   const compact = render('compact')
@@ -2603,6 +2604,25 @@ test('Inbox shows scoped actions from the unified list and expands the same item
     assert.match(askRow, /class="inline-profile unified-inbox-sender"[\s\S]*?class="assignee-avatar initials"[^>]*>BH<\/span>[\s\S]*?Blair Hill/)
     assert.doesNotMatch(fyiRow + askRow, />from\s+<span/)
   }
+  Object.assign(request, { intent: 'fyi', revision: 0, fyi_target: 'displayed', ticket_event: 12 })
+  for (const mode of ['compact', 'verbose']) {
+    const current = render(mode)
+    assert.equal((current.match(/Suggestion for the ticket owner/g) || []).length, 1)
+    assert.match(current, /<textarea[^>]*rows="2".*aria-label="Read".*Defer/)
+    assert.equal((current.match(/aria-label="Mark read"/g) || []).length, 1)
+  }
+  const drafts = { [JSON.stringify(['sam', 8, 3])]: { text: 'Private draft', target: 'displayed:0:12' } }
+  for (section of ['open', 'deferred']) {
+    const dirty = render('compact', drafts)
+    assert.match(dirty, /data-reload-blocked="true".*Private draft.*aria-label="Suggest"/)
+    assert.doesNotMatch(dirty, /Use updated version/)
+  }
+  request.revision++
+  assert.match(render('compact', drafts), /Private draft.*Use updated version/)
+  session.data.actor.id = 'other'
+  assert.doesNotMatch(render('compact', drafts), /Private draft|data-reload-blocked="true"/)
+  session.data.actor.id = 'sam'
+  section = 'open'
   ask.choices = ['Today']
   assert.match(render('verbose'), /unified-inbox-message.*Answer options · Today · Other.*unified-inbox-actions.*unified-inbox-reply-toggle.*<span>Answer<\/span>/)
 })

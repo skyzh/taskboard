@@ -2289,6 +2289,12 @@ def create_app(
             task["wait_prompt"] = agent_guidance.project_prompt(db(), project, tasks_guidance.WAIT)["prompt"]
         if not is_note and not local_readonly and not marketplace:
             result["feedback"] = feedback_detail(db(), stored, actor)
+            if actor_key() and actor_key() == stored["dri"]:
+                if suggestions := tasks_fyi.owner_suggestions(db(), number, actor_key()):
+                    people = profiles.visible_by_keys(db(), [item["author"] for item in suggestions], base)
+                    for item in suggestions:
+                        item["author_profile"] = people.get(item["author"])
+                    result["fyi_suggestions"] = suggestions
         ticket_requests = can_resolve_ticket_request(actor)
         team_can_resolve = not is_note and ticket_requests and can_answer_team_ask(db(), actor, project)
         if not is_note and (key is not None or portal_reader) and not local_readonly:
@@ -8657,9 +8663,17 @@ def create_app(
     @app.post("/api/v1/notifications/requests/<int:number>/handled")
     def handle_attention(number):
         actor = current_actor(write=True)
-        data = json_body({"expected_revision"}) if request.is_json else {}
+        data = json_body({"expected_revision", "fyi_target", "ticket_event", "suggestion"}) if request.is_json else {}
+        target = text(data, "fyi_target", maximum=64) if "fyi_target" in data else None
+        suggestion = None
+        if "suggestion" in data:
+            if not target or "expected_revision" not in data or not isinstance(data["suggestion"], str):
+                raise RequestError("Provide the displayed FYI and suggestion.")
+            if data["suggestion"].strip():
+                suggestion = {"text": text(data, "suggestion"),
+                              "ticket_event": integer(data.get("ticket_event"), "ticket_event")}
         expected = fyi_revision(data["expected_revision"]) if "expected_revision" in data else None
-        return settle_attention(actor, number, expected_revision=expected,
+        return settle_attention(actor, number, expected_revision=expected, target=target, suggestion=suggestion,
                                 include_read_receipt=request.args.get("include") == "read_receipt")
 
     @app.post("/api/v1/notifications/requests/<int:number>/answer")
@@ -8956,8 +8970,43 @@ def create_app(
             receipt["selected_choices"] = selection
         return receipt
 
+    def suggest_fyi(connection, row, number, revision, suggestion, project, unsettled):
+        import tasks_feedback
+
+        if not actor_key() or marketplace:
+            raise RequestError("Sign in as the FYI recipient to suggest work.", 403)
+        task_id = row["origin_task"]
+        if not unsettled:
+            if saved := tasks_fyi.suggestion(row):
+                if (saved["author"] == actor_key() and saved["revision"] == revision
+                        and all(saved[k] == v for k, v in suggestion.items())):
+                    return saved
+            raise RequestError("This FYI is already closed. Check its history.", 409)
+        require_editable_archive_state(connection, task_id, project=project)
+        task = ledger.get_task(connection, task_id)
+        if task["event_id"] != suggestion["ticket_event"]:
+            raise RequestError("The ticket changed. Review the latest ticket before suggesting work.", 409)
+        if (not task["dri"] or task["dri"] != row["sender"] or ledger.is_knowledge(task)
+                or ledger.task_goal_kind(connection, task_id)
+                or task["state"] in ("waiting", "human_review") or peer_asks.find(connection, task_id)
+                or ledger.has_started_ticket_review(connection, task)
+                or (task["state"] not in ("ready", "in_progress") and not tasks_feedback.can_return_ready(connection, task))):
+            raise RequestError("This ticket cannot return to Ready. Keep your suggestion or clear it to mark the FYI read.", 409)
+        at = ledger.timestamp()
+        event = ledger.record(
+            connection, task_id, "resume", "Taskboard", "ready",
+            "Review the private FYI suggestion in the ticket details.", None,
+            [("Previous handoff", f"{base.rstrip('/')}/#event-{task['event_id']}-log")],
+            {"previous_event_id": task["event_id"]}, at=at,
+        )
+        saved = dict(suggestion, request_id=number, author=actor_key(), owner=task["dri"],
+                     revision=revision, at=at, ready_event_id=event)
+        notification_log.queue_owned_ready(connection, task_id, event, at)
+        return saved
+
     def settle_attention(actor, number, *, source=None, ticket_context=None, reply=None, expected_revision=None,
-                         include_read_receipt=False, withdrawal_reason=None, review_evidence=None):
+                         include_read_receipt=False, withdrawal_reason=None, review_evidence=None,
+                         target=None, suggestion=None):
         cancel = source is not None
         if cancel and actor_key() is None:
             raise RequestError("Sign in to manage sent requests.", 403)
@@ -9004,11 +9053,23 @@ def create_app(
             handled_at, canceled_at = row["handled_at"], row["canceled_at"]
             ready_event = row["ready_event_id"]
             ask = row["intent"] != "fyi" or row["unblocks_task_id"] is not None or linked_task is not None
+            suggested = None
             if not cancel and not ask and row["intent"] == "fyi":
                 revision = tasks_fyi.revisions(connection, [number]).get(number, 0)
                 if (0 if expected_revision is None else expected_revision) != revision:
                     raise RequestError("This FYI was updated. Refresh it before acknowledging.", 409)
-            elif expected_revision is not None:
+                if target is not None:
+                    current = connection.execute(
+                        f"SELECT r.*, {tasks_fyi.priority_sql('r')} AS fyi_priority FROM attention_requests r WHERE id = ?",
+                        (number,),
+                    ).fetchone()
+                    if (target != tasks_fyi.fingerprint(current)
+                            or not tasks_fyi.intact_history(connection, number, revision, row["sender"])):
+                        raise RequestError("Cannot verify this FYI. Refresh and review its latest version.", 409)
+                if suggestion is not None:
+                    suggested = suggest_fyi(connection, row, number, revision, suggestion, project,
+                                            handled_at is None and canceled_at is None)
+            elif expected_revision is not None or target is not None:
                 raise RequestError("Only an FYI has an acknowledgment revision.")
             answer = choice = selection = None
             if reply is not None:
@@ -9037,7 +9098,10 @@ def create_app(
                                  record_type="attention_request", record_id=number, at=canceled_at)
                 else:
                     handled_at = settled_at
-                    if question is not None:
+                    if suggested:
+                        # Empty choices keep older readers of the private request payload compatible.
+                        question = {"choices": [], "fyi_suggestion": suggested}
+                    elif question is not None:
                         question["choice"] = choice
                         if selection is not None:
                             question["selected_choices"] = selection
@@ -9055,6 +9119,11 @@ def create_app(
                     ledger.bump_revision(connection, related_project)
                 ledger.bump_revision(connection, project)
             receipt = {"id": number}
+            if suggested:
+                task = ledger.get_task(connection, row["origin_task"])
+                receipt.update(suggestion=suggested["text"], ready_event_id=suggested["ready_event_id"],
+                               unblocked_task_id=row["origin_task"], unblocked_task_key=projects.row_reference(task),
+                               unblocked_task_title=task["title"])
             if include_read_receipt:
                 receipt["newly_acknowledged"] = unsettled and not ask
             if canceled_at is not None:

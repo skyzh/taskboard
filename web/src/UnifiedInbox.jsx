@@ -1,3 +1,4 @@
+import { FyiHistory, FyiSuggestion, useFyiDrafts } from './FyiSuggestion.jsx'
 import { AskCapacity, AskMetadata, OverflowToggle, splitCapacity, useAskOverflow } from './AskCapacity.jsx'
 import OriginalQuestion from './OriginalQuestion.jsx'
 import { InboxPreviewEnabled } from './InboxPreview.jsx'
@@ -73,6 +74,7 @@ function readActivePage(page) {
 
 function dispositionMessage(receipt, deferred, formatTimestamp) {
   if (deferred) return receipt.remind_on ? `Deferred until ${deferralLabel(receipt.remind_on, formatTimestamp)}.` : 'Returned to Inbox.'
+  if (receipt.suggestion) return 'Suggestion sent. The ticket is Ready.'
   if (receipt.status === 'answered') return 'Question answered.'
   return receipt.status === 'canceled' ? 'Message canceled by sender.' : 'Message marked read.'
 }
@@ -150,7 +152,7 @@ function InboxRows({ viewer, project, view, label, rows, groupOverflow, renderIt
   return <ol className="unified-inbox-list" aria-label={label + ' Inbox items'} role="list">{items}</ol>
 }
 
-export function InboxItem({ hidden, row, capacity, project, verbose, onChanged, onRead, focused, revision, refreshing, showActions, allowQuestionReply,
+export function InboxItem({ draft = {}, hidden, row, capacity, project, verbose, onChanged, onRead, focused, revision, refreshing, showActions, allowQuestionReply,
   inboxType, selection }) {
   const { formatTimestamp } = useTimeZone()
   const { celebrate } = useAnswerCelebrations()
@@ -158,6 +160,7 @@ export function InboxItem({ hidden, row, capacity, project, verbose, onChanged, 
   const team = row.audience === 'team'
   const preview = React.useContext(InboxPreviewEnabled) === true
   const href = inboxItemHref(row, project, !team && !focused && state !== 'history' && { ...selection, fyi: selection.fyi && (preview || Boolean(selection.tag)), preview, questions: inboxType === 'question' })
+  const fyi = kind === 'request' && type === 'fyi' && !team
   const [savingDate, setSavingDate] = useState(false)
   const [readReceipt, setReadReceipt] = useState(null)
   const [retryFeedback, setRetryFeedback] = useState(null)
@@ -176,6 +179,7 @@ export function InboxItem({ hidden, row, capacity, project, verbose, onChanged, 
     advanceAfterRead.current = false
     if (type !== 'question' && receipt.newly_acknowledged === true) celebrate()
     const disposition = type === 'question' ? { ...receipt, status: 'answered' } : receipt
+    if (fyi) draft.update?.('')
     setReadReceipt(disposition)
     onRead(row, disposition, { restoreFocus: document.activeElement === actionFocus.current })
     onChanged()
@@ -183,13 +187,13 @@ export function InboxItem({ hidden, row, capacity, project, verbose, onChanged, 
   }, undefined, () => { advanceAfterRead.current = false })
   const reading = mutation.saving || finishingRead
   function markRead(event, advance = false) {
-    if (mutation.blocked) return
+    if (mutation.blocked || draft.stale) return
     advanceAfterRead.current = advance
     actionFocus.current = event.currentTarget
     setRetryFeedback(mutation.feedback?.error ? mutation.feedback.text : null)
     return mutation.submit(kind === 'watched'
       ? `/notifications/watched/${id}/acknowledge?view=unified&include=read_receipt`
-      : `/notifications/requests/${id}/handled?include=read_receipt`, item.revision != null ? { expected_revision: item.revision } : {})
+      : `/notifications/requests/${id}/handled?include=read_receipt`, fyi ? draft.body : {})
   }
   function answerQuestion(body) {
     actionFocus.current = document.activeElement
@@ -201,8 +205,8 @@ export function InboxItem({ hidden, row, capacity, project, verbose, onChanged, 
       <span>{verboseQuestion ? 'Go to Ticket' : 'Answer'}</span>
     </BoardLink>
     : <MarkReadButton className={history ? 'acknowledgment-action acknowledgment-read' : 'acknowledgment-action'}
-      label={history ? 'Read' : 'Mark read'} showLabel busy={reading}
-      disabled={history || reading || savingDate || navigating} onClick={markRead} />
+      label={history ? 'Read' : fyi ? draft.label : 'Mark read'} showLabel busy={reading}
+      disabled={history || draft.stale || reading || savingDate || navigating} onClick={markRead} />
   const defer = {
     path: reminderPath(row), saved: state === 'deferred' ? row.remind_on : undefined, disabled: reading, onSaving: setSavingDate,
     onChanged(receipt, { restoreFocus } = {}) {
@@ -240,7 +244,7 @@ export function InboxItem({ hidden, row, capacity, project, verbose, onChanged, 
   const focusActions = activeActions ? {
     primary, defer,
     advance: type !== 'question' && {
-      label: 'Read and next', disabled: reading || savingDate, onClick: event => markRead(event, true),
+      label: draft.suggesting ? 'Suggest and next' : 'Read and next', disabled: draft.stale || reading || savingDate, onClick: event => markRead(event, true),
     },
   } : showActions && history && type !== 'question' ? { primary, keepReadSlot: true } : {}
   const deferred = state === 'deferred' && row.remind_on && <span className="unified-inbox-deferral">
@@ -260,16 +264,21 @@ export function InboxItem({ hidden, row, capacity, project, verbose, onChanged, 
   return (
     <li className={`unified-inbox-item${compact ? ' unified-inbox-item--compact' : ''}${concise ? ' concise-request' : ''}`} data-inbox-key={row.key} hidden={hidden}>
       {type !== 'question' && <AcknowledgmentProgress label={finishingRead ? 'Refreshing Inbox…'
-        : mutation.saving ? 'Marking message read…' : undefined} />}
-      {compact ? <CompactWorkLine title={title} metadata={metadata} actions={rowActions}
+        : mutation.saving ? (draft.suggesting ? 'Sending suggestion…' : 'Marking message read…') : undefined} />}
+      {compact ? <CompactWorkLine title={title} metadata={metadata} actions={fyi && draft.enabled ? null : rowActions}
         detail={!answered && !concise && update && <p className="compact-work-excerpt">
           <MarkdownInline text={update} links={false} />
         </p>} /> : <>
         {title}
         {metadata}
         {!answered && <InboxMessage row={row} showAnswerOptions={!inlineReply || !replyOpen} />}
+        {(!fyi || !draft.enabled) && rowActions}
+      </>}
+      {fyi && activeActions && draft.enabled && <>
+        <FyiSuggestion draft={draft} disabled={reading || savingDate} />
         {rowActions}
       </>}
+      {fyi && history && <FyiHistory text={item.suggestion || readReceipt?.suggestion} />}
       {answered && <div className="unified-inbox-message">
         <InboxReceipt row={row} />
         <OriginalQuestion question={item} />
@@ -297,11 +306,12 @@ export function InboxItem({ hidden, row, capacity, project, verbose, onChanged, 
   )
 }
 
-export function FocusedInboxMessage({ eventId, project, revision, onChanged }) {
+export function FocusedInboxMessage({ viewer, eventId, project, revision, onChanged }) {
   const { formatTimestamp } = useTimeZone()
   const page = useResource(queryPath(inboxPath, { ...projectFilters(project), view: 'unified', event_id: eventId }), revision)
   const region = useRef(null)
   const [notice, setNotice] = useState(null)
+  const fyiDraft = useFyiDrafts(viewer)
   const row = page.data?.items?.[0]
   useEffect(() => {
     region.current?.focus({ preventScroll: true })
@@ -313,7 +323,7 @@ export function FocusedInboxMessage({ eventId, project, revision, onChanged }) {
       <h2>Inbox message</h2>
       <ResourceStatus resource={page} label="this Inbox message" />
       {row && <ol className="unified-inbox-list" role="list">
-        <InboxItem capacity={page.data?.capacity} key={row.key} row={row} project={project} revision={revision} focused showActions refreshing={page.pending} onChanged={onChanged}
+        <InboxItem draft={fyiDraft(row.item)} capacity={page.data?.capacity} key={row.key} row={row} project={project} revision={revision} focused showActions refreshing={page.pending} onChanged={onChanged}
           onRead={(_, receipt, { defer } = {}) => setNotice({ message: dispositionMessage(receipt, defer, formatTimestamp) })} />
       </ol>}
       <StableActionStatus message={notice?.message} receiptKey={notice} />
@@ -361,6 +371,8 @@ export default function UnifiedInbox({ viewer, params, legacyQuestions, revision
   const [mode, setMode] = useState('compact')
   const [notice, setNotice] = useState(null)
   const [readKeys, setReadKeys] = useState([])
+  // Keep drafts above the open and deferred lists when a reminder moves a row.
+  const fyiDraft = useFyiDrafts(viewer)
   const openHeading = useRef(null)
   const deferredHeading = useRef(null)
   const historyHeading = useRef(null)
@@ -449,7 +461,7 @@ export default function UnifiedInbox({ viewer, params, legacyQuestions, revision
             {rows.length > 0 && <InboxRows key={JSON.stringify([project, type, audience, selection])}
               viewer={viewer} project={project} view={['inbox', state, type, audience]}
               label={label} rows={rows} groupOverflow={!historical && !teamOnly}
-              renderItem={(row, hidden) => <InboxItem hidden={hidden} capacity={page.data?.capacity} key={row.key}
+              renderItem={(row, hidden) => <InboxItem draft={fyiDraft(row.item)} hidden={hidden} capacity={page.data?.capacity} key={row.key}
                 row={row} project={project} verbose={mode === 'verbose'} inboxType={type} selection={selection}
                 showActions={!historical && !portalTeam} onRead={recordDisposition} onChanged={onChanged}
                 refreshing={page.pending} allowQuestionReply={allowQuestionReply} />} />}

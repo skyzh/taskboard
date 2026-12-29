@@ -1,3 +1,4 @@
+import { FyiHistory, FyiSuggestion, useFyiDrafts } from './FyiSuggestion.jsx'
 import OriginalQuestion from './OriginalQuestion.jsx'
 import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import AcknowledgmentProgress from './AcknowledgmentProgress.jsx'
@@ -87,6 +88,7 @@ export function AttentionAnswer({ item }) {
 
 export function AttentionReceipt({ receipt, read = false }) {
   const headline = receipt.canceled_at ? `Request ${receipt.id} canceled by sender`
+    : receipt.suggestion ? 'Suggestion sent'
     : read ? `Message ${receipt.id} marked read`
       : receipt.answer ? `Ask ${receipt.id} answered` : `Request ${receipt.id} handled`
   return (
@@ -116,16 +118,16 @@ export function AttentionImpact({ item }) {
   )
 }
 
-function AcknowledgmentFooter({ item, closed, readReceipt, readFyi, busy, writing, deferring, project, revision,
+function AcknowledgmentFooter({ item, draft, closed, readReceipt, readFyi, busy, writing, deferring, project, revision,
   actionableCount, inboxPass, onRead, onReadNext, onDefer, onSaving }) {
   const disabled = Boolean(closed || item.receiptOnly || writing)
   const label = item.canceled_at || readReceipt?.canceled_at ? 'Message canceled'
-    : readFyi ? 'Read' : closed ? 'Already read' : 'Mark read'
+    : readFyi ? 'Read' : closed ? 'Already read' : draft.label
   return <InboxReceiptActions project={project} revision={revision} after={{ kind: 'request', id: item.id }}
     pass={inboxPass} actionableCount={actionableCount ?? null} disabled={busy || deferring} actionBar={{
       keepReadSlot: readFyi,
       primary(navigating) {
-        const cannotRead = disabled || deferring || navigating
+        const cannotRead = draft.stale || disabled || deferring || navigating
         return <MarkReadButton className={readFyi ? 'acknowledgment-action acknowledgment-read' : 'acknowledgment-action'}
           label={label} showLabel disabled={cannotRead} busy={busy} onClick={onRead} />
       },
@@ -134,7 +136,7 @@ function AcknowledgmentFooter({ item, closed, readReceipt, readFyi, busy, writin
         disabled, onSaving, onChanged: onDefer,
       },
       advance: !closed && !item.receiptOnly && requestKind(item) === 'fyi' && {
-        label: 'Read and next', disabled: disabled || deferring, onClick: onReadNext,
+        label: draft.suggesting ? 'Suggest and next' : 'Read and next', disabled: draft.stale || disabled || deferring, onClick: onReadNext,
       },
     }} />
 }
@@ -182,6 +184,7 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
   const [deferred, setDeferred] = useState(null)
   const [savingDefer, setSavingDefer] = useState(null)
   const [deadlineTick, refreshDeadline] = useState(0)
+  const fyiDraft = useFyiDrafts(viewer?.id)
   const pendingWrite = useRef(false)
   const advanceInbox = useInboxAdvance(project, requestId ?? taskId, inboxPass)
   const latestPage = useRef(page.data)
@@ -243,11 +246,12 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
         ? `/tasks/${encodeURIComponent(taskId)}/requests/${id}/resolve`
         : `/notifications/requests/${id}/${action}${receiptQuery}`
       const body = answer !== undefined ? answer
-        : requestKind(item) === 'fyi' && item.revision != null ? { expected_revision: item.revision }
+        : kind === 'fyi' && item.revision != null ? fyiDraft(item).body
           : undefined
       const receipt = await request(path, {
         method: 'POST', body,
       })
+      if (kind === 'fyi') fyiDraft(item).update('')
       if (kind === 'fyi' && receipt.newly_acknowledged === true) celebrate()
       if (replyFocus && document.activeElement === replyFocus) replyFocus.closest('#ticket-ask')?.focus({ preventScroll: true })
       setHandledIds(previous => [...previous, id])
@@ -339,6 +343,7 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
       {answered
         ? <OriginalQuestion question={item} />
         : <Markdown text={item.reason} />}
+      <FyiHistory text={item.suggestion} />
       <AttentionImpact item={item} />
       {item.remind_on && !item.canceled_at && !recipientAsk(item) && <p className="event-meta">
         Reminder <time dateTime={item.remind_on}>{item.remind_on.length === 10 ? item.remind_on
@@ -385,6 +390,7 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
                   if (notice?.id === item.id && notice.confirmation) setNotice(null)
                 }}
                 onAnswer={(answer, advance) => handle(item, answer, advance)} actions={questionActions} />}
+              {personal && !closedAt && kind === 'fyi' && <FyiSuggestion draft={fyiDraft(item)} disabled={pending !== null} />}
               {notice?.id === item.id && <p role="alert" className="section-message">{notice.error}</p>}
               {canReply && notice?.id === item.id && notice.confirmation && <>
                 {notice.confirmation.needsReason && <label>Reason for keeping the full text
@@ -411,7 +417,8 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
               : personal && !item.rollout_check && !questionActions && (
                 <div className="inbox-item-actions attention-row-actions" role="group" aria-label="Inbox actions">
                   {readsMessage && <MarkReadButton busy={pending === item.id}
-                    disabled={pending !== null} onClick={() => handle(item)} />}
+                    label={fyiDraft(item).label} showLabel={fyiDraft(item).enabled}
+                    disabled={pending !== null || fyiDraft(item).stale} onClick={() => handle(item)} />}
                   <ReminderDate key={saved || ''} path={`/notifications/requests/${item.id}/reminder`}
                     saved={saved} deferAsk onChanged={requestsChanged} />
                   {onTicket && <InboxReceiptActions project={project} revision={revision} after={{ kind: 'request', id: item.id }}
@@ -484,7 +491,9 @@ export function AttentionRequestRows({ revision, onChanged, taskId, project, req
         Canceled by sender <ReportTime at={closedAt} />
       </span>}
       {notice?.id === item.id && notice.kind !== 'fyi' && <p role="alert" className="section-message">{notice.error}</p>}
-      <AcknowledgmentFooter item={item} closed={Boolean(closedAt || readReceipt)} readReceipt={readReceipt} readFyi={readFyi}
+      {!closedAt && !item.receiptOnly && requestKind(item) === 'fyi' &&
+        <FyiSuggestion draft={fyiDraft(item)} disabled={pending !== null || savingDefer !== null || refreshingThisItem} />}
+      <AcknowledgmentFooter item={item} draft={fyiDraft(item)} closed={Boolean(closedAt || readReceipt)} readReceipt={readReceipt} readFyi={readFyi}
         project={project} revision={revision} inboxPass={inboxPass} actionableCount={actionableCount} busy={pending === item.id}
         writing={pending !== null || refreshingThisItem || (fyiRefreshing && notice.conflict && notice.id === item.id)
           || (savingDefer !== null && savingDefer !== item.id)}

@@ -941,6 +941,12 @@ export function TaskDetail({ id, revision, session, onChanged,
             <div className="ticket-focus-heading"><h2>Question</h2>{signedIn && showQuestionReturn && returnToDecisions}</div>
             {questionBody}
           </section>}
+          {signedIn && !preview && record?.fyi_suggestions?.filter(entry => entry.owner === viewerId).map(entry =>
+            <section key={entry.request_id} className="ticket-focus">
+              <h2>Private FYI suggestion</h2>
+              <p className="event-meta">FYI {entry.request_id} · Revision {entry.revision} · {profileName(entry.author, entry.author_profile)} · <ReportTime at={entry.at} /></p>
+              <p className="fyi-comment">{entry.text}</p>
+            </section>)}
           {task && !preview && <RecordFeedback key={`feedback:${id}:${viewerId || ''}`} recordKey={task.key || id}
             feedback={record.feedback} signedIn={signedIn} onChanged={onChanged} />}
           {task && (human || record.ticket_asks?.length || (portalTeam && requestId)) && <AttentionRequestRows

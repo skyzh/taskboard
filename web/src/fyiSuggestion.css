@@ -1,0 +1,12 @@
+.fyi-suggestion { margin-block: .5rem; font-size: .8125rem; color: var(--muted); }
+.fyi-suggestion textarea {
+  display: block;
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  margin-block-start: .25rem;
+  resize: vertical;
+  font-size: 1rem;
+}
+.fyi-suggestion p { margin: .25rem 0; }
+.fyi-comment { white-space: pre-wrap; overflow-wrap: anywhere; }
