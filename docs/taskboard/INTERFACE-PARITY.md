@@ -964,7 +964,7 @@ An explicit origin ticket key saves an Originated from row in the creation trans
 For a shared CLI creation, choose a local action ID before sending.
 
 ```sh
-tasks --shared add 'Verify the report' --project T --step 'Compare the totals' --request-key report-check-42
+tasks --shared add 'Verify the report' --project T --step 'Compare the totals' --action-id report-check-42
 ```
 
 The CLI records the action under `$XDG_STATE_HOME/taskboard/create-actions`
@@ -976,8 +976,17 @@ new action. Another machine, a different state directory or an old server
 receipt cannot recover that local record.
 
 Use a new ID or omit the flag to create another ticket intentionally.
-Neither the signed action nor browser POST accepts `request_key` for ticket
-creation. Other commands keep their own retry rules.
+For compatibility, older clients can still send `--request-key`. It maps to
+`request_key` on signed `create-task` and POST `/api/v1/tasks`. An explicit
+retry by the same actor with the same fields returns the original receipt
+after checking current access. Changed requests conflict. The CLI checks
+earlier local reservations first, including unresolved actions. Choose one
+flag per command. Never resend automatically.
+
+Support continues for at least seven days after supersession and until
+callers have migrated. If a board already committed 0028 or 0029, reconcile
+uncertain requests against Activity before retrying. Deleted receipts
+cannot be reconstructed.
 
 ### Manage relationships from signed clients
 

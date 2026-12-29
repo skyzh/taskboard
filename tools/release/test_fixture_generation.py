@@ -22,7 +22,7 @@ from release_slots import ReleaseSlots
 from writer_fence import Admission, publish
 
 ROOT = Path(__file__).resolve().parents[2]
-HEAD = "0029_secondary_stores"
+HEAD = "0030_legacy_create_receipts"
 
 # Only replace the external identity call and the long-running serving loop.
 CHILD = """
