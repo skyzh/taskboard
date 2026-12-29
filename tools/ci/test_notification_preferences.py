@@ -1445,6 +1445,23 @@ class StorageReplayTest(unittest.TestCase):
         self.addCleanup(engine.dispose)
         replay_extension_migration(self, self.board, lambda: self.postgres_app(dsn), engine)
 
+    def test_postgres_principal_order_installed_once_before_writer_promotion(self):
+        from taskboard_server.migrations import principal_order
+
+        dsn = self.postgres_fixture()
+        install = principal_order.install
+
+        def check_install(db):
+            self.assertTrue(db.has_table("audit_events"))
+            self.assertEqual(db.execute("SELECT schema_version FROM taskboard_writer WHERE id = 1").fetchone()[0], 0)
+            install(db)
+
+        with patch.object(principal_order, "install", side_effect=check_install) as installer:
+            self.postgres_app(dsn)
+            installer.assert_called_once()
+            self.postgres_app(dsn)
+            installer.assert_called_once()
+
     def test_postgres_principal_order_requires_importable_identity_and_full_key(self):
         self.board.login(self.board.app(portal_reader=True), "Avery")
         source = self.board.database
