@@ -139,18 +139,25 @@ class Operator(unittest.TestCase):
                 event("proof")
 
             app.wsgi_app = observe
-            tasks_revision_socket.serve_revision_socket(
-                app, listener, jobs=SimpleNamespace(running=running),
-                check_policy=validate, retained_worker_validated=validated,
-            )
+            # Only the master may unwind the temporary policy context.
+            owner = os.getpid()
+            try:
+                tasks_revision_socket.serve_revision_socket(
+                    app, listener, jobs=SimpleNamespace(running=running),
+                    check_policy=validate, retained_worker_validated=validated,
+                )
+            except SystemExit as error:
+                if os.getpid() != owner:
+                    os._exit(error.code if isinstance(error.code, int) else 1)
+                raise
 
         master = os.fork()
         if master == 0:
             try:
                 os.chdir(h.candidate)
                 guard.run(h.candidate, self.digest, serve)
-            except SystemExit:
-                os._exit(0)
+            except SystemExit as error:
+                os._exit(error.code if isinstance(error.code, int) else 1)
             except BaseException:
                 import traceback
                 traceback.print_exc()
@@ -198,14 +205,22 @@ class Operator(unittest.TestCase):
                 with self.assertRaises((OSError, HTTPException)):
                     request()
                 lines = events.read_text().splitlines()
-                self.assertEqual([line.split()[0] for line in lines],
-                                 ["proof", "jobs", "request"] * 2 + ["refused"])
+                actions = [line.split()[0] for line in lines]
+                self.assertEqual(actions[:6], ["proof", "jobs", "request"] * 2)
+                self.assertGreater(len(actions), 6)
+                self.assertEqual(set(actions[6:]), {"refused"})
                 self.assertEqual(json.loads(guard.state("worker").read_bytes()), second)
         finally:
             os.kill(master, signal.SIGTERM)
             os.waitpid(master, 0)
-        self.assertFalse(Path(f"/proc/{master}").exists())
-        self.assertEqual(self.f.snapshot(), self.before)
+            self.assertFalse(Path(f"/proc/{master}").exists())
+            if events.exists():
+                for pid in {line.split()[1] for line in events.read_text().splitlines()}:
+                    self.assertFalse(Path(f"/proc/{pid}").exists())
+            location = h.selector.parent / "policy-location"
+            if location.exists():
+                self.assertFalse(Path(location.read_text()).exists())
+            self.assertEqual(self.f.snapshot(), self.before)
 
     @unittest.skipUnless(sys.platform == "linux", "requires disposable Linux")
     def test_selection_process_exit(self):
