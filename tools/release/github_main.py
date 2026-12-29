@@ -189,7 +189,10 @@ def verify_required_checks(settings, commit, read):
 
 def newest_checked_commit(settings, commits, read):
     """Select the newest first-parent commit with exact required main-push checks."""
+    from hosted_compatibility import main_qualification
+
     repo = repository_path(settings)
+
     page = read(repo + "/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=100")
     latest = {}
     for run in page["workflow_runs"]:
@@ -203,7 +206,7 @@ def newest_checked_commit(settings, commits, read):
             latest[commit] = run
     for commit in commits:
         run = latest.get(commit)
-        if run is None or run.get("status") != "completed":
+        if run is None or (run.get("status"), run.get("conclusion")) != ("completed", "success"):
             continue
         suite = run.get("check_suite_id")
         if type(suite) is not int or suite <= 0:
@@ -212,5 +215,8 @@ def newest_checked_commit(settings, commits, read):
             evidence = required_check_evidence(settings, commit, read, suite=suite)
         except RequiredChecksNotReady:
             continue
-        return {**evidence, "workflow_run_id": run["id"], "check_suite_id": suite}
+        qualification = main_qualification(repo, evidence, run, read)
+        if qualification is not None:
+            return {**evidence, "workflow_run_id": run["id"], "check_suite_id": suite,
+                    "public_qualification": qualification}
     return None

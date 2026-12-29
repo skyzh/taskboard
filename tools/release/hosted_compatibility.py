@@ -1,9 +1,10 @@
-"""Read optional public compatibility evidence from the verified main CI run."""
+"""Read public compatibility evidence from the verified main CI run."""
 
 import json
 
 from github_main import GitHubRateLimited, repository_path
-from queue_provenance import GIT_COMMIT
+from queue_provenance import GIT_COMMIT, SHA256
+from release_compatibility import public_pairings_match
 
 
 PORTABLE = "Portable checks"
@@ -38,13 +39,22 @@ def public_compatibility_proof(settings, gate, read, *, predecessor_commit):
         return None
 
 
+def main_qualification(repo, gate, run, read):
+    """Bind selection to the push pair, even when the installed release is older."""
+    try:
+        portable = gate["checks"][PORTABLE]
+        return _read_proof(repo, gate["commit"], None, portable["run_id"], portable["app_id"], read, run=run)
+    except (KeyError, RecursionError, TypeError, ValueError):
+        return None
+
+
 def _successful_job(job, repo, name, commit, job_id):
     return (job["id"], job["name"], job["head_sha"], job["head_branch"], job["status"], job["conclusion"],
             job["check_run_url"]) == (job_id, name, commit, "main", "completed", "success",
                                       f"https://api.github.com{repo}/check-runs/{job_id}")
 
 
-def _read_proof(repo, commit, predecessor_commit, job_id, app_id, read):
+def _read_proof(repo, commit, predecessor_commit, job_id, app_id, read, *, run=None):
     portable = read(f"{repo}/actions/jobs/{job_id}")
     if not _successful_job(portable, repo, PORTABLE, commit, job_id):
         return None
@@ -52,7 +62,8 @@ def _read_proof(repo, commit, predecessor_commit, job_id, app_id, read):
     if not all(type(value) is int and value > 0 for value in (run_id, attempt)):
         return None
 
-    run = read(f"{repo}/actions/runs/{run_id}")
+    if run is None:
+        run = read(f"{repo}/actions/runs/{run_id}")
     repo_name = repo.removeprefix("/repos/")
     if (run["id"], run["head_sha"], run["head_branch"], run["event"], run["path"], run["run_attempt"],
         run["head_repository"]["full_name"], run["repository"]["full_name"], run["status"], run["conclusion"]) != (
@@ -82,7 +93,12 @@ def _read_proof(repo, commit, predecessor_commit, job_id, app_id, read):
     if (check["id"], check["name"], check["head_sha"], check["app"]["id"], check["status"],
         check["conclusion"]) != (proof_job_id, QUALIFICATION, commit, app_id, "completed", "success"):
         return None
-    return _read_notice(read(f"{check_url}/annotations?per_page=100"), commit, predecessor_commit)
+    notice = _read_notice(read(f"{check_url}/annotations?per_page=100"), commit, predecessor_commit)
+    if notice is None or predecessor_commit is not None:
+        return notice
+    if check["check_suite"]["id"] != run["check_suite_id"]:
+        return None
+    return {"job_id": proof_job_id, "run_attempt": attempt, **notice}
 
 
 def _read_notice(annotations, commit, predecessor_commit):
@@ -96,7 +112,16 @@ def _read_notice(annotations, commit, predecessor_commit):
     if not isinstance(message, str) or len(message) > 8192:
         return None
     envelope = json.loads(message)
-    if not isinstance(envelope, dict) or (envelope.get("after"), envelope.get("before")) != (commit, predecessor_commit):
+    if not isinstance(envelope, dict) or envelope.get("after") != commit:
         return None
-    proof = envelope.get("proof")
-    return proof if isinstance(proof, dict) else None
+    proof, before = envelope.get("proof"), envelope.get("before")
+    if not isinstance(proof, dict):
+        return None
+    if predecessor_commit is not None:
+        return proof if before == predecessor_commit else None
+    candidate, base = proof.get("candidate"), proof.get("base")
+    if (not isinstance(before, str) or not GIT_COMMIT.fullmatch(before) or before in (commit, "0" * 40)
+            or not all(isinstance(value, str) and SHA256.fullmatch(value) for value in (candidate, base))
+            or not public_pairings_match(proof, candidate, base)):
+        return None
+    return {"before": before, "after": commit, "proof": proof}

@@ -551,7 +551,13 @@ the private operator path before enabling the updated timer.
 The packaged unit uses `--newest-checked-main` and checks again three minutes
 after the last invocation ends. It reads protected main and examines the
 recent first-parent commits newer than the mounted release. It chooses the
-newest one with successful required checks on the exact main-push suite.
+newest one with successful required checks and public release qualification
+on the same successful main push. The selector verifies the exact commit,
+workflow attempt, qualification job, pairing step and compatibility notice.
+A merge preview cannot qualify a release. The launcher reads the evidence
+again before operator handoff and under the release lock before activation.
+The push predecessor may differ from the mounted release, so the operator
+still checks the local compatibility matrix against the mounted release.
 Pending, failed and unobserved candidates leave the current release serving
 until a suitable commit exists. The checked receipt records the selected
 commit, main tip, Actions run, check suite and required check IDs. The local

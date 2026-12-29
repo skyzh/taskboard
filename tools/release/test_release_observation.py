@@ -15,6 +15,7 @@ from deploy_hosted import deploy_once
 from operator_deploy import deployment_layout, run_config
 from release_plan import file_hash, write_json
 from tasks_release_info import METADATA_NAME
+from test_hosted_compatibility import qualify_run
 from github_main import newest_checked_commit, require_protected_tip, verify_branch_policy
 from release_observation import deployed, eligible
 
@@ -51,6 +52,9 @@ def responses_for(tip=COMMIT, conclusion="success", check_id=31):
             ],
         },
     }
+    run = responses[repo + "/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=100"]["workflow_runs"][0]
+    portable = responses[repo + f"/commits/{COMMIT}/check-runs?filter=latest&per_page=100"]["check_runs"][0]
+    qualify_run(responses, run, portable, "b" * 40)
     return settings, candidates, responses.__getitem__
 
 
