@@ -285,6 +285,10 @@ class RaftAuth:
         app.add_url_rule("/auth/callback", "raft_callback", self._callback, methods=["GET"])
         app.add_url_rule("/auth/logout", "raft_logout", self._logout, methods=["POST"])
 
+    def validate_retained_sessions(self, pins):
+        self._sessions.validate_retained(pins[0])
+        self._human_sessions.validate_retained(pins[1])
+
     def _provider(self, path: str, authorization: str, body: dict | None = None) -> tuple[int, object]:
         headers = {"Accept": "application/json", "Authorization": authorization}
         data = None

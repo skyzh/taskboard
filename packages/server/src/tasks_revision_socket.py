@@ -52,7 +52,7 @@ def serve_revision_socket(app, listener, *, witness=None, runtime_stage_probe=No
 
         @staticmethod
         def start_worker(worker):
-            # Reopen the independent policy after every fork, before jobs or request acceptance.
+            # Recheck retained policy and stores after every fork, before jobs or request acceptance.
             if check_policy is not None:
                 check_policy()
             # A replacement cannot inherit the first attempt, even if it died before arm.
