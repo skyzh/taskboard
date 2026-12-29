@@ -103,6 +103,26 @@ jobs:
           uv run --no-sync python -B -W error::ResourceWarning tools/test_python.py \
             --require-no-skips --matrix-summary "$GITHUB_STEP_SUMMARY" test_tasks_oidc
 
+  retained-operator:
+    name: Retained worker and interrupted selection
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *portable-checkout
+      - *portable-node
+      - *portable-python-setup
+      - *portable-install
+      - *portable-build
+      - name: Verify worker replacement and selection recovery on synthetic stores
+        shell: bash
+        env:
+          PYTHONPATH: tests/fixtures/retained_operator:tools/release
+        run: |
+          set -eo pipefail
+          .venv/bin/python tools/test_python.py --require-no-skips --matrix-summary "$GITHUB_STEP_SUMMARY" test_retained_operator |
+            tee "$RUNNER_TEMP/retained-results"
+          grep -F 'selected 2, ran 2, passed 2, failed 0, errors 0, skipped 0,' "$RUNNER_TEMP/retained-results"
+
   portable-python:
     name: Portable Python tests
     runs-on: ubuntu-24.04

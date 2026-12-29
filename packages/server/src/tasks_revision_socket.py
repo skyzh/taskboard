@@ -33,7 +33,8 @@ def register_revision_socket(app, origin, authorize, read_revision):
                 return
 
 
-def serve_revision_socket(app, listener, *, witness=None, runtime_stage_probe=None, jobs=None, check_policy=None):
+def serve_revision_socket(app, listener, *, witness=None, runtime_stage_probe=None, jobs=None, check_policy=None,
+                          retained_worker_validated=None):
     socket_fd = listener.detach()
 
     class Application(BaseApplication):
@@ -55,6 +56,8 @@ def serve_revision_socket(app, listener, *, witness=None, runtime_stage_probe=No
             # Recheck retained policy and stores after every fork, before jobs or request acceptance.
             if check_policy is not None:
                 check_policy()
+                if retained_worker_validated is not None:
+                    retained_worker_validated()
             # A replacement cannot inherit the first attempt, even if it died before arm.
             if runtime_stage_probe is not None and (
                 not getattr(runtime_stage_probe, "first_worker_only", False) or worker.age == 1
