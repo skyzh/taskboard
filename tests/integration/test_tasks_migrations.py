@@ -3121,6 +3121,39 @@ class VersionedProfileMigrationTest(unittest.TestCase):
 
         replay_stamped_intake_errors(self, restart, self.engine)
 
+    def test_current_registry_loss_stops_before_wal_and_preparation(self):
+        self.board.app(initial_project=("DEV", "Build"))
+        with closing(open_sqlite(self.board.database)) as db:
+            db.execute("DELETE FROM projects")
+            db.commit()
+            self.assertEqual(db.execute("PRAGMA journal_mode = DELETE").fetchone()[0], "delete")
+        with patch.object(tasks_service, "prepare_ledger") as prepare:
+            with self.assertRaisesRegex(ValueError, "Unknown default project"):
+                tasks_service.prepare(self.board.database, None, None, initial_project=("DEV", "Replacement"))
+            prepare.assert_not_called()
+        with closing(open_sqlite(self.board.database)) as db:
+            self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "delete")
+            self.assertIsNone(db.execute("SELECT 1 FROM projects").fetchone())
+
+    def test_registry_rechecked_after_wal_before_legacy_seed(self):
+        self.board.app(initial_project=("T", "Original"))
+        self.board.seed_ticket("Example", dri="Avery", step="Verify history.")
+        with closing(open_sqlite(self.board.database)) as db:
+            db.execute("PRAGMA journal_mode = DELETE")
+        lock = migrations.prepare_connection
+
+        def lose_registry(connection, **options):
+            with closing(open_sqlite(self.board.database)) as db, db:
+                db.execute("DELETE FROM projects")
+            lock(connection, **options)
+
+        with patch.object(migrations, "prepare_connection", lose_registry):
+            with self.assertRaisesRegex(ValueError, "Unknown default project"):
+                tasks_service.prepare(self.board.database, None, None)
+        with closing(open_sqlite(self.board.database)) as db:
+            self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+            self.assertIsNone(db.execute("SELECT 1 FROM projects").fetchone())
+
     def test_import_checks_current_registry_before_destination(self):
         import tasks_storage_import
 

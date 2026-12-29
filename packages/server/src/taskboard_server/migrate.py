@@ -19,6 +19,7 @@ from sqlalchemy import BigInteger, Integer, LargeBinary, Text, create_engine, in
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
+from taskboard_client.references import DEFAULT
 from taskboard_server.goal_work import RELATIONSHIP_REVISION as GOAL_RELATIONSHIPS
 from taskboard_server.migrations import reminder_layout, admin_grants, owner_grants, assignee_watches, attachment_storage, browser_push, checklist, cue_storage, field_receipts, fyi_history, goal_idle_offers, goal_review_times, goal_wake_receipts, interval_history, notification_preferences, postboard_storage, presence_storage, publishing_instructions, review_receipts, reference_storage, review_clock_handoffs, review_imports, rollout_storage, source_storage, summary_owner, ticket_receipts, ticket_watches, watcher_health, worker_runs
 from taskboard_server.migrations.task_tags import install_tags, require_tags
@@ -291,6 +292,26 @@ def require_goal_watch_columns(connection):
                          "Verify original watch preferences and cutoffs before continuing.")
 
 
+def require_startup_registry(connection):
+    """Check original rows before either legacy T seeding or configured bootstrap."""
+    saved = connection.exec_driver_sql("SELECT value FROM board_settings WHERE key = 'default_project'").first()
+    if (saved is None and connection.exec_driver_sql("SELECT 1 FROM projects LIMIT 1").first() is None
+            and connection.exec_driver_sql("SELECT 1 FROM tasks LIMIT 1").first() is None):
+        return  # An unbound prepared ledger can legitimately be empty.
+    columns = set(connection.exec_driver_sql("SELECT * FROM projects LIMIT 0").keys())
+    if not {"prefix", "title", "dri"} <= columns:
+        raise ValueError("Missing projects columns. Restore a verified backup before startup.")
+    project = DEFAULT if saved is None else saved[0]
+    if connection.execute(text("SELECT 1 FROM projects WHERE prefix = :project"), {"project": project}).first() is None:
+        raise ValueError("Unknown default project. Restore a verified backup before startup.")
+    if connection.exec_driver_sql("""
+        SELECT 1 FROM (SELECT DISTINCT project_prefix FROM tasks) AS used
+        WHERE NOT EXISTS (SELECT 1 FROM projects WHERE projects.prefix = used.project_prefix)
+        LIMIT 1
+    """).first():
+        raise ValueError("Unknown ticket project. Restore a verified backup before startup.")
+
+
 def enable_sqlite_wal(connection, *, explicit_upgrade):
     # WAL persists outside the transaction. Inspect local history before
     # changing a closed ledger, then validate again under BEGIN IMMEDIATE.
@@ -354,6 +375,9 @@ def enable_sqlite_wal(connection, *, explicit_upgrade):
         raise ValueError("Cannot verify the pre-0018 schema.")
     fyi_history.missing(connection, seed=seed, upgrading_requests=recorded == TASKNOTE_SNAPSHOTS,
                         tagged_required=recorded in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER), exhaustive=explicit_upgrade)
+    if recorded == SUMMARY_OWNER:
+        require_settings(connection)
+        require_startup_registry(connection)
     connection.exec_driver_sql("PRAGMA journal_mode = WAL").close()
 
 
@@ -1473,6 +1497,8 @@ def migration(engine, *, history=None, member_schema=None, apply=False, prepare=
         if not new and current not in SOURCE_AND_LINK_REVISIONS:
             check_reference_uniqueness(connection)
         bootstrap_writer(connection, initialize=prepare is not None)
+        if prepare is not None and current == SUMMARY_OWNER and not snapshot_import:
+            require_startup_registry(connection)
         # Service preparation already installs the key before Goal writes. Standalone
         # PostgreSQL 0008 only alters the existing table and cannot supply a missing key.
         if pair and connection.dialect.name == "postgresql":
