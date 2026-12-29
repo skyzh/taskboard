@@ -205,11 +205,31 @@ signal.pause()
         self.enterContext(patch("release_slots.ReleaseSlots._check_http", side_effect=f.direct_check))
         host.owner_ready = lambda *args: False
 
-        def release():
+        def release(commit="a"*40):
             with archive.open("rb") as source:
-                return operator.run_config(config, None, checked_main="a"*40, candidate=f.digest, base=f.base,
+                return operator.run_config(config, None, checked_main=commit, candidate=f.digest, base=f.base,
                                            source=source, run=f.slots.run, writer_host=host)
 
+        if manager:
+            # An unrelated failing commit must never suppress an existing writer.
+            with patch.dict(receipt, status="fail"):
+                rejected = release("b"*40)
+            self.assertEqual(rejected["status"], "rejected")
+            self.assertEqual(rejected["reason_code"], "check_failed")
+            self.assertFalse(case.gate.hold.exists())
+            self.assertFalse(manager.hold.exists())
+            self.assertIsNone(prior.poll())
+            self.assertIsNone(sender.poll())
+            self.assertEqual(release_plan.committed_schema(db)[1], "0024_request_tags")
+            started = time.monotonic()
+            first_drain = []
+            suppress_owner = host.suppress_and_drain
+
+            def timed_suppress(marker):
+                first_drain.append(time.monotonic())
+                return suppress_owner(marker)
+
+            host.suppress_and_drain = timed_suppress
         with self.assertRaises(RuntimeError):
             release()
         self.assertEqual(release_plan.committed_schema(db)[1], "0024_request_tags")
@@ -261,6 +281,27 @@ signal.pause()
                 self.addCleanup(child.wait, timeout=15)
                 self.addCleanup(child.terminate)
             children.append(child)
+            if manager:
+                import http.client
+                deadline = time.monotonic() + 20
+                headers = {"X-Portal-Upstream-Token": host.environment["TASKS_PORTAL_UPSTREAM_TOKEN"]}
+                while child.poll() is None and time.monotonic() < deadline:
+                    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+                    try:
+                        connection.request("GET", "/tasks/healthz", headers=headers)
+                        response = connection.getresponse()
+                        response.read()
+                        if response.status == 200:
+                            print(f"First suppression to local HTTP 200: {time.monotonic()-first_drain[0]:.3f}s",
+                                  flush=True)
+                            break
+                    except (OSError, http.client.HTTPException):
+                        pass
+                    finally:
+                        connection.close()
+                    time.sleep(.05)
+                else:
+                    self.fail("No loopback health response from the synthetic owner")
             f.processes[unit] = f.candidate
             return subprocess.CompletedProcess(command, 0)
 
@@ -330,6 +371,10 @@ signal.pause()
             self.assertEqual(observed, [observed[0]] * 4)
             self.assertFalse(case.gate.hold.exists())
             no_sender.assert_not_called()
+        if manager:
+            self.assertTrue(manager.owns(observed[0]))
+            print(f"Checked release through scheduled completion and replay: {time.monotonic()-started:.3f}s",
+                  flush=True)
         self.assertEqual(len(children), 1)
         self.assertEqual(len(migrations), 1)
         with self.assertRaises(ValueError), managed_start.admitted(
