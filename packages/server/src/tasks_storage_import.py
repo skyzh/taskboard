@@ -259,7 +259,7 @@ def import_snapshot(path, dsn):
 
         def finish(driver):
             nonlocal counts
-            counts = copy_snapshot(source, tables, settings, revisions, driver)
+            counts = copy_snapshot(source, tables, settings, revisions, receipt[0] if receipt else None, driver)
 
         def verify(destination):
             reported = counts.get("extension_notifications") if isinstance(counts, dict) else None
@@ -272,7 +272,7 @@ def import_snapshot(path, dsn):
                                 finish=finish, verify=verify)
 
 
-def copy_snapshot(source, tables, settings, revisions, connection):
+def copy_snapshot(source, tables, settings, revisions, source_revision, connection):
     destination = Postgres(connection=connection)
     if revisions:
         revision = destination.execute(f"SELECT version_num FROM {SCHEMA_REVISION_TABLE}").fetchone()[0]
@@ -308,7 +308,9 @@ def copy_snapshot(source, tables, settings, revisions, connection):
     for table in TABLES:
         if table in tables:
             counts[table] = copy_table(source, destination, table)
-    if requester_reviews.TABLE not in tables and destination.has_table(requester_reviews.TABLE):
+    # A legacy snapshot can already contain some reviews. Match the upgrade's
+    # insert-only backfill without synthesizing missing history for current ledgers.
+    if source_revision != REQUESTER_REVIEWS and destination.has_table(requester_reviews.TABLE):
         requester_reviews.backfill(connection, postgres=True)
     projects.ensure_schema(destination, seed_legacy=False, versioned=True)
     for table, column in IDENTITIES.items():

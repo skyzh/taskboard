@@ -153,3 +153,63 @@ class RequesterReviewMigrationTest(fixture.BackendTestCase):
             with closing(target.connect()) as db:
                 rows = [tuple(row) for row in db.execute("SELECT due_at, evidence FROM requester_reviews")]
                 self.assertEqual(rows, [("2030-04-02T00:45:00Z", None) if legacy else ("2030-04-09T02:00:00Z", "Keep")])
+
+    def test_mixed_legacy_import_fills_only_missing_open_reviews(self):
+        if not self.postgres_dsn:
+            self.skipTest("Import requires a PostgreSQL destination.")
+        from pathlib import Path
+        from tasks_storage_import import import_snapshot
+        from tasks_storage import Postgres
+
+        source = fixture.TasksServiceTest()
+        source.setUp()
+        self.addCleanup(source.doCleanups)
+        source.app()
+        at = "2030-04-01T00:00:00Z"
+        saved = "2030-04-09T02:00:00Z"
+        with closing(source.connect()) as db, write(db):
+            db.execute(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = ?", (migrate.SUMMARY_OWNER,))
+            for key in (1, 2, 3):
+                db.execute("""INSERT INTO tasks (id, title, dri, brief, project_number)
+                              VALUES (?, 'Review', 'Avery', '', ?)""", (key, key))
+                db.execute("""INSERT INTO attention_requests
+                           (id, task_id, sender, recipient, reason, links, raised_at, intent)
+                           VALUES (?, ?, 'Avery', 'Sam', 'Open', '[]', ?, 'ask')""", (key, key, at))
+                db.execute("""INSERT INTO events (id, task_id, action, actor, at, state, note, links, context)
+                              VALUES (?, ?, 'assign-human', 'Avery', ?, 'human_review', 'Choose', '[]', '{}')""",
+                           (key, key, at))
+            db.execute("UPDATE attention_requests SET canceled_at = ? WHERE id = 3", (at,))
+            db.execute("""INSERT INTO events (id, task_id, action, actor, at, state, note, links, context)
+                          VALUES (4, 3, 'decide', 'Sam', ?, 'ready', 'Answered', '[]', '{"request_event_id":3}')""",
+                       (at,))
+            for kind in ("attention", "decision"):
+                db.execute("INSERT INTO requester_reviews VALUES (?, 1, ?, ?)", (kind, saved, kind))
+
+        path = Path(source.database)
+        before = path.read_bytes()
+        target = fixture.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        target.setUp()
+        self.addCleanup(target.doCleanups)
+        with patch("tasks_storage_import.verify_notifications", side_effect=ValueError("abort after copy")):
+            with self.assertRaisesRegex(ValueError, "abort after copy"):
+                import_snapshot(path, target.postgres_dsn)
+        with closing(Postgres(target.postgres_dsn)) as db:
+            self.assertFalse(db.has_table("events"))
+        self.assertTrue(path.read_bytes() == before)
+
+        with patch.object(requester_reviews, "datetime") as clock:
+            clock.now.return_value = datetime(2030, 4, 1, 23, 45, tzinfo=timezone.utc)
+            import_snapshot(path, target.postgres_dsn)
+        self.assertTrue(path.read_bytes() == before)
+        for repeat in (False, True):
+            if repeat:
+                target.app(schema_operation="upgrade")
+            with closing(target.connect()) as db:
+                rows = [tuple(row) for row in db.execute(
+                    "SELECT kind, request_id, due_at, evidence FROM requester_reviews"
+                )]
+                self.assertCountEqual(rows, [
+                    ("attention", 1, saved, "attention"), ("decision", 1, saved, "decision"),
+                    ("attention", 2, "2030-04-02T00:45:00Z", None),
+                    ("decision", 2, "2030-04-02T00:45:00Z", None),
+                ])
