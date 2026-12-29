@@ -263,7 +263,16 @@ rollback.
 
 The sender repeats a request with the same external event ID after a transient
 failure. It attempts a cue up to four times within five minutes of its first
-attempt and skips Ready events older than 24 hours. A cue outside these limits
+attempt and skips Ready events older than 24 hours. The shared Inbox journal
+allows one exception to the five-minute window. If a sender stopped during
+submission, a successor can use one of the four attempts after the lease
+expires. The original claim must precede the cutoff, and the envelope and
+its Ready events must still be less than 24 hours old. The sender rechecks
+eligibility and privacy and submits the identical bytes to the same App
+and recipient. [Raft retains the event key](https://docs.raft.build/developers/login-with-raft/#checking-whether-raft-accepted-an-event)
+through event expiry plus 30 days. A timeout already scheduled for ordinary
+retry gets no extension. An unresolved submission settles as unknown.
+An eligible idle recovery cue uses its own key. A cue outside these limits
 remains available through normal Taskboard and watcher workflows. The sender
 keeps its bearer in memory, renews ahead of expiry, and permits one forced
 renewal after HTTP 401 for a cue. It honors Raft's rate-limit backoff across

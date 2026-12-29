@@ -11,6 +11,7 @@ from taskboard_server.managed_ready import (
     IDLE_RECOVERY_PROFILES,
     _ATTEMPTS,
     _DELAY,
+    _MAX_READY_AGE,
     _AppDeliveryPaused,
     _DeliveryEnrollmentChanged,
     _IdleGateClosed,
@@ -521,6 +522,25 @@ class InboxBatchDelivery:
         finally:
             self._observed = None
 
+    def _expired(self, journal, members, now):
+        if journal["attempts"] >= _ATTEMPTS:
+            return True
+        deadline = journal["first_attempt"] + _RETRY_WINDOW
+        if now < deadline:
+            return False
+        # An interrupted submission may never have reached Raft. Only a claim
+        # from the original window can cross it once. Older rows have just
+        # the lease end, which must itself be inside the original window.
+        if not self.portable or not journal["submitted"] or "sending_until" not in journal:
+            return True
+        if journal.get("claimed_at", journal["sending_until"]) >= deadline:
+            return True
+        cutoff = now - _MAX_READY_AGE
+        return journal["first_attempt"] <= cutoff or any(
+            not member.source_at or datetime.fromisoformat(member.source_at).timestamp() <= cutoff
+            for member in members if member.kind == "ready"
+        )
+
     def _tick(self, saved):
         now = self.sender.clock()
         journal = (self.portable.pending() if self.portable else
@@ -610,7 +630,7 @@ class InboxBatchDelivery:
         self.scan = {"at": datetime.fromtimestamp(self.sender.clock(), timezone.utc).isoformat(),
                      "empty": not (selected or journal or pending_goal or ticket_only), "attempts": attempts}
         if journal is not None:
-            expired = journal["attempts"] >= _ATTEMPTS or now >= journal["first_attempt"] + _RETRY_WINDOW
+            expired = self._expired(journal, members, now)
             privacy_changed = requires_generic and json.loads(journal["document"])["summary"] not in _PRIVATE_SUMMARIES
             if selected != members or expired or privacy_changed:
                 if journal["submitted"]:
@@ -724,7 +744,8 @@ class InboxBatchDelivery:
 
         claimed = None
         if self.portable:
-            claimed = self.portable.claim(key, now=now, retry_at=now + _DELAY)
+            claimed = self.portable.claim(key, now=now, retry_at=now + _DELAY,
+                                          expected_attempts=journal["attempts"])
             if claimed is None:
                 return "waiting", None
         else:
