@@ -155,7 +155,7 @@ class Journal:
             WHERE scope = ? AND event_key = ? AND slot = 'active'
         """, (metadata, slot, self.scope, key))
 
-    def claim(self, key, *, now, retry_at):
+    def claim(self, key, *, now, retry_at, expected_attempts=None):
         """Return the frozen attempt, or None when already claimed or settled."""
         if not retry_at > now:
             raise ValueError("Choose a future retry deadline.")
@@ -165,9 +165,10 @@ class Journal:
                 return None
             row = self._get()
             if (not row or row["event_key"] != key or row["accepted_at"] is not None
-                    or row["retry_at"] > now):
+                    or row["retry_at"] > now
+                    or (expected_attempts is not None and row["attempts"] != expected_attempts)):
                 return None
-            row.update(attempts=row["attempts"] + 1, retry_at=retry_at, sending_until=retry_at)
+            row.update(attempts=row["attempts"] + 1, retry_at=retry_at, sending_until=retry_at, claimed_at=now)
             self._update(row)
             return row
 
