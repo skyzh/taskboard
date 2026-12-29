@@ -104,9 +104,13 @@ class ManagedFallbackTest(TestCase):
         def capture(python, command):
             case.process.return_value = Path(python).resolve(), [*map(os.fsencode, command), b""]
 
-        exec_notification_worker(case.config, case.layout, case.scopes, case.status, exec_worker=capture,
-                                 run=case.case.systemd,
-                                 read_environment=lambda pid: b"FIXTURE_CLIENT=fixture-client\0FIXTURE_VALUE=dummy\0")
+        # Model an already running legacy sender. A new start must be refused.
+        with self.assertRaisesRegex(ValueError, "legacy"):
+            exec_notification_worker(case.config, case.layout, case.scopes, case.status, exec_worker=capture)
+        with patch("managed_start.require_enrollment"):
+            exec_notification_worker(case.config, case.layout, case.scopes, case.status, exec_worker=capture,
+                                     run=case.case.systemd,
+                                     read_environment=lambda pid: b"FIXTURE_CLIENT=fixture-client\0FIXTURE_VALUE=dummy\0")
 
     def test_select_and_recover_preserve_running_sender(self):
         self.check_recovery(17)

@@ -301,7 +301,8 @@ def ranked_agents(db, scope, bounds, live, counts):
         LIMIT ?
         """, (*params, *bounds, ROW_LIMIT),
     ).fetchall()
-    return agents, agents[0]["group_count"] if agents else 0, agents[0]["event_count"] if agents else 0
+    # PostgreSQL returns numeric for SUM(bigint). Keep JSON event counts integral.
+    return agents, agents[0]["group_count"] if agents else 0, int(agents[0]["event_count"]) if agents else 0
 
 
 def activity_counts(db, bounds, base, scope, context, bucket_starts, principal):

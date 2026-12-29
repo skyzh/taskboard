@@ -52,7 +52,7 @@ class DueWorkTest(fixture.BackendTestCase):
             job_host.load(self.board.scratch / "plan", "server", database=self.board.scratch,
                           raft={"server_id": fixture.SERVER})
 
-    def test_postgres_plan_requires_explicit_schedule_only_target(self):
+    def test_postgres_plan_requires_explicit_connection(self):
         path = self.board.scratch / "plan"
         data = json.loads(path.read_text())
         data["ledger"] = "postgres"
@@ -60,11 +60,42 @@ class DueWorkTest(fixture.BackendTestCase):
         with patch.dict(os.environ, TASKS_POSTGRES_DSN=""):
             with self.assertRaisesRegex(ValueError, "TASKS_POSTGRES_DSN"):
                 job_host.load(path, "watcher")
-        data.update(jobs={"delivery": "default"}, scope_config="unused")
-        path.write_text(json.dumps(data))
-        with patch.dict(os.environ, TASKS_POSTGRES_DSN="unused"):
-            with self.assertRaisesRegex(ValueError, "schedule-only"):
-                job_host.load(path, "watcher")
+
+    def test_all_jobs_load_on_each_host_with_one_board_and_private_scan_directory(self):
+        root = self.board.scratch
+        path = root / "plan"
+        config = root / "scopes"
+        scan = root / "scan"
+        scan.mkdir(mode=0o700)
+        transfer = (root / "minutes", root / "release.lock")
+        scope = dict(project=None, recipient=fixture.SERVER, client="app", secret=str(root / "secret"),
+                     goals=True, batches=True, state=str(root / "journal"))
+        board = dict(server=fixture.SERVER, slug="fixture", ledger=self.source)
+        config.write_text(json.dumps(dict(**board, board_wide=True, scopes=[scope])))
+        config.chmod(0o600)
+        plan = dict(**board, jobs=dict.fromkeys(job_host.JOBS, "default"), scope_config=str(config),
+                    stats_transfer=list(map(str, transfer)))
+        env = dict(TASKS_RAFT_SERVER_ID=fixture.SERVER, TASKS_RUNTIME_DIRECTORY_INSTALLATION_ID=fixture.SERVER,
+                   TASKS_RUNTIME_ENROLLMENTS=json.dumps([dict(project="T", agent_subject=fixture.SERVER)]),
+                   TASKS_RUNTIME_SCAN_DIR=str(scan))
+        with patch.dict(os.environ, env):
+            for owner in job_host.HOSTS:
+                path.write_text(json.dumps(dict(plan, default=owner)))
+                options = dict(database=self.database, postgres_dsn=self.board.postgres_dsn,
+                               raft={"server_id": fixture.SERVER})
+                host = job_host.load(path, owner, **options)
+                self.assertEqual(host.selected, set(job_host.JOBS))
+                self.assertEqual(host.ledger, self.ledger)
+                self.assertEqual(host.transfer, transfer)
+                self.assertEqual([scope.state for scope in host.scopes], [root / "journal"])
+                if owner == "server":
+                    with self.assertRaisesRegex(ValueError, "serving"):
+                        job_host.load(path, owner, **dict(options, postgres_dsn="different"))
+                if self.postgres_dsn:
+                    with patch.dict(os.environ, TASKS_RUNTIME_SCAN_DIR=""):
+                        with self.assertRaisesRegex(ValueError, "TASKS_RUNTIME_SCAN_DIR"):
+                            job_host.load(path, owner, **options)
+        self.assertFalse((root / "journal").exists())
 
     def test_competing_owners_use_one_lock_and_release_it(self):
         with job_host.ownership(self.ledger):

@@ -1,4 +1,4 @@
-"""Public Reports timing on the disposable fixed-server SQLite board."""
+"""Public Reports timing on the disposable fixed-server board."""
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -13,7 +13,7 @@ import tasks_service
 import test_tasks_service as fixtures
 
 
-class ReportStageSampleTest(unittest.TestCase):
+class ReportStageSampleTest(fixtures.BackendTestCase):
     def setUp(self):
         directory = self.enterContext(TemporaryDirectory())
         self.release = "a" * 40
@@ -93,7 +93,7 @@ class ReportStageSampleTest(unittest.TestCase):
             self.assertEqual(scope["hist"]["app"][7:9], [30 - count, count])
 
     def test_one_get_counts_every_render_and_discards_failures(self):
-        board = fixtures.TasksServiceTest()
+        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(board.doCleanups)
         board.setUp()
         app = board.app(portal_reader=True, runtime_stage_probe=self.probe)
@@ -132,7 +132,7 @@ class ReportStageSampleTest(unittest.TestCase):
 
     def test_sql_wall_coverage_and_public_parity(self):
         from taskboard_server import summary_sql
-        board = fixtures.TasksServiceTest()
+        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(board.doCleanups)
         board.setUp()
         app = board.app(portal_reader=True, runtime_stage_probe=self.probe)
@@ -179,7 +179,7 @@ class ReportStageSampleTest(unittest.TestCase):
             return self.probe.accept(timing, 10)
 
     def test_failed_qualifying_get_invalidates_a_full_sample(self):
-        board = fixtures.TasksServiceTest()
+        board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.addCleanup(board.doCleanups)
         board.setUp()
         app = board.app(portal_reader=True, runtime_stage_probe=self.probe)

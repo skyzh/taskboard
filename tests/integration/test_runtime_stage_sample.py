@@ -1,4 +1,4 @@
-"""Replay the bounded runtime-stage sample with signed, disposable SQLite."""
+"""Replay the bounded runtime-stage sample with signed, disposable board."""
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
@@ -41,7 +41,7 @@ class SampleTimer:
             self.action(*self.args)
 
 
-class RuntimeStageSampleTest(unittest.TestCase):
+class RuntimeStageSampleTest(fixtures.BackendTestCase):
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -152,7 +152,7 @@ class RuntimeStageSampleTest(unittest.TestCase):
 
     def test_signed_route_preserves_response_and_projects_only_fixed_timing_counts(self):
         def run(probe):
-            fixture = fixtures.TasksServiceTest()
+            fixture = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
             fixture.setUp()
             self.addCleanup(fixture.doCleanups)
             subject = fixture.provider.people["Avery"]["sub"]
@@ -204,7 +204,7 @@ class RuntimeStageSampleTest(unittest.TestCase):
                 fixture.action(client, "context")
                 if probe:
                     probe.stop()
-            with closing(tasks_service.connect(fixture.database)) as db:
+            with closing(fixture.connect()) as db:
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM runtime_observations").fetchone()[0], 1)
                 self.assertEqual(db.execute(f"""SELECT SUM(calls) FROM {tasks_service.tasks_api_usage.TABLE}
                     WHERE category = 'POST report-runtime-observation' AND ticket = 0""").fetchone()[0], 4)

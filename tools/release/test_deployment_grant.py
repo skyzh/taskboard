@@ -7,6 +7,8 @@ import os
 from types import SimpleNamespace
 from pathlib import Path
 import sqlite3
+import subprocess
+import sys
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -375,6 +377,36 @@ class DeploymentGrantTest(TestCase):
         self.bind()
         with self.assertRaises(ValueError):
             self.observe()
+        self.project.assert_not_called()
+
+    def test_trial_receipt_read_in_isolated_operator_process(self):
+        self.prepare(False, 17)
+        result = subprocess.run(
+            [sys.executable, "-E", "-B", "-c",
+             "import json, sys, deployment_trial as trial; "
+             "from types import SimpleNamespace; from pathlib import Path; "
+             "layout = SimpleNamespace(database=Path(sys.argv[1])); "
+             "print(trial._recorded(layout, json.load(sys.stdin)))", str(self.c.layout.database)],
+            cwd=Path(__file__).resolve().parent, input=json.dumps(self.grant), text=True, capture_output=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "False")
+
+    def test_reconciliation_uses_the_selected_board_and_exact_grant(self):
+        self.prepare(False, 17)
+        with patch("release_storage.deployment_recorded", return_value=True) as recorded:
+            self.observe()
+        commit = self.grant["commit"]
+        recorded.assert_called_once_with(self.c.layout, 1, 2, f"release:3:deployed:{commit}:release-main-{commit}")
+        self.mount.assert_not_called()
+        self.project.assert_not_called()
+
+    def test_unavailable_receipt_stops_before_projection(self):
+        self.prepare(False, 17)
+        with patch("release_storage.deployment_recorded", side_effect=ValueError("Unavailable receipt.")), \
+                self.assertRaisesRegex(ValueError, "Unavailable receipt"):
+            self.observe()
+        self.mount.assert_not_called()
         self.project.assert_not_called()
 
     def test_interrupted_receipt_never_reissues(self):

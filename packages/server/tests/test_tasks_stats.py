@@ -1,6 +1,6 @@
 """Exercise UTC windows and source coverage on disposable ledgers."""
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
@@ -26,9 +26,19 @@ DAY = "2026-11-20T"
 
 
 class StatsTest(unittest.TestCase):
+    postgres_dsn = None
+
+    def schema(self):
+        if self.postgres_dsn:
+            from postgres_fixture import disposable_schema
+            return disposable_schema(self.postgres_dsn, self.addCleanup)
+
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.db.row_factory = sqlite3.Row
+        if self.postgres_dsn:
+            self.db = tasks_storage.Postgres(self.schema())
+        else:
+            self.db = sqlite3.connect(":memory:")
+            self.db.row_factory = sqlite3.Row
         self.addCleanup(self.db.close)
         for statement in tasks_core.SCHEMA:
             self.db.execute(statement)
@@ -37,12 +47,12 @@ class StatsTest(unittest.TestCase):
             self.db.execute(statement)
         tasks_profiles.ensure_principals(self.db)
         self.db.execute(tasks_profiles.IMPORT_SCHEMA)
-        self.db.executemany(
+        self.batch(
             "INSERT INTO tasks (id, title, dri, brief) VALUES (?, ?, ?, '')",
             ((1, "Transferred work", "Blake"), (2, "Parallel task", "Avery"), (3, "Legacy state", "Quinn"),
              (4, "New work", "Quinn"), (5, "Unstarted work", "Blake")),
         )
-        self.db.executemany(
+        self.batch(
             """
             INSERT INTO board_principals (server_id, kind, subject, ledger_key, name)
             VALUES ('fixture', ?, ?, ?, ?)
@@ -50,25 +60,48 @@ class StatsTest(unittest.TestCase):
                    ("human", "fixture-b", "Blake", "Blake Human")),
         )
 
+    def batch(self, sql, rows):
+        for row in rows:
+            self.db.execute(sql, row)
+
+    @contextmanager
+    def trace(self):
+        statements = []
+        if self.postgres_dsn:
+            execute = self.db.execute
+
+            def traced(statement, *args, **kwargs):
+                statements.append(statement)
+                return execute(statement, *args, **kwargs)
+
+            with patch.object(self.db, "execute", traced):
+                yield statements
+        else:
+            self.db.set_trace_callback(statements.append)
+            try:
+                yield statements
+            finally:
+                self.db.set_trace_callback(None)
+
     def event(self, task, action, actor, clock, state, context=None):
-        return self.db.execute(
+        return tasks_storage.insert_id(self.db,
             """
             INSERT INTO events (task_id, action, actor, at, state, note, links, context)
             VALUES (?, ?, ?, ?, ?, 'Private body', '[]', ?)
             """, (task, action, actor, DAY + clock + ":00Z", state, json.dumps(context or {})),
-        ).lastrowid
+        )
 
     def worker(self, who, status, assigned, started=None, reported=None, finalized=None, *, task=1):
         def at(clock):
             return DAY + clock + ":00Z" if clock is not None else None
 
-        return self.db.execute(
+        return tasks_storage.insert_id(self.db,
             """
             INSERT INTO worker_runs (task_id, worker, role, brief, effort, status, assigned_at,
                                      started_at, reported_at, finalized_at)
             VALUES (?, ?, 'build', 'Private worker brief', 'High', ?, ?, ?, ?, ?)
             """, (task, who, status, at(assigned), at(started), at(reported), at(finalized)),
-        ).lastrowid
+        )
 
     def attention_snapshot(self, period="hour", project="T", principal="Blake"):
         return tasks_stats.snapshot(self.db, period, NOW, project=project, principal=principal,
@@ -97,7 +130,7 @@ class StatsTest(unittest.TestCase):
     def test_human_attention_reports_legacy_coverage_and_half_open_periods(self):
         self.db.execute(ATTENTION_SCHEMA)
         self.db.execute(ATTENTION_WAIT_SCHEMA)
-        self.db.execute("ALTER TABLE events ADD COLUMN backfill INTEGER NOT NULL DEFAULT 0")
+        self.db.execute("ALTER TABLE events ADD COLUMN backfill BOOLEAN NOT NULL DEFAULT FALSE")
         request = self.event(1, "assign-human", "Avery", "10:55", "human_review")
         self.db.execute("UPDATE events SET waiting_on = 'Blake' WHERE id = ?", (request,))
         redirect = self.event(1, "redirect-decision", "Avery", "11:00", "human_review", {"request_event_id": request})
@@ -105,14 +138,14 @@ class StatsTest(unittest.TestCase):
         self.event(1, "decide", "Avery", "11:01", "ready", {"request_event_id": redirect})
         self.event(2, "decide", "Blake", "11:02", "ready", {"request_event_id": redirect})
         historical = self.event(1, "decide", "Blake", "11:03", "ready", {"request_event_id": redirect})
-        self.db.execute("UPDATE events SET backfill = 1 WHERE id = ?", (historical,))
+        self.db.execute("UPDATE events SET backfill = TRUE WHERE id = ?", (historical,))
         wait = self.event(1, "assign-human", "Avery", "11:04", "human_review", {"human_wait": True})
         escalation = self.event(1, "assign-human", "Avery", "11:05", "human_review", {
             "attention_escalation": {"request_id": 1},
         })
         self.db.execute("UPDATE events SET waiting_on = 'Blake' WHERE id IN (?, ?)", (wait, escalation))
         self.event(1, "decide", "Blake", "12:00", "ready", {"request_event_id": redirect})
-        self.db.executemany(
+        self.batch(
             """INSERT INTO attention_requests (task_id, sender, recipient, reason, links, raised_at, intent,
                                                request_key, question) VALUES (1, ?, ?, 'Private body', '[]', ?, ?, ?, ?)""",
             (
@@ -173,6 +206,7 @@ class StatsTest(unittest.TestCase):
     def test_lifetime_uses_original_creation_for_every_done_and_current_visible_owner(self):
         tasks_projects.ensure_schema(self.db)
         tasks_ring1.ensure_schema(self.db)
+        self.db.execute("INSERT INTO projects (prefix, title) VALUES ('LAB', 'Lab')")
         tasks_ring1.mark_private(self.db, "LAB", ["Blake"])
         self.db.execute("UPDATE tasks SET project_prefix = 'LAB', project_number = 1 WHERE id = 4")
         self.db.execute("UPDATE tasks SET record_kind = 'knowledge' WHERE id = 5")
@@ -322,7 +356,7 @@ class StatsTest(unittest.TestCase):
         self.assertEqual(totals["unknown_intervals"], 1)
 
     def test_backdated_parks_replay_in_batches(self):
-        self.db.executemany(
+        self.batch(
             "INSERT INTO tasks (id, title, dri, brief) VALUES (?, 'Example', 'Avery', '')",
             ((n,) for n in range(10, 139)),
         )
@@ -395,14 +429,14 @@ class StatsTest(unittest.TestCase):
 
     def test_peer_cohort_includes_backfilled_add_but_live_activity_does_not(self):
         tasks_projects.ensure_schema(self.db)
-        self.db.execute("ALTER TABLE events ADD COLUMN backfill INTEGER NOT NULL DEFAULT 0")
+        self.db.execute("ALTER TABLE events ADD COLUMN backfill BOOLEAN NOT NULL DEFAULT FALSE")
         self.db.execute("UPDATE tasks SET project_prefix = 'DEMO', project_number = id WHERE id IN (2, 3)")
-        self.db.executemany(
+        self.batch(
             "INSERT INTO peer_asks (task_id, source_task_id, requester, recipient) VALUES (?, 1, 'Blake', 'Avery')",
             [(2,), (3,)],
         )
         added = self.event(2, "add", "Blake", "11:00", "ready")
-        self.db.execute("UPDATE events SET backfill = 1 WHERE id = ?", (added,))
+        self.db.execute("UPDATE events SET backfill = TRUE WHERE id = ?", (added,))
         self.event(2, "start", "Avery", "11:00", "in_progress")
         self.event(3, "add", "Blake", "12:00", "ready")
         self.event(1, "log", "Avery", "11:59", "ready")
@@ -423,7 +457,7 @@ class StatsTest(unittest.TestCase):
     def test_peer_request_timings_use_linked_results_and_requester_acknowledgments(self):
         self.db.execute("INSERT INTO tasks (id, title, dri, brief) VALUES (6, 'Outside window', 'Blake', '')")
         run = self.worker("Avery", "collected", "10:40", "10:45", "11:15", "11:16")
-        self.db.executemany(
+        self.batch(
             "INSERT INTO peer_asks (task_id, source_task_id, requester, recipient, review_run_id) VALUES (?, 1, 'Blake', 'Avery', ?)",
             ((2, run), (3, None), (4, None), (5, None), (6, None)),
         )
@@ -442,7 +476,7 @@ class StatsTest(unittest.TestCase):
         self.event(5, "add", "Blake", "11:25", "ready")
         self.event(6, "add", "Blake", "10:59", "ready")
         self.event(6, "add", "Blake", "11:00", "ready")  # Use the original Add.
-        self.db.executemany("UPDATE peer_asks SET result_event_id = ? WHERE task_id = ?",
+        self.batch("UPDATE peer_asks SET result_event_id = ? WHERE task_id = ?",
                             ((adopted_result, 2), (result, 3), (result, 5)))
 
         stats = tasks_stats.snapshot(self.db, "hour", NOW)
@@ -566,14 +600,19 @@ class StatsTest(unittest.TestCase):
         counts = tasks_stats.snapshot(self.db, "week", NOW, counts_only=True)["activity"]
         self.assertEqual((len(full["tasks"]), len(full["agents"])), (tasks_stats.ROW_LIMIT,) * 2)
         self.assertEqual((counts["task_count"], counts["agent_count"], counts["events"]), (size,) * 3)
+        self.assertIs(type(full["other_events"]), int)
         self.assertEqual(counts, {k: v for k, v in full.items() if isinstance(v, int)})
 
     def test_activity_rankings_reuse_the_series_through_both_group_limits(self):
         # Equal names straddle the page cutoff. The actor key breaks ranking ties,
         # while the chart retains its original encounter order.
+        # Keep the 40-name group first under both binary and linguistic
+        # collations. Agent-24 must be the last row on the 25-item page.
+        same_first = self.db.execute("SELECT 'Same' < 'Équipe'").fetchone()[0]
+        first, second = ("Same", "Équipe") if same_first else ("Équipe", "Same")
         for i in range(65):
             actor = f"Agent-{i:02}"
-            name = "Same" if i < 40 else "Équipe"
+            name = first if i < 40 else second
             self.db.execute(
                 "INSERT INTO board_principals (server_id, kind, subject, ledger_key, name) "
                 "VALUES ('fixture', 'agent', ?, ?, ?)", (actor, actor, name),
@@ -583,13 +622,11 @@ class StatsTest(unittest.TestCase):
                             (100 + i,))
 
         def check(tasks, agents, reuse):
-            statements = []
-            self.db.set_trace_callback(statements.append)
-            try:
+            with self.trace() as statements:
                 activity = tasks_stats.snapshot(self.db, "hour", NOW)["activity"]
-            finally:
-                self.db.set_trace_callback(None)
             self.assertEqual((activity["task_count"], activity["agent_count"]), (tasks, agents))
+            # PG always ranks in SQL so its collation is preserved.
+            reuse = reuse and not self.postgres_dsn
             queries = " ".join(statements)
             self.assertEqual("GROUP BY events.actor" in queries, not reuse)
             self.assertEqual("COUNT(*) OVER () AS group_count" in queries, not reuse)
@@ -605,6 +642,7 @@ class StatsTest(unittest.TestCase):
                        "11:01" if i % 2 else "11:55", "done" if i % 64 == 39 else "ready")
         page = check(256, 64, True)
         self.assertEqual([row["id"] for row in page["tasks"]], list(range(100, 125)))
+        self.assertEqual([row["name"] for row in page["agents"]], [first] * 25)
         self.assertEqual([row["completions"] for row in page["agents"]], [0] * 24 + [4])
         # Another event for known groups must not trigger fallback at the limit.
         self.event(100, "log", "Agent-63", "11:56", "ready")
@@ -653,7 +691,7 @@ class StatsTest(unittest.TestCase):
             VALUES ('fixture', 'agent', 'fixture-c', 'Other agent key', 'Avery Agent')
             """,
         )
-        self.db.executemany(
+        self.batch(
             """
             INSERT INTO board_assignee_imports (ledger_key, subject, username, name, description, avatar_digest)
             VALUES (?, ?, 'avery', 'Avery Agent', 'Profile description', 'imported-photo')
@@ -680,16 +718,12 @@ class StatsTest(unittest.TestCase):
         self.event(1, "start", "Blake", "10:00", "in_progress")
         self.event(1, "done", "Blake", "11:15", "done")
         self.event(1, "add", "Blake", "11:20", "ready")
-        statements = []
-        self.db.set_trace_callback(statements.append)
-        try:
+        with self.trace() as statements:
             flow = tasks_stats.snapshot(self.db, "hour", NOW, project="T")["ticket_flow"]
-        finally:
-            self.db.set_trace_callback(None)
         self.assertEqual((flow["new"], flow["done"]), (0, 1))
         self.assertEqual(flow["start_to_done"]["median_seconds"], 4500)
         sql, = (q for q in statements if "events.id <= completions.last_done" in q)
-        self.assertEqual("recent AS MATERIALIZED" in sql, sqlite3.sqlite_version_info >= (3, 35, 0))
+        self.assertEqual("recent AS MATERIALIZED" in sql, not self.postgres_dsn and sqlite3.sqlite_version_info >= (3, 35, 0))
 
     def test_ticket_flow_sqlite_version_boundary_and_postgres_fallback(self):
         scope = tasks_stats.task_scope(self.db, "T")
@@ -736,11 +770,22 @@ class StatsTest(unittest.TestCase):
             steps += 1
             return steps > 1000
 
-        self.db.set_progress_handler(over_budget, 1000)
-        try:
-            flow = tasks_stats.snapshot(self.db, "hour", NOW, project="T")["ticket_flow"]
-        finally:
-            self.db.set_progress_handler(None, 0)
+        if self.postgres_dsn:
+            from postgres_plan import query_plan
+            self.db.execute("ANALYZE events")
+            flow, nodes = query_plan(self.db, lambda: tasks_stats.snapshot(self.db, "hour", NOW, project="T")["ticket_flow"],
+                                     "events.id <= completions.last_done")
+            scans = [node for node in nodes if node.get("Relation Name") == "events"]
+            self.assertTrue(scans)
+            work = sum(node["Actual Loops"] * (node["Actual Rows"] + node.get("Rows Removed by Filter", 0))
+                       for node in scans)
+            self.assertLess(work, 100_000, scans)
+        else:
+            self.db.set_progress_handler(over_budget, 1000)
+            try:
+                flow = tasks_stats.snapshot(self.db, "hour", NOW, project="T")["ticket_flow"]
+            finally:
+                self.db.set_progress_handler(None, 0)
         self.assertEqual((flow["new"], flow["done"]), (1001, 1))
 
     def test_backdated_done_still_closes_a_later_timestamp_in_ledger_order(self):
@@ -810,7 +855,12 @@ class StatsTest(unittest.TestCase):
         with TemporaryDirectory() as directory:
             db = Path(directory) / "fixture.sqlite3"
             origin = "https://tasks.example.test"
-            board = create_app(db, public_url=origin + "/tasks", portal_reader=True,
+            dsn = self.schema()
+
+            def connect():
+                return tasks_storage.Postgres(dsn) if dsn else sqlite3.connect(db)
+
+            board = create_app(None if dsn else db, postgres_dsn=dsn, public_url=origin + "/tasks", portal_reader=True,
                                portal_upstream_token="fixture-portal", initial_project=("T", "Taskboard"))
             portal = board.test_client()
             path = "/tasks/api/v1/stats"
@@ -831,7 +881,7 @@ class StatsTest(unittest.TestCase):
             self.assertEqual(allowed.get_json()["period"], "day")
             self.assertEqual(allowed.get_json()["activity"]["events"], 0)
             self.assertEqual(allowed.headers["Cache-Control"], "no-store")
-            with closing(sqlite3.connect(db)) as connection, connection:
+            with closing(connect()) as connection, tasks_storage.write(connection):
                 connection.execute("INSERT INTO tasks (id, title, dri, brief) VALUES (1, 'Ready to review', 'Avery', '')")
                 now = int(datetime.now(timezone.utc).timestamp())
                 tasks_core.record(connection, 1, "add", "Avery", "ready", "Fixture", None, [], at=tasks_stats.utc_text(now - 60))
@@ -845,7 +895,7 @@ class StatsTest(unittest.TestCase):
             }])
             invalid = portal.get(path + "?period=quarter", base_url=origin, headers=headers)
             self.assertEqual(invalid.status_code, 400)
-            with closing(sqlite3.connect(db)) as connection, connection:
+            with closing(connect()) as connection, tasks_storage.write(connection):
                 self.assertEqual(connection.execute("SELECT COUNT(*) FROM events").fetchone()[0], 2)
                 svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8"/></svg>'
                 digest = sha256(svg).hexdigest()

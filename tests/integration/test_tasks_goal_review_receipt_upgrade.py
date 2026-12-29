@@ -1,5 +1,6 @@
 """Replay older signed Review receipts through the ordinary database upgrade."""
 
+from snapshot_fixture import restore
 from contextlib import closing
 import json
 from unittest.mock import patch
@@ -159,8 +160,6 @@ class GoalReviewReceiptUpgradeTest(BackendTestCase):
             })
 
     def test_sqlite_import_preserves_or_derives_the_same_review_links(self):
-        if not self.postgres_dsn:
-            self.skipTest("Snapshot import requires a PostgreSQL destination.")
         source = fixtures.TasksServiceTest()
         self.addCleanup(source.doCleanups)
         source.setUp()
@@ -170,7 +169,7 @@ class GoalReviewReceiptUpgradeTest(BackendTestCase):
                 db.execute("DROP TABLE goal_review_receipts")
 
         # A legacy snapshot must inventory the copied events on the destination.
-        copied = import_snapshot(source.database, self.board.postgres_dsn)
+        copied = restore(source.database, self.board)
         self.assertNotIn("goal_review_receipts", copied)
         self.assertEqual(self.snapshot("goal_review_receipts", "event_id"), expected)
         progress = self.progress()
@@ -181,7 +180,7 @@ class GoalReviewReceiptUpgradeTest(BackendTestCase):
             self.assertEqual(self.snapshot("goal_review_receipts", "event_id"), expected)
             self.assertEqual(self.progress(), progress)
         with patch.object(self, "board", set_up_board(self)):
-            copied = import_snapshot(source.database, self.board.postgres_dsn)
+            copied = restore(source.database, self.board)
             self.assertEqual(copied["goal_review_receipts"], len(expected))
             self.assertEqual(self.snapshot("goal_review_receipts", "event_id"), expected)
             self.assertEqual(self.progress(), progress)

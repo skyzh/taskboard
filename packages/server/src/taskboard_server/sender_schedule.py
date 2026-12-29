@@ -11,7 +11,9 @@ import sqlite3
 from threading import Lock
 from time import monotonic, monotonic_ns, process_time_ns, time
 
+from taskboard_server import ready_backlog_state
 from taskboard_server.managed_ready import IDLE_RECOVERY_PROFILES
+from taskboard_server.sender_journal import Journal
 import tasks_agent_delivery as delivery
 import tasks_goal_intervals as intervals
 import tasks_goals as goals
@@ -360,14 +362,15 @@ class ScopeSchedule:
             return self.reset("reset_pending")
         if progress["retry_at"] > sender.clock():
             return self.reset("reset_retry")
-        if sender.state.execute(
-            "SELECT 1 FROM ready_backlog_episodes WHERE active = 1 AND accepted = 0 LIMIT 1"
-        ).fetchone():
+        if ready_backlog_state.pending(sender.state):
             return self.reset("reset_backlog")
         if sender.recovery_profile:
-            submitted, = sender.state.execute(
-                "SELECT MAX(submitted_at) FROM inbox_batch_lanes WHERE lane = 'recovery'"
-            ).fetchone()
+            if isinstance(sender.state, Journal):
+                submitted = sender.state.sender()["last_recovery"]
+            else:
+                submitted, = sender.state.execute(
+                    "SELECT MAX(submitted_at) FROM inbox_batch_lanes WHERE lane = 'recovery'"
+                ).fetchone()
             if submitted is not None:
                 delay = submitted + IDLE_RECOVERY_INTERVAL.total_seconds() - sender.clock()
                 if delay > 0:

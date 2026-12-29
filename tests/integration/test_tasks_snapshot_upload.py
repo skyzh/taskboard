@@ -63,11 +63,6 @@ def outcome(source="Fixture A", at=FIRST):
 
 
 class SnapshotUploadTest(fixtures.BackendTestCase):
-    sqlite_only = {
-        "test_optional_gunicorn_mount_receipts_count_disabled_route_without_request_data":
-            "The mounted compatibility fixture launches against an actual SQLite ledger file.",
-    }
-
     def setUp(self):
         self.service = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.service.setUp()
@@ -200,7 +195,8 @@ class SnapshotUploadTest(fixtures.BackendTestCase):
         }, clear=True), patch.object(tasks_service, "CHECKOUT", source), patch.object(tasks_service, "DIST", source),
               patch.object(tasks_service, "create_app", return_value=app), patch.object(tasks_service.socket, "socket"),
               patch.object(BaseApplication, "run", autospec=True, side_effect=run)):
-            tasks_service.serve(self.service.database, "127.0.0.1", 4397, local_readonly=False,
+            tasks_service.serve(None if self.postgres_dsn else self.service.database, "127.0.0.1", 4397,
+                                postgres_dsn=self.service.postgres_dsn, local_readonly=False,
                                 portal_reader=True, websocket_revisions=True)
         records = [json.loads(line.removeprefix(installer_witness.PREFIX)) for line in captured.getvalue().splitlines()
                    if line.startswith(installer_witness.PREFIX)]

@@ -4,4 +4,5 @@ Description=Deploy checked Taskboard main
 [Service]
 Type=oneshot
 Environment=PATH=%h/.local/share/taskboard/node/bin:/usr/bin:/bin
-ExecStart=/usr/bin/python3 -B %h/.local/share/taskboard/operator/tools/release/deploy_hosted.py --config %h/.config/taskboard/deploy.json --newest-checked-main
+Environment=TASKS_REQUIRE_CURRENT_SCHEMA=1
+ExecStart=/usr/bin/python3 -B %h/.local/share/taskboard/operator/tools/release/deploy_hosted.py --config %h/.config/taskboard/deploy.json --writer-generation @WRITER_GENERATION@ --newest-checked-main

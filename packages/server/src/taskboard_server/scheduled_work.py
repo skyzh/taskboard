@@ -8,24 +8,27 @@ import os
 from threading import Condition
 from time import time
 
-from taskboard_server.due_work import tick
-from tasks_storage import job_lock_path
+from tasks_storage import job_ownership
 
 
 @contextmanager
 def ownership(ledger, job="schedule"):
-    # Multiple sender configurations can have different status files. Serialize
-    # scheduling by the resolved board path, independently of delivery journals.
-    path = job_lock_path(ledger, job)
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600), "rb") as lock:
-        flock(lock, LOCK_EX | LOCK_NB)
-        yield
+    with job_ownership(ledger, job) as path:
+        if path is None:
+            yield
+            return
+        flags = os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+        with os.fdopen(os.open(path, flags, 0o600), "rb") as lock:
+            flock(lock, LOCK_EX | LOCK_NB)
+            yield
 
 
 class ScheduledWork:
     """Catch up once on startup and then follow UTC half-minute boundaries."""
 
-    def __init__(self, ledger, *, server=None, clock=time, issue=tick):
+    def __init__(self, ledger, *, server=None, clock=time, issue=None):
+        if issue is None:
+            from taskboard_server.due_work import tick as issue
         self.ledger = ledger
         self.clock = clock
         self.issue = partial(issue, server=server) if server else issue

@@ -2,6 +2,7 @@
 
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
+from functools import partial
 import json
 import re
 from urllib.error import HTTPError
@@ -98,9 +99,9 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def _send(upstream, *, read_forbidden=False):
+def _send(upstream, *, read_forbidden=False, connection=None):
     try:
-        budget = shared_github_rest_budget()
+        budget = shared_github_rest_budget(connection=connection)
         if budget is not None:
             budget.reserve("events", authenticated=upstream.has_header("Authorization"))
     except GitHubRequestBudgetDeferred as error:
@@ -321,8 +322,8 @@ def ci_job_receipts(item, sha, jobs):
 class GitHubReader:
     """Read public GitHub resources through a pinned REST origin."""
 
-    def __init__(self, *, transport=None, token=None):
-        self._transport = transport or _send
+    def __init__(self, *, transport=None, token=None, connection=None):
+        self._transport = transport or partial(_send, connection=connection)
         self._token = token
 
     def _get(self, path, expected, *, api_version=_API_VERSION):
@@ -509,10 +510,10 @@ class GitHubReader:
         return recent, review_state, errors, metadata
 
 
-def service_settings(environment, *, raft_sign_in, marketplace):
+def service_settings(environment, *, raft_sign_in, marketplace, connection=None):
     """Read the GitHub reader and extension settings for a server launch."""
     enabled = raft_sign_in and not marketplace and environment.get("TASKS_GITHUB_ENABLED") == "1"
-    reader = GitHubReader(token=read_github_token(environment.get("TASKS_GITHUB_TOKEN_FILE"))) if enabled else None
+    reader = GitHubReader(connection=connection, token=read_github_token(environment.get("TASKS_GITHUB_TOKEN_FILE"))) if enabled else None
     return reader, extensions.configuration(environment.get("TASKS_PROJECT_EXTENSIONS"))
 
 

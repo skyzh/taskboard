@@ -1,6 +1,6 @@
 """Initialize or run one explicitly authorized managed Ready sender."""
 
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime
 from fcntl import LOCK_EX, LOCK_NB, flock
 import json
@@ -22,13 +22,13 @@ from taskboard_server.managed_ready_grant import GrantStopped, ManagedReadyGrant
 from taskboard_server.ready_command import ReadyCommand
 from taskboard_server.ready_signal import connect
 from taskboard_server.sender_poll_timing import timed
-from taskboard_server.ready_wake_operator import _Parser, _positive_id, _read_token, _token_fd, _uuid
+from taskboard_server.ready_wake_operator import _Parser, _positive_id, _private_file, _read_token, _token_fd, _uuid
 import tasks_app_wake_activity as app_wake_activity
 import tasks_agent_delivery as agent_delivery
 from tasks_profiles import for_identity
 from tasks_projects import prefix as project_prefix
 import tasks_ring1 as ring1
-from tasks_storage import open_sqlite, read, table_columns, write
+from tasks_storage import read, sender_board, sender_target, table_columns, write
 from tasks_wake_subscriptions import MANAGED_READY_PROJECT
 
 
@@ -108,6 +108,10 @@ def _pilot_status(db, identity, server_slug):
 
 
 def _check_run_mode(state, event_id, *, sampled=False, scope):
+    from taskboard_server.sender_journal import Journal
+
+    if isinstance(state, Journal):
+        return state.validate_mode(scope.sampled_marker() if sampled else event_id or "legacy")
     gated_state = state.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pilot'",
     ).fetchone()
@@ -128,8 +132,15 @@ def _check_run_mode(state, event_id, *, sampled=False, scope):
 
 
 def _operator_delivery_status(db, state, scope, *, resume):
-    _check_run_mode(state, None, sampled=True, scope=scope)
-    saved = state.execute("SELECT * FROM sender WHERE singleton = 1").fetchone()
+    from taskboard_server.sender_journal import Journal
+
+    if isinstance(state, Journal):
+        saved = state.sender()
+        if saved["marker"] != scope.sampled_marker():
+            raise ValueError("Use the current approved sender scope.")
+    else:
+        _check_run_mode(state, None, sampled=True, scope=scope)
+        saved = state.execute("SELECT * FROM sender WHERE singleton = 1").fetchone()
     with (write(db) if resume else read(db)):
         if ring1.private(db, scope.project) or scope.subscription(db) != (*saved_binding(saved), saved["subscription"]):
             raise ValueError("Use the current approved sender scope.")
@@ -167,7 +178,7 @@ def _run_pilot(sender, stop, event_id):
     return 1
 
 
-def main(argv=None, *, transport=http_json):
+def main(argv=None, *, transport=http_json, state_factory=None, initialize_state=None, runtime=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] == "run-jobs":
         from taskboard_server.job_host import command
@@ -178,8 +189,12 @@ def main(argv=None, *, transport=http_json):
 
         return command(argv[1:])
     parser = _Parser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--db", required=True, type=Path, help="Existing writable SQLite board ledger.")
-    parser.add_argument("--state", required=True, type=Path, help="Separate private managed sender state.")
+    board = parser.add_mutually_exclusive_group(required=True)
+    board.add_argument("--postgres-plan", type=Path, help="Private standalone sender plan for TASKS_POSTGRES_DSN.")
+    board.add_argument("--db", type=Path, help="Existing writable SQLite board ledger.")
+    journal_options = parser.add_mutually_exclusive_group(required=True)
+    journal_options.add_argument("--state", type=Path, help="Separate private managed sender state.")
+    journal_options.add_argument("--shared-journal", action="store_true", help="Use the upgraded board journal.")
     parser.add_argument("--server-id", required=True, type=_uuid, help="Approved Raft Server UUID.")
     parser.add_argument("--recipient-id", required=True, type=_uuid, help="Approved Raft agent UUID.")
     parser.add_argument("--project", default=MANAGED_READY_PROJECT,
@@ -236,21 +251,49 @@ def main(argv=None, *, transport=http_json):
         parser.error("Supply the private OAuth secret descriptor for direct Raft delivery.")
 
     try:
-        ledger = args.db.expanduser().resolve(strict=True)
-        if not ledger.is_file():
-            raise ValueError("Use an existing SQLite ledger file.")
-        state_path = args.state.expanduser().absolute()
+        source = (args.db or args.postgres_plan).expanduser()
+        if args.postgres_plan:
+            with os.fdopen(_private_file(source), encoding="utf-8") as stream:
+                if json.load(stream) != {"ledger": "postgres", "server": args.server_id}:
+                    raise ValueError("Use the matching standalone sender plan.")
+        ledger = source.resolve(strict=True)
+        state_path = args.state.expanduser().absolute() if args.state else None
+        if args.shared_journal:
+            from taskboard_server import sender_journal
+
+            state_factory = sender_journal.state_factory
+            initialize_state = sender_journal.initialize_state
         identity = Identity(args.server_id, args.recipient_id, "agent", None, None, None)
         binding = args.delivery_command.binding if args.delivery_command is not None else args.client_id
         if args.command_inbox:
             binding = "command-inbox:" + binding.removeprefix("command:")
-        scope = SenderScope(ledger, identity, binding, args.project, command_inbox=args.command_inbox)
-        with closing(open_sqlite(ledger)) as db:
+        target = sender_target(ledger, plan=bool(args.postgres_plan))
+        with ExitStack() as stack:
+            if args.shared_journal and runtime is None:
+                from taskboard_server.scheduled_work import ownership
+                from tasks_storage import worker_runtime
+
+                if args.db:
+                    stack.enter_context(ownership(target, "process"))
+                runtime = stack.enter_context(closing(worker_runtime(target)))
+            if args.command in {"run", "run-sampled", "run-pilot"}:
+                from taskboard_server.scheduled_work import ownership
+                stack.enter_context(ownership(target, "delivery"))
+            db, key = stack.enter_context(sender_board(
+                target, server=args.server_id, runtime=runtime, shared_journal=state_factory is not None,
+            ))
+            scope = SenderScope(key, identity, binding, args.project, command_inbox=args.command_inbox)
             if args.command in ("init", "init-pilot", "init-sampled"):
-                _emit("initialized", initialize(state_path, db, scope, pilot=args.command == "init-pilot",
+                _emit("initialized", (initialize_state or initialize)(state_path, db, scope, pilot=args.command == "init-pilot",
                                                 sampled=args.command == "init-sampled"))
                 return 0
-            with locked_state(state_path, ledger) as state:
+            journal = (state_factory(state_path, ledger, db=db, scope=scope) if state_factory
+                       else locked_state(state_path, ledger))
+            with journal as state:
+                saved_ledger = (state.sender()["ledger"] if hasattr(state, "sender") else
+                                state.execute("SELECT ledger FROM sender WHERE singleton = 1").fetchone()[0])
+                if saved_ledger != key:
+                    raise ValueError("Managed Ready board changed.")
                 if args.command == "import-wake-history":
                     from tasks_wake_members import import_confirmed
 

@@ -1,6 +1,6 @@
 """Opt-in placement for board-wide jobs in a web worker or a single watcher."""
 
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from functools import partial
 import json
 import os
@@ -8,10 +8,12 @@ from pathlib import Path
 import signal
 import sys
 from threading import Event, Thread
+from time import time
 
 import tasks_runtime_observations as runtime
-from tasks_storage import job_ledger, verify_job_ledger
-from taskboard_server import managed_ready_service as service, runtime_directory, sender_stats
+from tasks_storage import job_ledger, require_placement, require_scan_directory, verify_job_ledger, worker_runtime
+from taskboard_server import managed_ready_service as service, runtime_directory, sender_journal, sender_stats
+from taskboard_server.due_work import tick
 from taskboard_server.paths import CHECKOUT, PACKAGE
 from taskboard_server.ready_wake_operator import _Parser, _private_file, _uuid
 from taskboard_server.scheduled_work import ScheduledWork, ownership
@@ -34,7 +36,7 @@ def _path(value):
     return Path(value)
 
 
-def load(path, host, *, database=None, postgres_dsn=None, raft=None, credential=None):
+def load(path, host, *, database=None, postgres_dsn=None, raft=None, credential=None, enforce_placement=False):
     """Validate the common plan, loading credentials only for local delivery."""
     path = _path(str(path))
     directory = path.parent.stat()
@@ -62,8 +64,10 @@ def load(path, host, *, database=None, postgres_dsn=None, raft=None, credential=
     if not isinstance(plan["server"], str):
         raise ValueError("Supply a canonical Raft server ID.")
     server, slug = _uuid(plan["server"]), plan["slug"]
-    ledger = job_ledger(plan["ledger"], path, jobs, serving=host == "server",
+    ledger = job_ledger(plan["ledger"], path, serving=host == "server",
                         database=database, postgres_dsn=postgres_dsn)
+    if enforce_placement:
+        require_placement(ledger, split=host == "watcher" or set(jobs) != selected)
     if not isinstance(slug, str) or not slug:
         raise ValueError("Supply the server slug.")
     if host == "server" and (not raft or raft.get("server_id") != server):
@@ -75,7 +79,7 @@ def load(path, host, *, database=None, postgres_dsn=None, raft=None, credential=
     verify_job_ledger(ledger, server)
     scopes, secret = [], None
     if "delivery" in selected:
-        board, identity, name, scopes = service._config(_path(plan["scope_config"]))
+        board, identity, name, scopes = service._config(_path(plan["scope_config"]), job_board=ledger)
         if (board, identity, name) != (ledger, server, slug) or not scopes[0].board_wide:
             raise ValueError("Delivery requires matching board-wide enrollment.")
         clients = {scope.client for scope in scopes if scope.secret is None}
@@ -93,6 +97,7 @@ def load(path, host, *, database=None, postgres_dsn=None, raft=None, credential=
                 or not os.environ.get(runtime_directory.INSTALLATION_SETTING)):
             raise ValueError("Bind the Stats host to the configured server, installation and enrollments.")
         _uuid(os.environ[runtime_directory.INSTALLATION_SETTING])
+        require_scan_directory(ledger)
     return Host(path.with_name(path.name + "." + host + ".status"), ledger, server, slug,
                 scopes, secret, selected, transfer)
 
@@ -104,6 +109,42 @@ class Host:
         self.scopes, self.secret = scopes, secret
         self.selected, self.transfer = selected, transfer
         self.stop = Event()
+        self.runtime = None
+        self.clock = time
+        self.state_factory = sender_journal.state_factory
+        self.initialize_state = sender_journal.initialize_state
+        self.active = Event()
+        self.thread = None
+        self.ready = None
+        self.ready_worker = None
+
+    def add_ready_watcher(self, board, owner, is_idle, notify, emit, **options):
+        """Attach the signed agent client before starting this host. Never infer an agent from the server."""
+        from taskboard_cli.ready_checkpoint import ReadyWatcher
+
+        if self.ready or self.active.is_set() or self.thread:
+            raise ValueError("Configure one Ready watcher before starting the host.")
+        self.ready = partial(ReadyWatcher, board, owner, is_idle, notify, emit, **options)
+
+    def _start_ready(self, board, stack):
+        from taskboard_server.goal_wake_state import goal_wake_state_factory
+
+        self.ready_worker = self.ready(goal_state_factory=goal_wake_state_factory(board))
+        thread = Thread(target=self.ready_worker.start, name="taskboard-ready", daemon=True)
+        thread.start()
+        stack.callback(thread.join)
+        stack.callback(self.ready_worker.stop)
+
+    def health(self):
+        if self.stop.is_set():
+            return "stopped"
+        if self.active.is_set():
+            if self.ready_worker and self.ready_worker.health()["status"] in ("failed", "stopped"):
+                return "failed"
+            return "running"
+        if self.thread and not self.thread.is_alive():
+            return "failed"
+        return "standby"
 
     def run(self):
         # Take jobs in fixed order. A candidate releases every partial lock before waiting.
@@ -116,24 +157,33 @@ class Host:
                 except BlockingIOError:
                     pass
                 else:
-                    schedule = ScheduledWork(self.ledger, server=self.server) if "schedule" in self.selected else None
-                    stats = partial(sender_stats.run, transfer=self.transfer) if "stats" in self.selected else None
+                    board = self.runtime or locks.enter_context(closing(worker_runtime(self.ledger, len(self.scopes))))
+                    service.require_current_jobs(board)
+                    schedule = None
+                    if "schedule" in self.selected:
+                        schedule = ScheduledWork(self.ledger, server=self.server, clock=self.clock, issue=partial(tick, runtime=board))
+                    stats = partial(sender_stats.run, transfer=self.transfer, runtime=board) if "stats" in self.selected else None
+                    if self.ready:
+                        self._start_ready(board, locks)
+                    self.active.set()
+                    locks.callback(self.active.clear)
                     service.serve(self.status, CHECKOUT or PACKAGE, self.ledger, self.server, self.slug,
                                   self.scopes, self.stop, self.secret, stats=stats, scheduled_work=schedule,
-                                  planned=True)
+                                  planned=True, runtime=board, state_factory=self.state_factory,
+                                  initialize_state=self.initialize_state)
                     return
             self.stop.wait(2)
 
     @contextmanager
     def running(self):
         # Called after Gunicorn forks. Only the elected worker starts job threads.
-        thread = Thread(target=self.run, name="taskboard-jobs", daemon=True)
-        thread.start()
+        self.thread = Thread(target=self.run, name="taskboard-jobs", daemon=True)
+        self.thread.start()
         try:
             yield
         finally:
             self.stop.set()
-            thread.join()
+            self.thread.join()
 
 
 def command(argv=None):
@@ -142,7 +192,7 @@ def command(argv=None):
     parser.add_argument("--slot-credential", nargs=2)
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     try:
-        host = load(args.plan, "watcher", credential=args.slot_credential)
+        host = load(args.plan, "watcher", credential=args.slot_credential, enforce_placement=True)
         with ExitStack() as cleanup:
             for name in (signal.SIGINT, signal.SIGTERM):
                 old = signal.signal(name, lambda *_: host.stop.set())

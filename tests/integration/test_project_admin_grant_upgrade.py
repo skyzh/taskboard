@@ -1,5 +1,6 @@
 """Keep project creation grants intact across service upgrades and snapshot import."""
 
+from snapshot_fixture import restore
 from contextlib import closing
 from unittest.mock import patch
 
@@ -64,6 +65,10 @@ class ProjectAdminGrantUpgradeTest(fixtures.BackendTestCase):
         with closing(board.connect()) as db:
             self.assertEqual(db.execute("SELECT version_num FROM taskboard_schema_revision").fetchone()[0],
                              "0027_requester_reviews")
+        board.app(schema_operation="upgrade")
+        with closing(board.connect()) as db:
+            self.assertEqual(db.execute("SELECT version_num FROM taskboard_schema_revision").fetchone()[0],
+                             "0028_drop_create_receipts")
         board.app(schema_startup="validate-only")
         self.assertEqual(self.grants(board), [principal])
 
@@ -78,8 +83,6 @@ class ProjectAdminGrantUpgradeTest(fixtures.BackendTestCase):
             self.assertFalse(tasks_storage.has_table(db, "project_admin_grants"))
 
     def test_snapshot_preserves_grants_before_first_startup(self):
-        if not self.postgres_dsn:
-            self.skipTest("Import requires a PostgreSQL destination.")
         source = self.board()
         principal = self.populate(source)
         target = self.board(self.postgres_dsn)
@@ -92,14 +95,23 @@ class ProjectAdminGrantUpgradeTest(fixtures.BackendTestCase):
                 raise RuntimeError("interrupt grant import")
             return count
 
-        with patch.object(tasks_storage_import, "copy_table", side_effect=interrupt):
+        if self.postgres_dsn:
+            with patch.object(tasks_storage_import, "copy_table", side_effect=interrupt):
+                with self.assertRaisesRegex(RuntimeError, "interrupt grant import"):
+                    restore(source.database, target)
+            with closing(target.connect()) as db:
+                self.assertFalse(tasks_storage.has_table(db, "project_admin_grants"))
+        else:
+            def abort(counts):
+                self.assertEqual(counts["project_admin_grants"], 1)
+                raise RuntimeError("interrupt grant import")
+
             with self.assertRaisesRegex(RuntimeError, "interrupt grant import"):
-                tasks_storage_import.import_snapshot(source.database, target.postgres_dsn)
-        with closing(target.connect()) as db:
-            self.assertFalse(tasks_storage.has_table(db, "project_admin_grants"))
+                restore(source.database, target, after_copy=abort)
+            self.assertFalse(target.database.exists())
         self.assertEqual(self.grants(source), [principal])
 
-        copied = tasks_storage_import.import_snapshot(source.database, target.postgres_dsn)
+        copied = restore(source.database, target)
         self.assertEqual(copied["project_admin_grants"], 1)
         self.assertEqual(self.grants(target), [principal])
         self.assertEqual(self.grants(source), [principal])
@@ -110,6 +122,6 @@ class ProjectAdminGrantUpgradeTest(fixtures.BackendTestCase):
         with closing(legacy.connect()) as db, tasks_storage.write(db):
             db.execute("DROP TABLE project_admin_grants")
         empty = self.board(self.postgres_dsn)
-        copied = tasks_storage_import.import_snapshot(legacy.database, empty.postgres_dsn)
+        copied = restore(legacy.database, empty)
         self.assertNotIn("project_admin_grants", copied)
         self.assertEqual(self.grants(empty), [])

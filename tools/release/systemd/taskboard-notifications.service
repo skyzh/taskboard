@@ -9,7 +9,8 @@ UMask=0077
 RuntimeDirectory=taskboard-notifications
 RuntimeDirectoryMode=0700
 EnvironmentFile=-%h/.config/taskboard/scheduled-work.env
-ExecStart=/usr/bin/python3 -B %h/.local/share/taskboard/operator/tools/release/operator_deploy.py --config %h/.config/taskboard/deploy.json --run-notification-worker %h/.config/taskboard/notifications.json %t/taskboard-notifications/status.json
+Environment=TASKS_REQUIRE_CURRENT_SCHEMA=1
+ExecStart=/usr/bin/python3 -B %h/.local/share/taskboard/operator/tools/release/operator_deploy.py --config %h/.config/taskboard/deploy.json --writer-generation @WRITER_GENERATION@ --run-notification-worker %h/.config/taskboard/notifications.json %t/taskboard-notifications/status.json
 Restart=on-failure
 RestartSec=10s
 TimeoutStopSec=60s

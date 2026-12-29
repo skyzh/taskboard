@@ -21,9 +21,9 @@ def _number(value):
 
 
 class ScheduledReadBudget:
-    def __init__(self, db, *, transport=partial(_send, read_forbidden=True), clock=time.time, token=None):
+    def __init__(self, db, *, transport=None, clock=time.time, token=None, connection=None):
         self.db = db
-        self.transport = transport
+        self.transport = transport or partial(_send, read_forbidden=True, connection=connection)
         self.clock = clock
         self.token = token
         self.started = False

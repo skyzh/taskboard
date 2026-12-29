@@ -1,7 +1,6 @@
 """Attended reporting cutover. Never release a hold because a clock elapsed."""
 
 import argparse
-from contextlib import closing
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -17,35 +16,47 @@ from select_fallback import Pin, check_journals, check_writer, checked_release
 
 
 def inventory(layout, converted=False):
-    """Compare the actual conversion to the complete inventory, including hidden projects."""
-    with closing(sqlite3.connect(layout.database.as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
-        db.execute("BEGIN")
-        old = dict(db.execute("SELECT key,value FROM board_settings WHERE key LIKE 'reporting-lines:%'"))
-        active = dict(db.execute("SELECT key,value FROM board_settings WHERE key IN "
-                                 "('reporting-lines','reporting-lines-before-cutover')"))
-        if converted:
-            if old or len(active) != 2:
-                raise ValueError("Require a completed reporting conversion.")
-            old = json.loads(active["reporting-lines-before-cutover"])
-        elif active:
-            raise ValueError("Require the original project reporting maps.")
-        kinds = dict(db.execute("SELECT ledger_key,kind FROM board_principals"))
-        links = {}
-        if not isinstance(old, dict):
-            raise ValueError("Require a complete backup map.")
-        for raw in old.values():
-            entries = json.loads(raw)
-            if not isinstance(entries, dict):
-                raise ValueError("Require a reporting map.")
-            for agent, manager in entries.items():
-                if manager is None:
-                    continue
-                if (kinds.get(agent) != "agent" or not isinstance(manager, str) or kinds.get(manager) != "human"
-                        or links.setdefault(agent, manager) != manager):
-                    raise ValueError("Resolve reporting conflicts before cutover.")
-        if converted and json.loads(active["reporting-lines"]) != links:
-            raise ValueError("Converted reporting assignments differ from the frozen inventory.")
-        return sha256(json.dumps(old, sort_keys=True).encode()).hexdigest()
+    from release_storage import reporting_state
+
+    return reporting_state(layout, converted)["inventory"]
+
+
+def inventory_on(db, converted=False):
+    """Validate a frozen inventory in the caller's existing transaction."""
+    return reporting_snapshot(db, converted)["inventory"]
+
+
+def reporting_snapshot(db, converted=None):
+    """Resolve cutover status and verify all maps in the same read snapshot."""
+    old = dict(db.execute("SELECT key,value FROM board_settings WHERE key LIKE 'reporting-lines:%'"))
+    active = dict(db.execute("SELECT key,value FROM board_settings WHERE key IN "
+                             "('reporting-lines','reporting-lines-before-cutover')"))
+    if converted is None:
+        converted = "reporting-lines" in active
+    if converted:
+        if old or len(active) != 2:
+            raise ValueError("Require a completed reporting conversion.")
+        old = json.loads(active["reporting-lines-before-cutover"])
+    elif active:
+        raise ValueError("Require the original project reporting maps.")
+    kinds = dict(db.execute("SELECT ledger_key,kind FROM board_principals"))
+    links = {}
+    if not isinstance(old, dict):
+        raise ValueError("Require a complete backup map.")
+    for raw in old.values():
+        entries = json.loads(raw)
+        if not isinstance(entries, dict):
+            raise ValueError("Require a reporting map.")
+        for agent, manager in entries.items():
+            if manager is None:
+                continue
+            if (kinds.get(agent) != "agent" or not isinstance(manager, str) or kinds.get(manager) != "human"
+                    or links.setdefault(agent, manager) != manager):
+                raise ValueError("Resolve reporting conflicts before cutover.")
+    if converted and json.loads(active["reporting-lines"]) != links:
+        raise ValueError("Converted reporting assignments differ from the frozen inventory.")
+    digest = sha256(json.dumps(old, sort_keys=True).encode()).hexdigest()
+    return {"inventory": digest, "converted": converted}
 
 
 def drained(config):
@@ -97,12 +108,11 @@ def control(config, action, *, pair=None, expires=None, expected=None):
                        for p in pair)):
             raise ValueError("Reconcile the selector, release and slot pins.")
         info = layout.database.stat()
-        converted = action == "release"
-        if action == "status":
-            with closing(sqlite3.connect(layout.database.as_uri() + "?mode=ro", uri=True)) as db:
-                converted = bool(db.execute("SELECT 1 FROM board_settings WHERE key='reporting-lines'").fetchone())
+        from release_storage import reporting_state
+
+        snapshot = reporting_state(layout, None if action == "status" else action == "release")
         binding = dict(ledger=str(layout.database), device=info.st_dev, inode=info.st_ino,
-                       revision=revision, inventory=inventory(layout, converted))
+                       revision=revision, inventory=snapshot["inventory"])
         if action == "arm":
             write_json(path, {**data, **binding})
             return {"status": "held", "digest": file_hash(path)}
@@ -111,7 +121,7 @@ def control(config, action, *, pair=None, expires=None, expected=None):
         if action == "status":
             expired = datetime.fromisoformat(data["expires"]) <= datetime.now(timezone.utc)
             return {**data, "status": "expired-held" if expired else "held", "digest": file_hash(path),
-                    "converted": converted}
+                    "converted": snapshot["converted"]}
         path.unlink()
         return {"status": "inactive", "action": action}
 

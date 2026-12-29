@@ -1,16 +1,14 @@
 # Choose where board jobs run
 
-On a fixed Raft board with an existing SQLite ledger, run enabled jobs in
-the main server or one watcher. Both use the same scheduler, sender and
-directory collector. With no plan, existing installations keep their current
-behavior. The plan does not start or stop any external unit.
+For a fixed Raft board, enable the scheduler, managed sender and Stats
+collector in one server process. SQLite requires this placement. Its jobs
+and HTTP requests share bounded connections. A second planned server
+cannot acquire the same process lock. PostgreSQL also supports a separate
+watcher and individual job assignments.
 
-Use **one watcher on the Pi** so a web slot rotation can leave polling and
-issuance running. The existing managed notification worker can already host
-all three jobs through its [release settings](../../tools/release/README.md#run-scheduled-work-with-delivery).
-Keep that launch path when the release operator manages its status and
-restart. The commands below are an alternative for downstream installations.
-Never launch them alongside another owner of the same work.
+With no plan, existing installations keep their current behavior. The plan
+does not stop external units. Stop the previous owner before enabling the
+same job in the server. Keep existing journals and assignments intact.
 
 ## Configure one board
 
@@ -40,18 +38,31 @@ must match the serving configuration. Schema commands do not start jobs.
 Local previews, Marketplace and OpenID-only boards lack the fixed Raft
 binding. Keep their existing operators.
 
-For **PostgreSQL scheduling**, set `"ledger": "postgres"` in the example
+For **PostgreSQL jobs**, set `"ledger": "postgres"` in the example
 above and provide the existing board’s `TASKS_POSTGRES_DSN` in the private
 service environment. Start the serving process with `--postgres` or use
 the watcher below. Leave the connection string out of the plan. Use one
 shared plan path on one machine for every candidate, including rotating
-slots. PostgreSQL schedules lock beside that plan. Separate copies or
-machines do not share the lock. The scheduler checks the stored Raft
+slots. Each PostgreSQL job holds a separate session advisory lock scoped
+to the database, board table and job. Use a session-affine connection.
+A disconnected session loses its lock. Before moving delivery between
+machines, verify the original sender stopped and reconcile pending receipts. The scheduler checks the stored Raft
 binding again in each write transaction. Verify one due Review in signed
 Inbox after switching hosts. Stop the previous scheduler before switching
-plans. Delivery and Stats still require the SQLite plan and journals.
+plans. For delivery, also set the private scope configuration’s ledger to
+`postgres`. The board role must be able to read `pg_control_system()`.
+Planned hosts share the board journal. On PostgreSQL the binding follows
+the database identity across plan paths. A legacy file journal also includes
+the resolved path. Stop its owner and import existing receipts offline before
+switching. Preserve the original private files. Never initialize over pending
+work or reuse receipts against another board. For direct managed sender
+commands select `--shared-journal` explicitly instead of the legacy `--state`.
 
-For one independent watcher change the default to `watcher`. Launch
+For PostgreSQL Stats, point each collector at the private scan configuration
+directory via `TASKS_RUNTIME_SCAN_DIR`. The board stores minute claims.
+Use these job settings only with the corresponding operator approval.
+
+For an independent PostgreSQL watcher change the default to `watcher`. Launch
 `taskboard-jobs --plan /var/lib/taskboard/private/jobs.json` under a
 supervisor, or use `python tasks_managed_ready.py run-jobs --plan /var/lib/taskboard/private/jobs.json`
 from a checkout. Web processes with no assigned work can omit the variable.
@@ -85,14 +96,20 @@ Placement grants no project access, subscriptions or pilot approval. The
 existing signed permissions, project visibility, recipient checks and
 per-board watcher settings still apply.
 
+An authorized agent host can call `Host.add_ready_watcher` before startup
+with its signed board client, owner and notification callbacks. The host
+supplies the Goal wake store through its board connection and stops and joins
+the watcher at shutdown. Check host health for a failed watcher. A server
+plan alone supplies no agent identity. Keep the existing remote watcher
+where no signed agent host is configured.
+
 ## Check ownership and roll back
 
-SQLite candidates acquire their selected locks beside the resolved ledger in
+SQLite acquires selected locks beside the resolved ledger in
 schedule, delivery, stats order. A busy candidate drops partial locks and
-tries again in two seconds. Multiple workers and rotating slots sharing a
-plan elect one active owner per job. A standby can take over when that
-owner drains or exits. This does not elect across machines or enforce
-agreement between different plans. Avoid hard links to the ledger.
+tries again in two seconds. PostgreSQL candidates can take over after
+the previous owner drains. Use the same private journal and scan locations
+across restarts. Job locks alone cannot transfer pending receipts. Avoid hard links to the ledger.
 
 Check the private file beside the plan with suffix `.server.status` or
 `.watcher.status`. Match the PID to a running process and check fresh
@@ -109,6 +126,13 @@ Start the selected hosts with matching plans and check receipts across a
 restart. To revert, stop and drain the new owners, remove the web setting,
 restore the prior configuration and restart only the original owners.
 Do not replay ambiguous sends or backfill Stats.
+
+For a managed SQLite upgrade, verify that the supervisor prevents old
+owners from restarting and that their process groups have drained. A lock
+alone cannot stop a legacy writer. If the new owner is already serving and
+only the completion receipt is missing, the controller verifies the selected
+release, owner and board health before recording completion. Missing proof
+blocks recovery. Do not start a second sender or repeat migration manually.
 
 ## Work outside the plan
 

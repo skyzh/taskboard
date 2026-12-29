@@ -115,10 +115,16 @@ def import_confirmed(db, state, scope, envelope):
     from taskboard_server.inbox_batch import BatchMember
     import tasks_core as ledger
 
-    journal = state.execute(
-        "SELECT members, acceptance FROM inbox_batch_history WHERE event_key = ?", (envelope,),
-    ).fetchone()
-    saved = state.execute("SELECT * FROM sender WHERE singleton = 1").fetchone()
+    from taskboard_server.sender_journal import Journal
+
+    if isinstance(state, Journal):
+        journal = state.history(envelope)
+        saved = state.sender()
+    else:
+        journal = state.execute(
+            "SELECT members, acceptance FROM inbox_batch_history WHERE event_key = ?", (envelope,),
+        ).fetchone()
+        saved = state.execute("SELECT * FROM sender WHERE singleton = 1").fetchone()
     if journal is None or journal["acceptance"] != "accepted" or saved is None:
         raise ValueError("Choose an existing accepted batch in the original sender journal.")
     with tasks_storage.write(db):
@@ -138,12 +144,16 @@ def import_confirmed(db, state, scope, envelope):
         for member in members:
             if projects.identifier(member.ticket)[0] != scope.project or not ring1.visible(db, scope.project, owner):
                 raise ValueError("A journal member is outside the selected recipient and project.")
-        presence = state.execute(
-            "SELECT gate, observed_at FROM inbox_batch_presence WHERE event_key = ?", (envelope,),
-        ).fetchone() if tasks_storage.has_table(state, "inbox_batch_presence") else None
+        if isinstance(state, Journal):
+            presence, delivery = journal.get("presence"), journal.get("delivery")
+        else:
+            presence = state.execute(
+                "SELECT gate, observed_at FROM inbox_batch_presence WHERE event_key = ?", (envelope,),
+            ).fetchone() if tasks_storage.has_table(state, "inbox_batch_presence") else None
+            delivery = journal_delivery(state, envelope)
         changed = record(db, recipient=owner, envelope=envelope, members=members, acceptance="accepted",
                          at=receipt["at"], presence=tuple(presence) if presence is not None else None,
-                         delivery=journal_delivery(state, envelope))
+                         delivery=delivery)
         if changed:
             ledger.bump_revision(db, scope.project)
         return len(members), changed

@@ -38,13 +38,14 @@ class GitHubWaitWatcherTest(unittest.TestCase):
         clock.start()
         self.addCleanup(clock.stop)
         self.reads = []
+        self.provider_status = 200
         self.verdict_events = set()
         self.metadata = {"state": "closed", "merged": True, "merge_commit_sha": COMMIT, "merged_at": MERGED_AT}
         self.reader = GitHubReader(transport=self.provider)
         self.configured = extensions.configuration(json.dumps({PROJECT: {extensions.EVENTS: {
             "repository": REPOSITORY, "merge": {"notify_dri": True, "complete": True},
         }}}))
-        self.app = self.board.app(None if self.postgres_dsn else self.reader,
+        self.app = self.board.app(self.reader,
                                   portal_reader=True, project_extensions=self.configured,
                                   github_wait_watcher_project=PROJECT,
                                   project_admin_subject=self.board.provider.people["Sam"]["sub"])
@@ -56,7 +57,8 @@ class GitHubWaitWatcherTest(unittest.TestCase):
 
     def provider(self, request):
         self.reads.append(request.full_url)
-        return 200, {}, self.metadata
+        pull = "/pulls/" in request.full_url and request.full_url.rsplit("/", 1)[-1].isdigit()
+        return self.provider_status, {}, self.metadata if pull else []
 
     def enroll(self, status=201, **fields):
         return self.board.call(self.manager, ENROLL, method="POST", status=status, json={
@@ -146,17 +148,13 @@ class GitHubWaitWatcherTest(unittest.TestCase):
         self.call(SUBMIT, token, data={**submitted, "ticket": "OPS-1"}, status=403)
         self.call(SUBMIT, token, data={**submitted, "wait_event_id": 9999}, status=409)
         self.assertEqual(self.reads, [])
-        if self.postgres_dsn:
+        with patch.object(self.reader, "read_metadata", side_effect=RefreshDeferred("Fictional shared budget")):
             self.call(SUBMIT, token, data=submitted, status=503)
-            with closing(self.board.connect()) as db, write(db):
-                source = db.execute("SELECT id FROM sources WHERE target = ?", (f"https://github.com/{REPOSITORY}/pull/17",)).fetchone()["id"]
-                extensions.save_status(db, source, "merged", MERGED_AT, merge_commit=COMMIT, merged_at=MERGED_AT)
-        else:
-            with patch.object(self.reader, "read_metadata", side_effect=RefreshDeferred("Fictional shared budget")):
-                self.call(SUBMIT, token, data=submitted, status=503)
+        self.assertEqual(self.reads, [])
         self.call(SUBMIT, token, data={**submitted, "provider_at": "2030-04-01T17:02:00Z"}, status=409)
         # Ignore the first application response and recover it by retry after Ready.
         self.call(SUBMIT, token, data=submitted)
+        self.assertEqual(self.reads, [f"https://api.github.com/repos/{REPOSITORY}/pulls/17"] * 2)
         self.assertEqual(self.call(LOOKUP, token, params=selection)["items"], [])
         receipt = self.call(SUBMIT, token, data=submitted)
         self.assertEqual(receipt["disposition"], "applied")
@@ -187,6 +185,29 @@ class GitHubWaitWatcherTest(unittest.TestCase):
         self.assertEqual(match["actor"], enrolled["principal"])
         self.assertEqual(match["actor_profile"]["name"], "Sample merge watcher")
 
+    def test_signed_fetch_replaces_and_clears_provider_errors(self):
+        ticket = self.board.action(self.owner, "create-task", {
+            "title": "Track a pull request", "step": "Read the provider status.",
+        })["receipt"].split()[0]
+        self.board.action(self.owner, "link-github", {
+            "id": ticket, "github_url": f"https://github.com/{REPOSITORY}/pull/18",
+        })
+
+        def fetch():
+            return self.board.action(self.owner, "fetch-github", {"id": ticket})["errors"]
+
+        self.provider_status = 429
+        for _ in range(2):
+            failure, = fetch()
+            self.assertEqual(failure["error"], "github_rate_limited")
+            with closing(self.board.connect()) as db:
+                saved, = db.execute("SELECT stage, error FROM intake_errors").fetchall()
+                self.assertEqual(tuple(saved), (failure["stage"], failure["error"]))
+        self.provider_status = 200
+        self.assertEqual(fetch(), [])
+        with closing(self.board.connect()) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM intake_errors").fetchone())
+
     def test_existing_stock_release_produces_a_single_watcher_disposition(self):
         token = self.exchange(self.enroll()["claim"])["token"]
         submitted = self.wait(19)
@@ -204,10 +225,6 @@ class GitHubWaitWatcherTest(unittest.TestCase):
         submitted = self.wait(21)
         self.now = MERGED_AT
         url = f"https://github.com/{REPOSITORY}/pull/21"
-        if self.postgres_dsn:
-            with closing(self.board.connect()) as db, write(db):
-                source = db.execute("SELECT id FROM sources WHERE target = ?", (url,)).fetchone()["id"]
-                extensions.save_status(db, source, "merged", MERGED_AT, merge_commit=COMMIT, merged_at=MERGED_AT)
         receipt = self.call(SUBMIT, token, data=submitted)
         self.assertEqual(self.merge_notifications(), [])
         report = {"id": submitted["ticket"], "merge_url": url, "merge_commit": COMMIT}
@@ -225,11 +242,6 @@ class GitHubWaitWatcherTest(unittest.TestCase):
         watcher_first = self.wait(22)
         stock_first = self.wait(23)
         self.now = MERGED_AT
-        if self.postgres_dsn:
-            with closing(self.board.connect()) as db, write(db):
-                url = f"https://github.com/{REPOSITORY}/pull/22"
-                source = db.execute("SELECT id FROM sources WHERE target = ?", (url,)).fetchone()["id"]
-                extensions.save_status(db, source, "merged", MERGED_AT, merge_commit=COMMIT, merged_at=MERGED_AT)
 
         def start(submitted):
             self.board.action(self.owner, "advance-task", {

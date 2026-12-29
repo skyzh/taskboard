@@ -1,6 +1,7 @@
-"""Check receipt selection and the SQLite plan on disposable boards."""
+"""Check receipt selection and both query plans on disposable boards."""
 
 from contextlib import closing
+from postgres_plan import query_plan
 import json
 from unittest.mock import patch
 
@@ -16,10 +17,6 @@ NOW = "2030-04-01T17:00:00Z"
 
 
 class ScheduleReviewSelectionTest(BackendTestCase):
-    sqlite_only = {
-        "test_selected_plan_and_dense_histories": "SQLite trace and EXPLAIN QUERY PLAN use SQLite index names.",
-    }
-
     def setUp(self):
         board = set_up_board(self)
         app = board.app(portal_reader=True)
@@ -103,6 +100,19 @@ class ScheduleReviewSelectionTest(BackendTestCase):
                 self.assert_selected_plan(task_ids, [repeated, *distinct[:-4:-1]])
 
     def assert_selected_plan(self, task_ids, expected):
+        if self.postgres_dsn:
+            self.db.execute("ANALYZE events")
+            rows, plan = query_plan(self.db, lambda: cadence.completed_schedule_reviews(
+                self.db, task_ids, limit=3), "receipt_position")
+            self.assertEqual([row["id"] for row in rows], expected)
+            scans = [node for node in plan if node.get("Alias") == "event"]
+            self.assertTrue(scans, plan)
+            # A hash join can scan a dense table once. Never rescan unrelated
+            # history for each selected ticket.
+            for node in scans:
+                visits = node["Actual Rows"] + node.get("Rows Removed by Filter", 0)
+                self.assertLessEqual(visits * node["Actual Loops"], 1604, plan)
+            return
         statements = []
         self.db.set_trace_callback(statements.append)
         try:

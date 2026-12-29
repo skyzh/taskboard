@@ -2,6 +2,7 @@
 
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 import json
 from pathlib import Path
 import sqlite3
@@ -70,7 +71,12 @@ class HoldTest(TestCase):
         digest = self.arm()
         with self.assertRaisesRegex(ValueError, "independently"):
             reporting_hold.control(c.config, "cancel", expected="stale")
-        c.case.slots.restore_selected(self.layout)
+        # An unregistered slot must fail before the reporting hold is consulted.
+        with self.assertRaisesRegex(release_plan.ReleaseRejected, "legacy command"):
+            c.case.slots.restore_selected(self.layout)
+        # Exercise the reporting hold independently after simulated admission.
+        with patch("managed_start.require_enrollment"):
+            c.case.slots.restore_selected(self.layout)
         with patch.object(release_plan, "datetime", wraps=datetime) as clock:
             clock.now.return_value = self.deadline
             with self.assertRaisesRegex(ValueError, "expired"):
@@ -86,7 +92,7 @@ class HoldTest(TestCase):
         op = files.OperatorFilesTest()
         self.addCleanup(op.doCleanups)
         op.setUp()
-        for module in ("release_plan.py", "reporting_hold.py"):
+        for module in ("release_plan.py", "reporting_hold.py", "release_storage.py"):
             op.put(op.release, Path("tools/release") / module, Path(__file__).with_name(module).read_text())
         op.digest = op.manifest()
         self.assertTrue(op.install())
@@ -112,7 +118,7 @@ class HoldTest(TestCase):
         c.case.slots._record_release(self.pair[1].port, c.source)
         with self.assertRaisesRegex(ValueError, "selector"):
             reporting_hold.control(c.config, "status")
-        with self.assertRaisesRegex(ValueError, "Reporting hold"):
+        with patch("managed_start.require_enrollment"), self.assertRaisesRegex(ValueError, "Reporting hold"):
             c.case.slots.restore_selected(self.layout)
         c.case.slots._record_release(self.pair[1].port, c.fallback)
         with closing(sqlite3.connect(self.layout.database)) as db, db:
@@ -121,6 +127,35 @@ class HoldTest(TestCase):
             reporting_hold.control(c.config, "cancel", expected=digest)
         with self.assertRaisesRegex(ValueError, "Reporting hold"):
             release_plan.check_activation(self.layout)
+
+    def test_snapshot_uses_existing_transaction_and_validates_hidden_maps(self):
+        old = {"reporting-lines:hidden": "{}", "reporting-lines:T": "{}"}
+        expected = sha256(json.dumps(old, sort_keys=True).encode()).hexdigest()
+        with closing(sqlite3.connect(self.layout.database)) as db:
+            db.executemany("INSERT INTO board_settings VALUES (?,?)", old.items())
+            self.assertEqual(reporting_hold.inventory_on(db), expected)
+            self.assertEqual(reporting_hold.reporting_snapshot(db), {"inventory": expected, "converted": False})
+            self.assertTrue(db.in_transaction)
+            db.execute("DELETE FROM board_settings WHERE key LIKE 'reporting-lines:%'")
+            db.execute("INSERT INTO board_settings VALUES ('reporting-lines-before-cutover',?)", (json.dumps(old),))
+            with self.assertRaisesRegex(ValueError, "original"):
+                reporting_hold.reporting_snapshot(db)
+            db.execute("INSERT INTO board_settings VALUES ('reporting-lines','{}')")
+            self.assertEqual(reporting_hold.inventory_on(db, converted=True), expected)
+            self.assertEqual(reporting_hold.reporting_snapshot(db), {"inventory": expected, "converted": True})
+            self.assertTrue(db.in_transaction)
+            db.rollback()
+
+    def test_status_asks_for_one_snapshot_and_inventory_retains_the_explicit_mode(self):
+        import release_storage
+
+        digest = self.arm()
+        with patch.object(release_storage, "reporting_state", wraps=release_storage.reporting_state) as read:
+            state = reporting_hold.control(self.c.config, "status")
+            read.assert_called_once_with(self.layout, None)
+            self.assertEqual((state["digest"], state["converted"]), (digest, False))
+            self.assertEqual(reporting_hold.inventory(self.layout), state["inventory"])
+            read.assert_called_with(self.layout, False)
 
     def test_conversion_and_rollback(self):
         c = self.c
@@ -134,7 +169,7 @@ class HoldTest(TestCase):
             db.execute("INSERT INTO board_settings VALUES ('reporting-lines-before-cutover', ?)",
                        (json.dumps({"reporting-lines:T": "{}"}),))
             db.execute("INSERT INTO board_settings VALUES ('reporting-lines', '{}')")
-        with self.assertRaisesRegex(ValueError, "Reporting hold"):
+        with patch("managed_start.require_enrollment"), self.assertRaisesRegex(ValueError, "Reporting hold"):
             c.case.slots.restore_selected(self.layout)
         with self.assertRaisesRegex(ValueError, "original"):
             reporting_hold.control(c.config, "cancel", expected=digest)

@@ -20,8 +20,6 @@ def main():
     postgres_dsn = os.environ.get("TASKS_POSTGRES_DSN") if args.postgres else None
     if args.postgres and not postgres_dsn:
         parser.error("Set TASKS_POSTGRES_DSN to serve the PostgreSQL ledger.")
-    if args.postgres and (args.local_readonly or args.websocket_revisions):
-        parser.error("Use PostgreSQL for one shared board with polling.")
     from tasks_service import serve
 
     return serve(args.db.expanduser().resolve() if args.db else None, args.host, args.port,

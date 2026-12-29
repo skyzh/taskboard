@@ -5,7 +5,8 @@ Before=taskboard-deploy.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/bin/python3 -B %h/.local/share/taskboard/operator/tools/release/operator_deploy.py --config %h/.config/taskboard/deploy.json --restore-selected-slot
+Environment=TASKS_REQUIRE_CURRENT_SCHEMA=1
+ExecStart=/usr/bin/python3 -B %h/.local/share/taskboard/operator/tools/release/operator_deploy.py --config %h/.config/taskboard/deploy.json --writer-generation @WRITER_GENERATION@ --restore-selected-slot
 
 [Install]
 WantedBy=default.target

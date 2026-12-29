@@ -26,6 +26,9 @@ class JobHostTest(TestCase):
         self.root = Path(temp.name).resolve()
         self.board = self.root / "board"
         with closing(sqlite3.connect(self.board)) as db, db:
+            from taskboard_server.migrate import application_head
+            db.execute("CREATE TABLE taskboard_schema_revision (version_num TEXT PRIMARY KEY)")
+            db.execute("INSERT INTO taskboard_schema_revision VALUES (?)", (application_head(),))
             db.execute("CREATE TABLE board_settings (key TEXT PRIMARY KEY, value TEXT)")
             db.execute("INSERT INTO board_settings VALUES ('raft_server_id', ?)", (SERVER,))
         self.path = self.root / "plan"
@@ -68,6 +71,8 @@ class JobHostTest(TestCase):
                 self.assertEqual(args[2:5], (self.board, SERVER, "test"))
                 self.assertEqual(args[5][0].recipient, SERVER)
                 self.assertIs(options["stats"].func, jobs.sender_stats.run)
+                self.assertIs(options["state_factory"], jobs.sender_journal.state_factory)
+                self.assertIs(options["initialize_state"], jobs.sender_journal.initialize_state)
                 self.assertEqual(options["scheduled_work"].ledger, self.board)
         self.assertIsNone(self.load())
         for job in jobs.JOBS:
@@ -161,11 +166,14 @@ class JobHostTest(TestCase):
                 active = workers.enter_context(ExitStack())
                 active.enter_context(first.running())
                 self.assertTrue(entered[first.stop].wait(5))
+                self.assertEqual(first.health(), "running")
                 with patch.object(second.stop, "wait", side_effect=standby):
                     workers.enter_context(second.running())
                     self.assertTrue(blocked.wait(5))
                     run.assert_called_once()
+                    self.assertEqual(second.health(), "standby")
                     active.close()
+                    self.assertEqual(first.health(), "stopped")
                     self.assertTrue(entered[second.stop].wait(5))
                 with self.assertRaises(BlockingIOError), jobs.ownership(self.board):
                     pass
@@ -181,8 +189,11 @@ class JobHostTest(TestCase):
         self.plan["default"] = "watcher"
         self.write()
         with patch.object(jobs.Host, "run", autospec=True) as run:
-            self.assertEqual(managed_ready_operator.main(["run-jobs", "--plan", str(self.path)]), 0)
-            self.assertEqual(run.call_args.args[0].selected, {"schedule"})
+            with self.assertRaises(SystemExit):
+                managed_ready_operator.main(["run-jobs", "--plan", str(self.path)])
+            run.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "SQLite jobs"):
+                jobs.load(self.path, "server", database=self.board, raft=RAFT, enforce_placement=True)
         self.plan["default"] = "server"
         self.write()
         (self.root / "index.html").touch()

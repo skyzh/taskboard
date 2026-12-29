@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read one owned Ready queue and maintain a local, opt-in signal outbox."""
+"""Read one owned Ready queue and maintain an opt-in signal outbox."""
 
 import argparse
 from contextlib import closing
@@ -12,11 +12,12 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
 from taskboard_client.work import nonblank
+from taskboard_server import signal_store
 from tasks_core import current_tasks_sql, timestamp
 from tasks_notification_log import outbox_receipt, publish_after_sender
 import tasks_projects as projects
 import tasks_ring1 as ring1
-from tasks_storage import table_columns
+from tasks_storage import read, table_columns
 
 
 SCHEMA = (
@@ -65,31 +66,28 @@ def positive_event(value):
     return number
 
 
-def ready_snapshot(ledger_path, owner, after):
-    with closing(connect(ledger_path, "ro")) as connection:
-        connection.execute("BEGIN")
-        through = connection.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
-        if through < after:
-            raise ValueError("Ledger history is behind this outbox. Check the source before continuing.")
-        visibility, bindings = ring1.visibility(connection, "tasks.project_prefix", None)
-        if table_columns(connection, "board_settings") and "project_prefix" in table_columns(connection, "tasks"):
-            visibility = f"({visibility}) AND {projects.cue_event_sql('tasks.project_prefix', 'events.id')}"
-        rows = connection.execute(
-            current_tasks_sql(connection) + f"""
-            WHERE tasks.dri = ? AND events.state = 'ready' AND events.id > ? AND {visibility}
-            ORDER BY events.id
-            """,
-            (owner, after, *bindings),
-        ).fetchall()
-        return through, rows
+def _snapshot(connection, owner, after):
+    through = connection.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
+    if through < after:
+        raise ValueError("Ledger history is behind this outbox. Check the source before continuing.")
+    visibility, bindings = ring1.visibility(connection, "tasks.project_prefix", None)
+    if table_columns(connection, "board_settings") and "project_prefix" in table_columns(connection, "tasks"):
+        visibility = f"({visibility}) AND {projects.cue_event_sql('tasks.project_prefix', 'events.id')}"
+    rows = connection.execute(
+        current_tasks_sql(connection) + f"""
+        WHERE tasks.dri = ? AND events.state = 'ready' AND events.id > ? AND {visibility}
+        ORDER BY events.id
+        """,
+        (owner, after, *bindings),
+    ).fetchall()
+    return through, rows
 
 
-def initialize(state_path, ledger_path, owner, board_url):
-    through, _ = ready_snapshot(ledger_path, owner, 0)
+def initialize(state_path, ledger_path, owner, board_url, through, *, outbox_factory=connect):
     # Create privately and publish only a complete, committed sidecar.
     with TemporaryDirectory(prefix=".ready-outbox-", dir=state_path.parent) as scratch:
         staged = Path(scratch) / "outbox.sqlite"
-        with closing(connect(staged, "rwc")) as connection, connection:
+        with closing(outbox_factory(staged, "rwc")) as connection, connection:
             staged.chmod(0o600)
             connection.execute("BEGIN")
             for statement in SCHEMA:
@@ -118,85 +116,156 @@ def signal(owner, board_url, event_id, task_id, ready_at):
     }
 
 
-def scan(connection, ledger_path, owner, board_url, after):
-    through, rows = ready_snapshot(ledger_path, owner, after)
-    queued = []
-    for row in rows:
-        inserted = connection.execute(
-            "INSERT INTO signals (event_id, task_id, ready_at) VALUES (?, ?, ?) "
-            "ON CONFLICT (event_id) DO NOTHING",
-            (row["event_id"], row["id"], row["at"]),
-        )
-        if inserted.rowcount:
-            queued.append(signal(owner, board_url, row["event_id"], row["id"], row["at"]))
-    connection.execute("UPDATE scope SET through_event = ? WHERE singleton = 1", (through,))
-    return {"through_event": through, "queued": queued}
+def import_outbox(db, source, *, ledger_path, board_url, owner):
+    """Import once inside the operator's transaction against a verified original ledger."""
+    through = read_scope(source, ledger_path, owner, board_url)
+    if not 0 <= through <= signal_store.through_event(db):
+        raise ValueError("Ready outbox baseline differs from the board history.")
+    _initialize_scope(db, owner, board_url, through)
+    count = 0
+    for row in source.execute("SELECT event_id, task_id, ready_at, receipt, acknowledged_at FROM signals ORDER BY event_id"):
+        event = db.execute("SELECT task_id, at, state FROM events WHERE id = ?", (row["event_id"],)).fetchone()
+        if (row["event_id"] > through or not event or tuple(event) != (row["task_id"], row["ready_at"], "ready")
+                or (row["receipt"] is None) != (row["acknowledged_at"] is None)):
+            raise ValueError("Ready outbox entry differs from its source event.")
+        db.execute("INSERT INTO ready_signals VALUES (?, ?, ?, ?, ?, ?)", (owner, *row))
+        count += 1
+    return count
 
 
-def pending(connection, ledger_path, owner, board_url, after, event_id):
-    query = "SELECT event_id, task_id, ready_at FROM signals WHERE receipt IS NULL"
-    rows = connection.execute(
-        query + (" AND event_id = ?" if event_id is not None else "") + " ORDER BY event_id",
-        (event_id,) if event_id is not None else (),
-    ).fetchall()
-    if not rows:
-        return {"pending": []}
-    through, ready = ready_snapshot(ledger_path, owner, rows[0]["event_id"] - 1)
-    if through < after:
-        raise ValueError("Ledger history is behind this outbox. Check the source before continuing.")
-    eligible = {(row["event_id"], row["id"]) for row in ready}
-    return {
-        "pending": [
-            signal(owner, board_url, row["event_id"], row["task_id"], row["ready_at"])
+def _initialize_scope(db, owner, board_url, through):
+    if not db.execute(
+        "INSERT INTO ready_signal_scopes VALUES (?, ?, ?) ON CONFLICT (owner) DO NOTHING",
+        (owner, board_url, through),
+    ).rowcount:
+        raise ValueError("Ready outbox already initialized for this owner.")
+    return {"through_event": through}
+
+
+class Queue:
+    """A legacy file has one owner. A shared outbox partitions rows by owner."""
+
+    def __init__(self, ledger, state, owner, board_url):
+        self.ledger = ledger
+        self.state = state
+        self.owner = owner
+        self.board_url = board_url
+        self.shared = ledger is state
+        self.table = "ready_signals" if self.shared else "signals"
+        self.scope = "owner = ?" if self.shared else "1 = 1"
+        self.bindings = (owner,) if self.shared else ()
+
+    def scan(self, after):
+        through, rows = _snapshot(self.ledger, self.owner, after)
+        queued = []
+        for row in rows:
+            values = (row["event_id"], row["id"], row["at"])
+            if self.shared:
+                inserted = self.state.execute(
+                    "INSERT INTO ready_signals (owner, event_id, task_id, ready_at) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT (owner, event_id) DO NOTHING", (self.owner, *values))
+            else:
+                inserted = self.state.execute(
+                    "INSERT INTO signals (event_id, task_id, ready_at) VALUES (?, ?, ?) "
+                    "ON CONFLICT (event_id) DO NOTHING", values)
+            if inserted.rowcount:
+                queued.append(signal(self.owner, self.board_url, *values))
+        if self.shared:
+            self.state.execute("UPDATE ready_signal_scopes SET through_event = ? WHERE owner = ?", (through, self.owner))
+        else:
+            self.state.execute("UPDATE scope SET through_event = ? WHERE singleton = 1", (through,))
+        return {"through_event": through, "queued": queued}
+
+    def rows(self, event_id, pending=False):
+        query = (f"SELECT event_id, task_id, ready_at, receipt, acknowledged_at FROM {self.table} "
+                 f"WHERE {self.scope}")
+        bindings = self.bindings
+        if event_id is not None:
+            query += " AND event_id = ?"
+            bindings += (event_id,)
+        if pending:
+            query += " AND receipt IS NULL"
+        return self.state.execute(query + " ORDER BY event_id", bindings).fetchall()
+
+    def pending(self, after, event_id):
+        rows = self.rows(event_id, pending=True)
+        if not rows:
+            return []
+        through, ready = _snapshot(self.ledger, self.owner, rows[0]["event_id"] - 1)
+        if through < after:
+            raise ValueError("Ledger history is behind this outbox. Check the source before continuing.")
+        eligible = {(row["event_id"], row["id"]) for row in ready}
+        return [
+            signal(self.owner, self.board_url, row["event_id"], row["task_id"], row["ready_at"])
             for row in rows if (row["event_id"], row["task_id"]) in eligible
         ]
-    }
 
-
-def log_observations(connection, ledger_path, owner, board_url, after, event_id):
-    query = "SELECT event_id, task_id, ready_at, receipt IS NOT NULL AS sent, acknowledged_at FROM signals"
-    queued = connection.execute(
-        query + (" WHERE event_id = ?" if event_id is not None else ""),
-        (event_id,) if event_id is not None else (),
-    ).fetchall()
-    eligible = {item["event_id"] for item in pending(connection, ledger_path, owner, board_url, after, event_id)["pending"]}
-    with closing(connect(ledger_path, "ro")) as ledger:
-        for row in queued:
-            task = ledger.execute("SELECT * FROM tasks WHERE id = ?", (row["task_id"],)).fetchone()
+    def observations(self, after, event_id):
+        eligible = {item["event_id"] for item in self.pending(after, event_id)}
+        for row in self.rows(event_id):
+            task = self.ledger.execute("SELECT * FROM tasks WHERE id = ?", (row["task_id"],)).fetchone()
             if task is None:
                 raise ValueError("The outbox source task is missing from the ledger.")
             yield outbox_receipt(
-                "ready", row["event_id"], projects.row_reference(task), row["ready_at"], owner,
-                pending=row["event_id"] in eligible, confirmation=row["acknowledged_at"] if row["sent"] else None,
+                "ready", row["event_id"], projects.row_reference(task), row["ready_at"], self.owner,
+                pending=row["event_id"] in eligible, confirmation=row["acknowledged_at"] if row["receipt"] else None,
             )
 
+    def acknowledge(self, event_id, receipt):
+        existing = self.rows(event_id)
+        if not existing:
+            raise ValueError("This event was not queued in the outbox.")
+        if existing[0]["receipt"] is not None and existing[0]["receipt"] != receipt:
+            raise ValueError("This event already has a different delivery receipt.")
+        if self.state.execute(
+            f"SELECT 1 FROM {self.table} WHERE {self.scope} AND receipt = ? AND event_id <> ?",
+            (*self.bindings, receipt, event_id),
+        ).fetchone():
+            raise ValueError("This delivery receipt already belongs to another event.")
+        self.state.execute(
+            f"UPDATE {self.table} SET receipt = ?, acknowledged_at = ? "
+            f"WHERE {self.scope} AND event_id = ? AND receipt IS NULL",
+            (receipt, timestamp(), *self.bindings, event_id),
+        )
+        return {"acknowledged_event": event_id}
 
-def export_log(connection, ledger_path, owner, board_url, after, event_id):
-    observation = next(log_observations(connection, ledger_path, owner, board_url, after, event_id), None)
-    if observation is None:
-        raise ValueError("This event was not queued in the outbox.")
-    return observation
+    def dispatch(self, after, args):
+        if args.command == "export-log":
+            observation = next(self.observations(after, args.event_id), None)
+            if observation is None:
+                raise ValueError("This event was not queued in the outbox.")
+            return observation, None
+        event_id = None if args.command == "scan" else args.event_id
+        if args.command == "pending":
+            result = {"pending": self.pending(after, event_id)}
+        elif args.command == "scan":
+            result = self.scan(after)
+        elif args.command == "ack":
+            result = self.acknowledge(event_id, args.receipt)
+        else:
+            raise ValueError("Unknown Ready outbox operation.")
+        return result, list(self.observations(after, event_id)) if args.record_project_log else None
 
 
-def acknowledge(connection, event_id, receipt):
-    existing = connection.execute(
-        "SELECT receipt FROM signals WHERE event_id = ?", (event_id,),
+def _dispatch(db, args):
+    if args.command == "init":
+        return _initialize_scope(db, args.owner, args.board_url, signal_store.through_event(db)), None
+    row = db.execute(
+        "SELECT through_event FROM ready_signal_scopes WHERE owner = ? AND board_url = ?",
+        (args.owner, args.board_url),
     ).fetchone()
-    if existing is None:
-        raise ValueError("This event was not queued in the outbox.")
-    if existing["receipt"] is not None and existing["receipt"] != receipt:
-        raise ValueError("This event already has a different delivery receipt.")
-    connection.execute(
-        "UPDATE signals SET receipt = ?, acknowledged_at = ? WHERE event_id = ? AND receipt IS NULL",
-        (receipt, timestamp(), event_id),
-    )
-    return {"acknowledged_event": event_id}
+    if row is None:
+        raise ValueError("Outbox scope differs from the supplied owner or board URL.")
+    return Queue(db, db, args.owner, args.board_url).dispatch(row[0], args)
+
+
+def execute_shared(db, args):
+    return signal_store.operate(db, args, _dispatch)
 
 
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--db", type=Path, required=True, help="Existing SQLite ledger (read-only by default)")
-    parser.add_argument("--state", type=Path, required=True, help="Separate private outbox file")
+    signal_store.add_storage_options(parser)
     parser.add_argument("--owner", required=True, type=nonblank, help="Exact owned-queue ledger key")
     parser.add_argument("--board-url", required=True, type=parse_board_url)
     parser.add_argument("--record-project-log", action="store_true",
@@ -215,32 +284,28 @@ def arguments():
 
 
 def execute(args):
-    ledger_path = args.db.expanduser().resolve(strict=True)
+    return signal_store.run(args, execute_shared, execute_on)
+
+
+def execute_on(args, runtime, binding, *, outbox_factory=connect):
+    if getattr(args, "shared_outbox", False):
+        with runtime.connection() as db:
+            return execute_shared(db, args)
     state_path = args.state.expanduser().absolute()
     if state_path.is_symlink():
         raise ValueError("Outbox must be a separate regular file, without a symlink.")
-    if state_path.exists() and ledger_path.samefile(state_path):
-        raise ValueError("Outbox cannot be the task ledger.")
-    if args.command == "init":
-        return initialize(state_path, ledger_path, args.owner, args.board_url)
-    if not state_path.is_file() or state_path.stat().st_mode & 0o077:
-        raise ValueError("Initialize a private outbox file before using this command.")
-    read_only = args.command in ("pending", "export-log")
-    with closing(connect(state_path, "ro" if read_only else "rw")) as connection, connection:
-        connection.execute("BEGIN" if read_only else "BEGIN IMMEDIATE")
-        after = read_scope(connection, ledger_path, args.owner, args.board_url)
-        if args.command == "export-log":
-            return export_log(connection, ledger_path, args.owner, args.board_url, after, args.event_id)
-        event_id = None if args.command == "scan" else args.event_id
-        if args.command == "pending":
-            result = pending(connection, ledger_path, args.owner, args.board_url, after, event_id)
-        elif args.command == "scan":
-            result = scan(connection, ledger_path, args.owner, args.board_url, after)
-        else:
-            result = acknowledge(connection, event_id, args.receipt)
-        if args.record_project_log:
-            receipts = list(log_observations(connection, ledger_path, args.owner, args.board_url, after, event_id))
-    return publish_after_sender(result, ledger_path, receipts) if args.record_project_log else result
+    with runtime.connection() as ledger, read(ledger):
+        if args.command == "init":
+            through = signal_store.through_event(ledger)
+            return initialize(state_path, binding, args.owner, args.board_url, through, outbox_factory=outbox_factory)
+        if not state_path.is_file() or state_path.stat().st_mode & 0o077:
+            raise ValueError("Initialize a private outbox file before using this command.")
+        read_only = args.command in ("pending", "export-log")
+        with closing(outbox_factory(state_path, "ro" if read_only else "rw")) as outbox, outbox:
+            outbox.execute("BEGIN" if read_only else "BEGIN IMMEDIATE")
+            after = read_scope(outbox, binding, args.owner, args.board_url)
+            result, receipts = Queue(ledger, outbox, args.owner, args.board_url).dispatch(after, args)
+    return publish_after_sender(result, runtime.connection, receipts) if receipts is not None else result
 
 
 def main():

@@ -215,7 +215,7 @@ def check_snapshot(repo, state, commit, python, npm, integration=None):
         if receipt["checks"].get("web", {}).get("status") == "pass":
             # Mounted Python fixtures need the matching built frontend.
             if "python" in suites:
-                test_runner = ["tools/test_python.py"] if (root / "tools/test_python.py").is_file() else [
+                test_runner = ["tools/test_python.py", "--backend", "sqlite"] if (root / "tools/test_python.py").is_file() else [
                     "-m", "unittest", "discover", "-q",
                 ]
                 receipt["checks"]["python"] = run_check(root, [

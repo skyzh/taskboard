@@ -9,7 +9,6 @@ from uuid import uuid4
 
 from taskboard_cli.goal_wake import GoalWake, GoalWakeState, reminder_title
 from tasks_core import release_due_deferrals
-from tasks_storage import open_sqlite
 
 import test_tasks_service as fixture
 
@@ -19,9 +18,9 @@ DUE = "2026-11-24T17:15:00Z"
 OVERDUE = "2026-11-25T17:15:00Z"
 
 
-class GoalCadenceTest(unittest.TestCase):
+class GoalCadenceTest(fixture.BackendTestCase):
     def setUp(self):
-        self.board = fixture.TasksServiceTest()
+        self.board = fixture.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.board.setUp()
         self.addCleanup(self.board.doCleanups)
         self.app = self.board.app(portal_reader=True)
@@ -135,7 +134,7 @@ class GoalCadenceTest(unittest.TestCase):
         self.assertEqual(task["goal"]["review_schedule"]["review_time"], "17:00")
         self.assertEqual(task["goal"]["deadline"], "2026-12-20")
 
-        with closing(open_sqlite(self.board.database)) as db:
+        with closing(self.board.connect()) as db:
             self.assertEqual(release_due_deferrals(db, DUE), [])
         self.assertEqual(self.cue(DUE)["cues"], [])
         with patch("tasks_core.timestamp", return_value=OVERDUE):

@@ -11,7 +11,7 @@ from tools.checkout import ROOT
 STORAGE = {
     "tasks_storage.py", "tasks_storage_import.py", "taskboard_server/storage_schema.py",
     "taskboard_server/migrate.py", "taskboard_server/startup_schema.py",
-    "taskboard_server/postgres_runtime.py", "taskboard_server/summary_sql.py",
+    "taskboard_server/postgres_runtime.py", "taskboard_server/sqlite_runtime.py", "taskboard_server/summary_sql.py",
 }
 DIALECT_SQL = re.compile(
     r"\b(?:INDEXED BY|FOR UPDATE|pg_constraint|pg_attribute|pragma_table_info|jsonb_exists|pragma_foreign_key_list|plpgsql)\b", re.I,
@@ -57,6 +57,26 @@ class StorageBoundaryTest(TestCase):
                 for line, detail in violations(path.read_text(encoding="utf-8")):
                     findings.append(f"{package}/{name}:{line} {detail}")
         self.assertEqual(findings, [])
+
+    def test_release_tools_do_not_add_file_only_ledger_calls(self):
+        # Existing release paths still require an identity and backup contract.
+        # Lower these ceilings as operations move behind storage.
+        limits = {
+            "fallback_worker.py": 2,  # Includes a private journal.
+            "release_plan.py": 1, "select_fallback.py": 1,
+            # SQLite-only SRE-509 generation pins, pre-import validation and backup fingerprint.
+            "managed_start.py": 1, "release_storage.py": 1, "writer_fence.py": 2,
+            "operator_deploy.py": 1, "release_observation.py": 1, "release_slots.py": 1,
+        }
+        for path in sorted((ROOT / "tools" / "release").rglob("*.py")):
+            if path.name.startswith("test_"):
+                continue
+            nodes = list(ast.walk(ast.parse(path.read_text(encoding="utf-8"))))
+            connections = sum(isinstance(n, ast.Call) and ast.unparse(n.func) == "sqlite3.connect"
+                              for n in nodes)
+            flags = [n.value for n in nodes if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+            forced = 0 if "--postgres" in flags else flags.count("--db")
+            self.assertLessEqual(connections + forced, limits.get(path.name, 0), path.name)
 
     def test_guard_distinguishes_mentions_from_branches(self):
         self.assertFalse(list(violations('message = "Use SQLite or PostgreSQL"')))

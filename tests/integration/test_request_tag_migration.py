@@ -36,7 +36,6 @@ class RequestTagMigrationTest(fixture.BackendTestCase):
                        VALUES (1, 0, 'Previous', '[]', '2030-04-01T00:01:00Z')""")
 
         for revision in (migrations.WAKE_AUDIT, migrations.RELEASE_LOOKUP):
-            restart()
             restart(schema_startup="validate-only")
             self.assertEqual(restart(schema_operation="check")["recorded_revision"], revision)
             if revision == migrations.WAKE_AUDIT:
@@ -55,7 +54,6 @@ class RequestTagMigrationTest(fixture.BackendTestCase):
         for target in (migrations.REQUEST_TAGS, migrations.TICKET_CREATES, migrations.SUMMARY_OWNER):
             self.assertEqual(restart(schema_operation="upgrade")["applied_revision"], target)
             restart(schema_startup="validate-only")
-            restart()
             with engine.connect() as connection:
                 for table, label in zip(tables, ("Current", "Previous")):
                     self.assertEqual(connection.exec_driver_sql(f"SELECT reason, tags FROM {table}").one(),

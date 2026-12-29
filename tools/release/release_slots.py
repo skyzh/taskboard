@@ -10,6 +10,7 @@ import subprocess
 from tempfile import NamedTemporaryFile
 import time
 
+import managed_start
 from attended_launch_log import capture_attended_launch
 from decision_answer_launch import SHIM, accept_claim, attended_socket, deadline_open
 from release_compatibility import verify_rollback_ledger
@@ -40,7 +41,9 @@ def read_process_environment(pid):
 
 class ReleaseSlots:
     def __init__(self, settings, ledger, *, run=subprocess.run, pause=time.sleep, decision_answer=None,
-                 report=None, claim_records=None):
+                 report=None, claim_records=None, writer_fence=None):
+        self.generation = settings.get("writer_generation")
+        self.writer_fence = writer_fence
         self.development_fix_forward = settings.get("development_fix_forward", False)
         if type(self.development_fix_forward) is not bool:
             raise ValueError("Set development_fix_forward to a boolean.")
@@ -147,10 +150,14 @@ class ReleaseSlots:
     def _systemctl(self, *arguments):
         return self.run(["systemctl", "--user", *arguments], check=True, capture_output=True, text=True, timeout=45)
 
-    def prepare(self, port, release, previous):
+    def prepare(self, port, release, previous, *, forward=False):
         if self.selected() == port:
             raise ReleaseRejected("The Taskboard candidate port must be inactive.", "slot_selector")
-        verify_rollback_ledger(self.python, previous, release)
+        managed_start.require_enrollment(release, self.generation)
+        if self.generation is not None:
+            managed_start.preflight(self.ledger, self.generation)
+        if not forward:
+            verify_rollback_ledger(self.python, previous, release)
         if self.report:
             self.check_report(port, previous)
         self._launch(port, release, attempts=_CANDIDATE_STARTUP_ATTEMPTS, decision_answer=self.decision_answer,
@@ -172,13 +179,24 @@ class ReleaseSlots:
             digest = release.name
         if not _DIGEST.fullmatch(digest) or release.parent != layout.releases or release.resolve() != release:
             raise ReleaseRejected("Select a pinned release in the Taskboard release directory.", "slot_selector")
-        check_activation(layout, restoring=(self, port, digest))
-        verify_manifest(release, digest)
-        self.ensure_running(port, release)
+        with self._admission(port, release):
+            check_activation(layout, restoring=(self, port, digest))
+            verify_manifest(release, digest)
+            self.ensure_running(port, release)
+
+    def _admission(self, port, release):
+        managed_start.require_enrollment(release, self.generation)
+        if self.generation is None:
+            return nullcontext()
+        managed_start.preflight(self.ledger, self.generation)
+        return managed_start.admitted(self.ledger, self.generation, str(port), release)
 
     def ensure_running(self, port, release):
+        managed_start.require_enrollment(release, self.generation)
         state = self._systemctl("show", self.units[port], "--property=ActiveState", "--value").stdout.strip()
         if state == "active":
+            if self.generation is not None:
+                raise ReleaseRejected("Cannot adopt an active slot without lease evidence.")
             self.verify(port, release)
         else:
             self._launch(port, release)
@@ -195,6 +213,10 @@ class ReleaseSlots:
             raise SlotCommandFailed(stage, "execution_error") from None
 
     def _launch(self, port, release, *, attempts=_SLOT_PROBE_ATTEMPTS, decision_answer=None, report=None, previous=None):
+        with self._admission(port, release):
+            self._start_unit(port, release, attempts, decision_answer, report, previous)
+
+    def _start_unit(self, port, release, attempts, decision_answer, report, previous):
         unit = self.units[port]
         grant = report or decision_answer
         if grant is not None:
@@ -215,12 +237,15 @@ class ReleaseSlots:
             "systemd-run", "--user", "--collect", f"--unit={unit}", "--property=Type=exec",
             f"--property=WorkingDirectory={release}", f"--property=EnvironmentFile={self.environment}",
             *_SERVING_POLICY,
+            *(["--setenv=TASKS_REQUIRE_CURRENT_SCHEMA=1"] if (release / "tools/migrate_database.py").is_file() else []),
             self.python, "-B",
         ]
         serve = [
             release / "tasks", "--db", self.ledger, "serve",
             "--portal-reader", "--websocket-revisions", "--host", "127.0.0.1", "--port", str(port),
         ]
+        if self.generation is not None:
+            serve = [*managed_start.command(self.ledger, self.generation, str(port)), *serve]
         if grant is None:
             self._run_slot_command("launch", [*command, *serve])
             self.verify(port, release, attempts=attempts)

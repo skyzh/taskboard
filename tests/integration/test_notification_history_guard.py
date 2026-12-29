@@ -137,8 +137,6 @@ class NotificationHistoryGuard(fixture.BackendTestCase):
 
     @patch.dict(os.environ)
     def test_retry_diagnostic(self):
-        if not self.postgres_dsn:
-            self.skipTest("PostgreSQL startup retry requires the PostgreSQL backend")
         from taskboard_server.postgres_runtime import PostgresRuntime
 
         os.environ[OPTION] = "public"

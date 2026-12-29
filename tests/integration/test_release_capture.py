@@ -225,11 +225,10 @@ class RegistrationTest(CaptureFixture):
 
 
 class SignedSiblingTest(f.ReleaseFixture):
-    backend_matrix = False
-
     def test_fetch_then_later_sibling(self):
         self.wait.register(4, "eligible", "notify")
-        engine = migrate.sqlite_engine(self.board.database)
+        engine = (migrate.postgres_engine(self.board.postgres_dsn) if self.postgres_dsn
+                  else migrate.sqlite_engine(self.board.database))
         self.addCleanup(engine.dispose)
         migrate.migrate_extension(engine, "release_proof", SCRIPTS, apply=True)
         self.board.action(self.wait.owner, "fetch-github", {

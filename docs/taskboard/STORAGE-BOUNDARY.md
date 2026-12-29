@@ -6,6 +6,19 @@ driver calls, dialect SQL and measured query plan choices in tasks_storage.py.
 Keep trigger definitions in taskboard_server/storage_schema.py. Permissions,
 visibility, policy and the decision to commit stay with the caller.
 
+## Ready operators
+
+Existing `--db` enrollments use the resolved SQLite path as before. For a new
+standalone PostgreSQL enrollment use `--postgres-plan` with an operator-owned
+private file containing only `{"ledger":"postgres","server":"<Raft server UUID>"}`.
+Supply the connection through `TASKS_POSTGRES_DSN`. The operator checks the
+fixed server and binds the local journal to the resolved plan path, cluster
+identifier, database OID and board_settings table OID. It stops if it cannot
+read `pg_control_system()` or the binding changes. Logical restores can change
+OIDs and require fresh enrollment. Physical copies can preserve these identifiers.
+Keep the original journal and its lock private. Never repoint a running sender.
+For shared service, Stats and scheduler setup see [Job placement](JOB-PLACEMENT.md).
+
 ## Inventory of differences
 
 | Area | What differs and where |
@@ -17,11 +30,11 @@ visibility, policy and the decision to commit stay with the caller.
 | Personal instructions | The caller authorizes the owner and holds the writer lock. Storage upserts locally and uses COPY on PostgreSQL to keep instruction text out of logged parameters. Empty instructions remove the row. |
 | Startup and existing ledgers | tasks_core, tasks_service and taskboard_server entry points select configuration and initialize connections. migrate and startup_schema handle revisions and verification. Keep the existing receipt upgrade order for each engine. tasks_storage_import is the offline importer. Coordinate startup DDL changes with T-4823. |
 | Operators and workers | reporting and demo_review open the configured ledger through storage. runtime_directory uses the local path when available and bounds writer waits. extension_tick and ready_wake_operator select the configured connection at startup. summary_sql, runtime_stage_sample and report tracing are engine-specific instrumentation. |
-| Deployment capabilities | Local preview copies a SQLite file. Marketplace tenant files, local read-only mode, revision sockets and GitHub reader placement retain their existing startup restrictions. tasks_attachments has a separately configured PostgreSQL byte store and filesystem storage. These are installation choices, outside the shared ticket workflow. |
+| Deployment capabilities | Local preview uses a private SQLite copy or an exported PostgreSQL snapshot. Marketplace uses tenant files or isolated schemas. Both support the same revision and GitHub reader options on fixed boards. tasks_attachments has a separately configured PostgreSQL byte store and filesystem storage. These are installation choices, outside the shared ticket workflow. |
 | Private state | Raft auth, sessions, login, GitHub auth, notification logs, worker claims, wake and merge signals and sender journals use local files or SQLite side databases. They do not select the board ledger. |
-| CLI and client | CLI arguments select installation modes. goal_wake reads private local state. The shared client handles transport errors including uncertain writes. Remote actions use the same API for both ledgers. |
+| CLI and client | Owner binding, assignee import and source events use shared transactions on the selected ledger. goal_wake reads private local state. The shared client handles transport errors including uncertain writes. Remote actions use the same API for both ledgers. |
 | Scheduled work | The job host opens a fixed board through storage. SQLite candidates lock beside the ledger. PostgreSQL candidates share one private plan path for the lock. Both verify the checklist key and run the existing writer transaction. |
-| Remaining operator dependencies | Managed Ready delivery and Stats open the SQLite board separately from their journals. Release backup, activation, reporting hold, fallback selection and deployment trials still rely on SQLite file identity or copies. The GitHub wait watcher takes an existing board connection. |
+| Remaining operator dependencies | The shared Managed Ready service and Stats open the SQLite board separately from their journals. Release backup, activation, reporting hold, fallback selection and deployment trials still rely on SQLite file identity or copies. The GitHub wait watcher accepts a configured reader on either board. Its request budget remains local. |
 | Tools and tests | Release, demo and import tools provision a specific environment or check compatibility. The backend matrix selects fixtures. SQLite trace, file, lock and upgrade probes and PostgreSQL pool, restart and import tests exercise engine-specific mechanisms. Run shared behavior tests on both. |
 
 Applied migrations retain their original dialect and introspection checks.
@@ -39,7 +52,17 @@ to planning notes in runtime observations and workflow settings.
 
 Run the storage boundary test with the portable Python suite. It scans the
 server, CLI and client for concrete driver checks and selected dialect SQL
-outside storage and migration code. It cannot prove equivalent behavior.
+outside storage and migration code. It also limits direct SQLite opens and
+file-only CLI flags in release tools. This check cannot prove equivalent behavior.
+
+The release runner still takes a SQLite backup and compares device and inode
+during a reporting hold. The fallback worker checks both board and private
+journal files. The notification worker matches paths before scheduling.
+Deployment trials and fallback selection inspect the file directly. Slot
+startup, release receipts and observation invoke the CLI with a file path.
+Keep these paths on the existing installation until backup, board identity,
+locks and startup have all been verified together on the target engine.
+
 Use the signed workflow, upgrade, PostgreSQL backend and mounted restart CI
 jobs to check fresh and populated ledgers, allowed and denied writes, resource
 contention, interrupted upgrades, retry and public read behavior. Compare the

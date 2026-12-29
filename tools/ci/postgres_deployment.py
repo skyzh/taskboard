@@ -362,8 +362,8 @@ def main():
         return 1
 
     run(sys.executable, "-B", "-W", "error::ResourceWarning", ROOT / "tools/test_python.py",
-        "--require-no-skips", "test_tasks_attachments.PostgresAttachmentTest",
-        env={**os.environ, "TASKBOARD_ATTACHMENTS_TEST_DSN": database})
+        "--backend", "postgres", "--require-no-skips", "test_tasks_attachments.PostgresAttachmentTest",
+        env={**os.environ, "TASKBOARD_TEST_POSTGRES_DSN": database})
 
     with ExitStack() as stack:
         scratch = Path(stack.enter_context(TemporaryDirectory(prefix="taskboard-postgres-deployment-")))

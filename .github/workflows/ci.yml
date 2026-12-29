@@ -44,7 +44,7 @@ jobs:
       - &portable-install
         name: Install the locked dependencies
         run: |
-          uv sync --locked --extra websocket --extra webpush --group lint
+          uv sync --locked --extra websocket --extra webpush --extra oidc --extra postgres --group lint
           python3 -B tools/release/web_dependencies.py web install
 
       - &portable-build
@@ -84,6 +84,7 @@ jobs:
 
       - name: Test local deployment with disposable inputs
         run: |
+          PYTHONPATH=tools/release uv run --no-sync python -B -W error::ResourceWarning tools/test_python.py --backend sqlite --require-no-skips test_fixture_generation test_managed_start test_writer_fence test_operator_boundary
           test -f tools/release/test_direct_main.py
           uv run --no-sync python -B -m unittest discover -s tools/release -p test_direct_main.py
           uv run --no-sync python -B -W error::ResourceWarning -m unittest discover -s tools/release -p test_release_slots.py
@@ -101,7 +102,36 @@ jobs:
         run: |
           uv sync --locked --extra websocket --extra oidc
           uv run --no-sync python -B -W error::ResourceWarning tools/test_python.py \
-            --require-no-skips --matrix-summary "$GITHUB_STEP_SUMMARY" test_tasks_oidc
+            --backend sqlite --require-no-skips --matrix-summary "$GITHUB_STEP_SUMMARY" test_tasks_oidc
+
+  disposable-owner:
+    name: SQLite ownership under disposable user systemd
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - *portable-checkout
+      - name: Require an unprivileged user manager and cgroup v2
+        run: |
+          test "$(id -u)" -ne 0
+          command -v systemd-run
+          test -r /sys/fs/cgroup/cgroup.controllers
+          systemctl --user --no-pager list-jobs --no-legend
+      - *portable-node
+      - *portable-python-setup
+      - *portable-install
+      - *portable-build
+      - name: Exercise synthetic restarts and receipt recovery
+        run: >-
+          TASKS_DISPOSABLE_SYSTEMD=1 PYTHONPATH=tools/release uv run --no-sync python -B
+          tools/test_python.py --backend sqlite --require-no-skips test_operator_boundary.OwnerTransition
+      - name: Verify synthetic units and queued starts are gone
+        if: ${{ always() }}
+        run: |
+          units=$(systemctl --user --no-pager list-units --all --plain --no-legend 'sre512-*.service')
+          jobs=$(systemctl --user --no-pager list-jobs --no-legend)
+          test -z "$units"
+          [[ "$jobs" != *sre512-* ]]
+          echo "No SRE-512 units or queued starts remain." >> "$GITHUB_STEP_SUMMARY"
 
   retained-operator:
     name: Retained worker and interrupted selection
@@ -119,14 +149,14 @@ jobs:
           PYTHONPATH: tests/fixtures/retained_operator:tools/release
         run: |
           set -eo pipefail
-          .venv/bin/python tools/test_python.py --require-no-skips --matrix-summary "$GITHUB_STEP_SUMMARY" test_retained_operator |
+          .venv/bin/python tools/test_python.py --backend sqlite --require-no-skips --matrix-summary "$GITHUB_STEP_SUMMARY" test_retained_operator |
             tee "$RUNNER_TEMP/retained-results"
           grep -F 'selected 2, ran 2, passed 2, failed 0, errors 0, skipped 0,' "$RUNNER_TEMP/retained-results"
 
   portable-python:
     name: Portable Python tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - *portable-checkout
       - *portable-node
@@ -136,7 +166,7 @@ jobs:
       - name: Run Python tests
         run: >-
           uv run --no-sync python -B -W error::ResourceWarning tools/test_python.py
-          --durations 12 --matrix-summary "$GITHUB_STEP_SUMMARY"
+          --backend sqlite --require-no-skips --durations 12 --matrix-summary "$GITHUB_STEP_SUMMARY"
 
   portable:
     name: Portable checks
@@ -220,7 +250,15 @@ jobs:
           python3 -B tools/release/web_dependencies.py web install
           python3 -B tools/release/web_dependencies.py web build
 
-      - name: Run the shared backend suite on PostgreSQL
+      - name: Check new backend exclusions and worker database opens
+        if: matrix.suite == 'backend' && matrix.shard == '1/3'
+        env:
+          TASKBOARD_TEST_POSTGRES_DSN: postgresql://taskboard_test:taskboard_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/taskboard_test
+        run: |
+          uv run --no-sync python -B -m tools.ci.check_backend_boundary --base HEAD^
+          uv run --no-sync python -B tools/test_python.py --collect-only
+
+      - name: Run the full Python suite on PostgreSQL
         if: matrix.suite == 'backend'
         env:
           TASKBOARD_TEST_POSTGRES_DSN: postgresql://taskboard_test:taskboard_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/taskboard_test

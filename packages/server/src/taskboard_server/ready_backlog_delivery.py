@@ -1,7 +1,6 @@
 """Send one separately journaled nudge per observed Ready backlog episode."""
 
 from datetime import datetime, timezone
-from hashlib import sha256
 import json
 
 from taskboard_server import ready_backlog_state as journal
@@ -30,8 +29,7 @@ class ReadyBacklogDelivery:
 
     @staticmethod
     def document(saved, project, episode):
-        identity = f"{saved['board']}\n{saved['owner']}\n{project}\n{episode}"
-        key = "taskboard-ready-backlog-" + sha256(identity.encode()).hexdigest()
+        key = journal.event_key(saved, project, episode)
         return json.dumps({
             "kind": "event",
             "summary": (
@@ -115,9 +113,15 @@ class ReadyBacklogDelivery:
                 if self._paused(saved["owner"], project):
                     raise _AppDeliveryPaused
 
+        deadline = candidate.retry_at
+
         def submit(request):
+            nonlocal deadline
             preflight()
-            journal.retry(sender.state, project, episode, sender.clock() + _DELAY)
+            now = sender.clock()
+            deadline = now + _DELAY
+            if not journal.claim(sender.state, candidate, now, deadline):
+                raise _SampledChoiceChanged
             if project == sender.paused_project():
                 raise _SampledChoiceChanged
             status, response = sender.grant.event_transport(request, isolated_retry=True)
@@ -131,8 +135,8 @@ class ReadyBacklogDelivery:
         except _Unauthorized:
             sender.grant.invalidate()
         except RaftRetry as error:
-            journal.retry(sender.state, project, episode, sender.clock() + max(error.delay, _DELAY))
+            journal.retry(sender.state, project, episode, sender.clock() + max(error.delay, _DELAY), expected=deadline)
         except ReadyEventSendError:
             pass
         else:
-            journal.accept(sender.state, project, episode)
+            journal.accept(sender.state, project, episode, expected=deadline)

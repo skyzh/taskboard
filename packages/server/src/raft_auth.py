@@ -8,6 +8,7 @@ from enum import Enum
 from hashlib import sha256
 from http.client import HTTPException
 import json
+import os
 from math import ceil
 import re
 from secrets import compare_digest, token_urlsafe
@@ -20,7 +21,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import UUID
 
 from flask import Flask, Response, g, jsonify, make_response, redirect, request
-from raft_sessions import DurableSessions, MemorySessions, Session, session_digest
+from raft_sessions import DurableSessions, MemorySessions, PrivateSessionStore, Session, session_digest
 from tasks_profiles import MAX_AVATAR_BYTES, imported_avatar
 from tasks_ui_routes import board_return_allowed
 
@@ -234,7 +235,8 @@ def _canonical_uuid(value: object) -> bool:
 class RaftAuth:
     def __init__(self, app: Flask, *, api_origin: str, public_origin: str, server_id: str | None,
                  client_id: str, client_secret: str,
-                 transport: Callable[[Request], tuple[int, object]] | None = None, session_dir=None,
+                 transport: Callable[[Request], tuple[int, object]] | None = None,
+                 session_dir: str | os.PathLike | PrivateSessionStore | None = None,
                  on_verified_sign_in: Callable[[Identity], None] | None = None, marketplace: bool = False,
                  human_session_installation_id: str | None = None, retained_sessions=None):
         self._api_origin = _base_url(api_origin)
@@ -251,7 +253,7 @@ class RaftAuth:
             marketplace or not session_dir or not _canonical_uuid(server_id)
             or not _canonical_uuid(human_session_installation_id)
         ):
-            raise ValueError("Durable human Raft sign-in requires a fixed Server, installation ID and private session directory.")
+            raise ValueError("Durable human Raft sign-in requires a fixed Server, installation ID and private session storage.")
         self._public_origin = f"{public.scheme}://{public.netloc}"
         self._callback_url = f"{self._public_base}/auth/callback"
         self._session_path = f"{public.path}/"

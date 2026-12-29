@@ -161,7 +161,7 @@ def add_review_assessment_flags(command):
 
 EXPLICIT_LEDGER = {"oidc-member", "release-event", "release-observation", "notification-event", "restore-legacy-goals", "migrate-goals"}
 SERVER_COMMANDS = EXPLICIT_LEDGER | {"serve", "register-project", "bind-owner", "import-assignee", "source-event"}
-POSTGRES_OPERATORS = EXPLICIT_LEDGER | {"serve", "postgres-import", "register-project", "recurring-tick"}
+POSTGRES_OPERATORS = SERVER_COMMANDS | {READ, WRITE, "postgres-import", "recurring-tick"}
 
 
 def arguments(argv=None):
@@ -192,7 +192,7 @@ def arguments(argv=None):
     add.add_argument("--step", required=True, type=nonblank, help="First step for the owner.")
     add.add_argument("--origin", type=nonblank, help="Project origin choice from field-guidance.")
     add.add_argument("--origin-ticket", type=task_id, help="Explicit source ticket for a follow-up. Creates no wait.")
-    add.add_argument("--request-key", type=nonblank, help="Reuse this key only to retry the same signed creation.")
+    add.add_argument("--request-key", type=nonblank, help="Local action ID for shared creation. A repeat shows a confirmed ticket or stops if the outcome is unknown.")
     add_link_flag(add)
 
     reminder = commands.add_parser("remind", help="Set or clear an exact-time or date-only task reminder.")
@@ -1383,10 +1383,10 @@ def arguments(argv=None):
     if args.mode == "postgres":
         if args.db is not None:
             parser.error("--postgres selects the configured connection. Pass the SQLite snapshot to postgres-import.")
+        if args.command in (READ, WRITE) and args.by is None:
+            parser.error(f"{args.command} requires --by when using --postgres.")
         if args.command not in POSTGRES_OPERATORS:
             parser.error("Use --postgres for serving, snapshot import, project setup, membership, or operator actions.")
-        if args.command == "serve" and (args.local_readonly or args.marketplace_root or args.websocket_revisions):
-            parser.error("Use PostgreSQL for one shared board with polling.")
     elif args.command == "postgres-import":
         parser.error("postgres-import requires --postgres and a closed SQLite snapshot.")
     elif args.command in SERVER_COMMANDS or (

@@ -40,11 +40,6 @@ def quota(remaining, reset=RESET):
 
 
 class GitHubBudgetTest(fixtures.BackendTestCase):
-    sqlite_only = {
-        "test_configured_events_and_signed_fetch_defer_if_the_ledger_disappears":
-            "The signed in-process GitHub fetch uses the SQLite-only service reader.",
-    }
-
     def setUp(self):
         self.board = fixtures.TasksServiceTest(postgres_dsn=self.postgres_dsn)
         self.board.setUp()
@@ -52,8 +47,7 @@ class GitHubBudgetTest(fixtures.BackendTestCase):
         self.config = configuration(json.dumps({
             "T": {"github-status": True, "github-events": {"repository": "example/board", "ci_jobs": {}}},
         }))
-        github = None if self.postgres_dsn else GitHubReader()
-        self.app = self.board.app(github=github, portal_reader=True, project_extensions=self.config,
+        self.app = self.board.app(github=GitHubReader(), portal_reader=True, project_extensions=self.config,
                                   github_webhook_secrets=SECRETS)
         self.owner, _ = self.board.login(self.app, "Avery")
         self.reads = []

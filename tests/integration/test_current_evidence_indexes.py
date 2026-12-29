@@ -1,6 +1,7 @@
 """Compare current ticket and Goal evidence with the append-only event stream."""
 
 from contextlib import closing
+from postgres_plan import query_plan
 import json
 
 import tasks_core as ledger
@@ -14,10 +15,6 @@ from test_tasks_service import BackendTestCase
 
 
 class CurrentEvidenceIndexTest(BackendTestCase):
-    sqlite_only = {
-        "test_indexed_candidates_with_growing_history": "Uses SQLite query plans, callbacks and partial index names.",
-    }
-
     def setUp(self):
         board = set_up_board(self)
         app = board.app(portal_reader=True)
@@ -95,6 +92,28 @@ class CurrentEvidenceIndexTest(BackendTestCase):
         self.log(goal_occurrence="review:T-1:sample", goal_assessment={
             "status": "on_track", "reason": "Sample", "next_action": "Recheck.",
         })
+        if self.postgres_dsn:
+            for size in (0, 100, 1000):
+                for _ in range(size):
+                    self.log()
+                self.db.execute("ANALYZE events")
+                for marker, index in (("SELECT MAX(id) FROM events WHERE ", "events_task_current"),
+                                      ("WHERE review.task_id = ", "events_goal_assessment"),
+                                      ("SELECT * FROM ranked WHERE position = 1", None)):
+                    actual, plan = query_plan(self.db, lambda: self.read(self.owner), marker)
+                    self.assertEqual(actual, self.replay())
+                    scans = [node for node in plan if node.get("Relation Name") == "events"]
+                    self.assertTrue(scans, plan)
+                    for node in scans:
+                        if node["Node Type"] == "Seq Scan" and size == 1000:
+                            self.assertLessEqual(node["Actual Loops"], 1, plan)
+                    if size == 1000 and index:
+                        self.assertTrue(any(node.get("Index Name") == index and node["Actual Rows"] == 1
+                                            for node in scans), plan)
+            self.db.execute("DROP INDEX events_goal_assessment")
+            self.db.execute("DROP INDEX events_goal_occurrence")
+            self.assertEqual(self.read(self.owner), self.replay())
+            return
         statements = []
         self.db.set_trace_callback(statements.append)
         try:
