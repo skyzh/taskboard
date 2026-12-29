@@ -1,23 +1,15 @@
 """Record private and operator mutations without storing their values."""
 
-SCHEMA = """
-    CREATE TABLE IF NOT EXISTS audit_events (
-        id INTEGER PRIMARY KEY,
-        scope TEXT NOT NULL CHECK (scope IN ('private', 'operator')),
-        actor TEXT,
-        operation TEXT NOT NULL,
-        record_type TEXT NOT NULL,
-        record_id TEXT NOT NULL,
-        at TEXT NOT NULL
-    )
-"""
+from taskboard_server.migrations import audit_storage
+
+SCHEMA = audit_storage.SCHEMA
 
 
 def record(db, *, scope, actor, operation, record_type, record_id, at):
     """Append an event in the caller's transaction without committing it."""
     if not db.in_transaction:
         db.execute("BEGIN")
-    db.execute(SCHEMA)
+    audit_storage.install(db)
     db.execute(
         """
         INSERT INTO audit_events (scope, actor, operation, record_type, record_id, at)
