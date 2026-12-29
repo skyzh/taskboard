@@ -1,3 +1,4 @@
+import { reportTicketSelector, reportTicketRow, findReportTicket } from './reportReturn.js'
 import { InboxPreviewEnabled } from './InboxPreview.jsx'
 import './inbox-preview.css'
 import { usePersonalOption } from './usePersonalOption.js'
@@ -107,6 +108,18 @@ function useFragment(preview) {
   const explicitAnchor = board?.location.hash.slice(1)
   const navigationKey = board?.location.key
   const reportTab = board?.location.state?.reportTab
+  const reportReturn = useRef(null)
+  useEffect(() => {
+    if (!navigationKey || !/^reports(?:-all)?(?:\?|$)/.test(fragment)) return
+    function remember(event) {
+      const link = event.target.closest(reportTicketSelector)
+      if (link && !event.detail && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+        reportReturn.current = { navigationKey, href: link.href, row: reportTicketRow(link) }
+      } else reportReturn.current = null
+    }
+    document.addEventListener('click', remember, true)
+    return () => document.removeEventListener('click', remember, true)
+  }, [fragment, navigationKey])
   const previousFragment = useRef(fragment)
   useEffect(() => {
     const previous = previousFragment.current
@@ -139,9 +152,20 @@ function useFragment(preview) {
       && (base === 'team-overview' || teamOverviewAnchor(base)))
     const id = (teamOverview && teamOverviewAnchor(targetId)) || targetId
     const alignReport = reportTab && !explicitAnchor && id === 'reports'
-    const waitForSections = alignReport || (section && params.has('dri')) || teamOverviewAnchor(id)
+    const restore = !explicitAnchor && previous.startsWith('task-') && reportReturn.current?.navigationKey === navigationKey
+      ? reportReturn.current : null
+    const waitForSections = restore || alignReport || (section && params.has('dri')) || teamOverviewAnchor(id)
 
     function revealAnchor() {
+      if (restore) {
+        if (document.querySelector('.reports-summary [data-section-loading]')) return false
+        const link = findReportTicket(document, restore)
+        if (link) {
+          link.focus({ preventScroll: true })
+          link.scrollIntoView({ block: 'center' })
+          return true
+        }
+      }
       const welcome = !explicitAnchor && id === 'reports' && ['reports', 'reports-all'].includes(base)
         ? document.querySelector('.reports-welcome') : null
       const target = welcome || document.getElementById(id)

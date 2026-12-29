@@ -145,7 +145,7 @@ function ReportActivityTime({ event, label }) {
 export function ReportOutcome({ event, publicPreview, anchor = true }) {
   const choice = briefSourceText(event.context?.choice)
   return (
-    <li className="report-outcome" id={anchor ? `event-${event.id}-outcome` : undefined} tabIndex={-1}>
+    <li className="report-outcome" data-report-row={`event:${event.id}`} id={anchor ? `event-${event.id}-outcome` : undefined} tabIndex={-1}>
       <ActivityMark event={event} />
       <div className="report-outcome-title">
         <TaskLink reference={event.task_key} id={event.task_id} title={event.task_title}
@@ -320,7 +320,7 @@ export function AssigneeReport({ previewLimit = defaultPreviewLimit, entry, anch
     </div>
   )
   return (
-    <li className="report-owner" data-team-row={compact || undefined}>
+    <li className="report-owner" data-report-row={`owner:${entry.owner}`} data-team-row={compact || undefined}>
       <div className="report-owner-heading" id={anchor || tourTargets.owner} tabIndex={anchor ? -1 : undefined}
         data-tour-current={tourTargets.owner === activeTarget && activeTarget ? true : undefined}>
         {owner && <AssigneeAvatar name={name} kind={profile?.kind} url={profile?.avatar_url} large />}
@@ -376,7 +376,7 @@ export function AssigneeReport({ previewLimit = defaultPreviewLimit, entry, anch
             <WorkHeading>Waiting on {name}</WorkHeading>
             <ul className="report-outcomes" aria-label={`Requests for ${name}`} role="list">
               {entry.legacy_peer_waits.map(wait => (
-                <li className="ask-row" key={wait.id}>
+                <li className="ask-row" key={wait.id} data-report-row={`wait:${wait.id}`}>
                   <span>Request from {wait.requester}</span>
                   <ReportTime at={wait.at} />
                   <TaskLink reference={wait.task_key} id={wait.task_id} title={wait.task_title} />

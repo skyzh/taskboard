@@ -150,7 +150,8 @@ export function TaskRow({ task, owner = true, selected = false, report = false, 
     </>
   )
   return (
-    <li className={`task-row${selected ? ' selected' : ''}${report ? ' report-task' : ''}${reportSummary ? ' report-task-summary' : ''}${currentWork ? ' report-current-work' : ''}${profileReady ? ' profile-ready-row' : ''}`}>
+    <li className={`task-row${selected ? ' selected' : ''}${report ? ' report-task' : ''}${reportSummary ? ' report-task-summary' : ''}${currentWork ? ' report-current-work' : ''}${profileReady ? ' profile-ready-row' : ''}`}
+      data-report-row={report ? `task:${task.key || task.id}` : undefined}>
       {showLeadingStatus && <div className="report-work-status"><Status state={state} stage={task.stage} /></div>}
       <div className="task-row-heading">
         <TaskLink reference={task.key} id={task.id} title={task.title} current={selected} searchQuery={searchQuery}

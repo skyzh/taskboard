@@ -100,6 +100,8 @@ async function checkTimelineTimes(page, base, layout) {
       await Promise.all(list.getAnimations({ subtree: true }).map(animation => animation.finished))
     })
     const heights = await active.evaluateAll(rows => rows.map(row => row.offsetHeight))
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await page.locator('.report-navigation:not([data-pinned])').waitFor()
     const timeline = await page.locator('.timeline').boundingBox()
     for (const selector of ['.timeline-filters', '.board-section-views']) {
       const frame = await page.locator(selector).boundingBox()
@@ -121,7 +123,7 @@ async function checkWatchingOrder(page, base) {
     route.fulfill({ json: { items: [], next_cursor: null } }))
   const entry = (owner, at) => ({ owner, profile: { name: owner, kind: 'agent' },
     watching_person: true, tasks: [], last_activity: { id: 1, at } })
-  await page.route('**/api/v1/session', route => route.fulfill({
+  await page.route(url => url.pathname.endsWith('/api/v1/session'), route => route.fulfill({
     json: { actor: { id: 'sam', kind: 'human', name: 'Sam' } },
   }))
   await page.route(url => url.pathname.endsWith('/api/v1/reports'), route => {

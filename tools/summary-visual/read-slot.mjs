@@ -26,7 +26,7 @@ export async function checkReadSlot(browser, base, evidence, layout) {
       await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => {
         document.documentElement.style.fontSize = '200%'
       }))
-      await page.route('**/tasks/api/v1/session', route => route.fulfill({
+      await page.route(url => url.pathname.endsWith('/tasks/api/v1/session'), route => route.fulfill({
         json: { actor: { id: 'sam', kind: 'human', name: 'Sam' }, sign_in_available: true },
       }))
       await page.route(url => url.pathname.endsWith('/api/v1/tasks/T-1'), route => route.fulfill({
