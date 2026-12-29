@@ -117,7 +117,7 @@ from taskboard_client.connection import exact_person_id
 from taskboard_client.wake_text import INBOX_BATCH_GUIDANCE
 from taskboard_server.login import BrowserLogin, external_issuer
 from taskboard_server.migrations.ask_rechecks import RECHECK_TABLES
-from taskboard_server.migrations import principal_order, relationship_pair, admin_grants, owner_grants, assignee_watches, attachment_storage as attachment_schema, browser_push as push_schema, checklist, notification_preferences, publishing_instructions, review_receipts, rollout_storage
+from taskboard_server.migrations import audit_storage, principal_order, relationship_pair, admin_grants, owner_grants, assignee_watches, attachment_storage as attachment_schema, browser_push as push_schema, checklist, notification_preferences, publishing_instructions, review_receipts, rollout_storage
 from taskboard_server.migrations.decision_reminders import DECISION_REMINDER_SCHEMA
 from taskboard_server.migrations.merge_queue import CREATE_QUEUE
 from taskboard_server.migrations.source_storage import INTAKE_ERRORS
@@ -363,7 +363,7 @@ def prepare_postgres_ledger(connection, url, server_id, *, oidc_issuer, initial_
     if version == 0:
         prepare_ledger(db, url, server_id, oidc_issuer=oidc_issuer,
                        initial_project=initial_project, require_initial=require_initial)
-        db.execute(audit.SCHEMA)
+        audit_storage.install(db)
         principal_order.install(db)
         db.execute("UPDATE taskboard_writer SET schema_version = 1 WHERE id = 1")
     else:

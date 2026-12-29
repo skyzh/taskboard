@@ -1445,6 +1445,27 @@ class StorageReplayTest(unittest.TestCase):
         self.addCleanup(engine.dispose)
         replay_extension_migration(self, self.board, lambda: self.postgres_app(dsn), engine)
 
+    def test_postgres_audit_installed_once_before_principal_order(self):
+        from taskboard_server.migrations import audit_storage
+
+        dsn = self.postgres_fixture()
+        install = audit_storage.install
+
+        def check_install(db):
+            self.assertEqual(db.execute("SELECT schema_version FROM taskboard_writer WHERE id = 1").fetchone()[0], 0)
+            self.assertTrue(db.has_table("board_principals"))
+            self.assertNotIn("principal_order", db.columns("board_principals"))
+            self.assertFalse(db.has_table("audit_events"))
+            install(db)
+            self.assertTrue(db.has_table("audit_events"))
+
+        with patch.object(audit_storage, "install", side_effect=check_install) as installer:
+            # No bindings means no earlier audit.record call can create the table.
+            tasks_service.prepare_postgres(dsn, None, None)
+            installer.assert_called_once()
+            tasks_service.prepare_postgres(dsn, None, None)
+            installer.assert_called_once()
+
     def test_postgres_principal_order_installed_once_before_writer_promotion(self):
         from taskboard_server.migrations import principal_order
 
