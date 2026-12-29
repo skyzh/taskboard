@@ -305,6 +305,10 @@ def require_startup_registry(connection):
     project = DEFAULT if saved is None else saved[0]
     if connection.execute(text("SELECT 1 FROM projects WHERE prefix = :project"), {"project": project}).first() is None:
         raise ValueError("Unknown default project. Restore a verified backup before startup.")
+    require_ticket_projects(connection)
+
+
+def require_ticket_projects(connection):
     if connection.exec_driver_sql("""
         SELECT 1 FROM (SELECT DISTINCT project_prefix FROM tasks) AS used
         WHERE NOT EXISTS (SELECT 1 FROM projects WHERE projects.prefix = used.project_prefix)
