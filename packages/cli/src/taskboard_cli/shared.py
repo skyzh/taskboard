@@ -59,7 +59,7 @@ WAIT_VERIFICATION_WRITES = {"propose-wait", "record-wait-verdict", "confirm-exte
 WRITES = ADVANCES | {
     "set-reporting-line", "adjust-ask", "save-ask-policy", "acknowledge-sent-response",
     "confirm-blocker", "create-project", "set-project-icon", "move-task", "raise-attention", "escalate-wait-cycle", "set-agent-prompt",
-    "resolve-ask", "resolve-question", "ask-recheck-ack", "ask-recheck-defer", "cancel-attention", "edit-fyi",
+    "resolve-ask", "resolve-question", "review-request", "ask-recheck-ack", "ask-recheck-defer", "cancel-attention", "edit-fyi",
     "set-ticket-field", "save-dri-postboard", "set-feedback", "submit-feedback",
     "add", "transfer", "log", "delete-activity", "backfill-activity", "record-merge", "priority", "watch", "unwatch", "link-source", "link-reference",
     "save-relationship", "remove-relationship", "remove-ticket-link",
@@ -473,7 +473,7 @@ def shared_write(board, args, *, context):
                   options=args.option, audience=args.audience, evidence=data or None)
         return board.raise_attention(
             reference, args.reason, recipient=args.on, request_key=args.request_key, audience=args.audience,
-            check_evidence=args.check_evidence,
+            check_evidence=args.check_evidence, review_at=args.review_at,
             unblocks=unblocks, intent=args.intent, options=args.option, selection_mode=args.selection_mode,
             priority=args.priority, tags=args.request_tags,
             effort=args.effort, needed_by=args.needed_by, time_zone=args.time_zone,
@@ -725,6 +725,8 @@ def shared_write(board, args, *, context):
             data["transition"] = command
             if command == "start" and args.wake_member is not None:
                 data["wake_member"] = args.wake_member
+            if command == "withdraw-decision" and args.request_id is not None:
+                data["request_id"] = args.request_id
             if command == "resume" and args.review_wait is not None:
                 data["review_wait"] = args.review_wait
             if command == "done":
@@ -737,6 +739,8 @@ def shared_write(board, args, *, context):
             if getattr(args, "criterion_met", False):
                 data["standing_pass"] = "criterion-met"
             if command in ("assign-human", "redirect-decision"):
+                if args.review_at is not None:
+                    data["review_at"] = args.review_at
                 if args.request_key is not None:
                     data["request_key"] = args.request_key
                 if context["actor"].get("dri_kind") == "local":
@@ -992,6 +996,20 @@ def goal_occurrence_lines(items):
 def recheck_lines(recheck):
     reminder = recheck["remind_on"]
     when = f"{reminder} Pacific" if len(reminder) == 10 else reminder
+    if recheck.get("kind") in ("question_review", "decision_review"):
+        decision = recheck["kind"] == "decision_review"
+        label = "Decision" if decision else "Question"
+        ticket, request_id = recheck["ticket"], recheck["request_id"]
+        withdraw = (f'withdraw-decision {ticket} "$next_step" --request-id {request_id}' if decision
+                    else f"cancel-attention {ticket} {request_id}")
+        return (
+            f"{ticket} · {label} review due · {when}",
+            recheck["question"], recheck["source_url"],
+            "Check the current request, ticket Activity and related work. Silence never grants approval.",
+            f'Keep open with ./tasks --shared review-request {recheck["cue_key"]} --evidence "$evidence" --at "$next_utc"',
+            "To correct the wording, use adjust-ask with the current revision and check the next deadline.",
+            f'If obsolete and authorized, use ./tasks --shared {withdraw} --reason "$evidence"',
+        )
     label = {
         "feedback": "Feedback recheck due", "conflict": "Watched PR conflict", "release": "Watched release update",
         "question_evidence": "Question evidence changed", "decision_evidence": "Decision evidence changed",
@@ -1025,7 +1043,7 @@ def other_inbox_lines(result, url):
         if kind == "ask_recheck":
             recheck = item.get("recheck") or {}
             if recheck.get("kind") in ("feedback", "conflict", "release", "goal_answer", "team_answer",
-                                       "question_evidence", "decision_evidence"):
+                                       "question_evidence", "decision_evidence", "question_review", "decision_review"):
                 if recheck["cue_key"] != ask.get("cue_key"):
                     lines.extend(f"  {line}" for line in recheck_lines(recheck))
                 continue
@@ -1372,6 +1390,9 @@ def run_shared_action(board, args, context, *, local_dri=None):
         if args.count:
             params["count"] = "true"
         return json.dumps(board.invoke(command, params), ensure_ascii=False)
+    if command == "review-request":
+        data = {"cue_key": args.cue_key, "evidence": args.evidence, "at": args.at}
+        return json.dumps(board.invoke(command, data, write=True), ensure_ascii=False)
     if command == "ask-recheck-ack":
         return json.dumps(board.invoke("acknowledge-ask-recheck", {"cue_key": args.cue_key}, write=True))
     if command == "ask-recheck-defer":
@@ -1406,9 +1427,10 @@ def run_shared_action(board, args, context, *, local_dri=None):
             include_answered=args.include_answered,
         ), ensure_ascii=False)
     if command == "cancel-attention":
-        return json.dumps(board.invoke(
-            command, {"id": task_ref(args.id), "request_id": args.request_id}, write=True,
-        ), ensure_ascii=False)
+        data = {"id": task_ref(args.id), "request_id": args.request_id}
+        if args.reason is not None:
+            data["review_evidence"] = args.reason
+        return json.dumps(board.invoke(command, data, write=True), ensure_ascii=False)
     if command == "set-feedback":
         data = {"id": task_ref(args.id), "enabled": args.enabled}
         if args.question is not None:

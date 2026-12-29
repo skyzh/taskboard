@@ -101,6 +101,7 @@ from taskboard_server import owner_progress, reporting, ticket_creates
 import tasks_historical_activity as historical_activity
 import tasks_storage
 import tasks_workflow_settings as workflow_settings
+from taskboard_server import request_reviews
 from raft_auth import RaftAuth
 from tasks_evidence_preview import read_image
 from tasks_github import linked_source
@@ -2678,6 +2679,8 @@ def create_app(
                 payload.append(args.request_tags)
             if schedule:
                 payload.append(schedule)
+            if "review_at" in data:
+                payload.append({"review_at": data["review_at"]})
             identity = {"key": key, "digest": sha256(json.dumps(payload, ensure_ascii=False).encode()).hexdigest()}
 
         def retry(connection):
@@ -2730,6 +2733,7 @@ def create_app(
             if not context.get("human_wait"):
                 args.saved_ask_policy = ask_write_policy(connection, task, args.by, args.on, now)
                 event_id = ledger.get_task(connection, args.id)["event_id"]
+                request_reviews.schedule(connection, projects.row_project(task), "decision", event_id, now, data)
                 args.ask_receipt = ask_receipt(connection, args.by, args.on, "decision", event_id,
                                                scheduled=bool(schedule))
 
@@ -2876,6 +2880,10 @@ def create_app(
                               getattr(args, "maintenance_owner", None), *(getattr(args, "maintenance_members", None) or ())):
                 if recipient:
                     require_ring_member(connection, project, recipient)
+            if command == "withdraw-decision" and "request_id" in data:
+                current = ledger.get_work_task(connection, args.id)
+                if current["event_id"] != integer(data["request_id"], "request ID"):
+                    raise RequestError("The Decision changed. Refresh before withdrawal.", 409)
             if command in ("assign-human", "redirect-decision") or fields.get("human_wait"):
                 require_ring_member(connection, project, args.on)
             if (prompt_id := getattr(args, "feedback_prompt_id", None)) is not None:
@@ -8949,7 +8957,7 @@ def create_app(
         return receipt
 
     def settle_attention(actor, number, *, source=None, ticket_context=None, reply=None, expected_revision=None,
-                         include_read_receipt=False, withdrawal_reason=None):
+                         include_read_receipt=False, withdrawal_reason=None, review_evidence=None):
         cancel = source is not None
         if cancel and actor_key() is None:
             raise RequestError("Sign in to manage sent requests.", 403)
@@ -8978,6 +8986,12 @@ def create_app(
                 raise NotFound()
             project = require_visible_task(connection, row["origin_task"])
             question = json.loads(row["question"]) if row["question"] is not None else None
+            if cancel and review_evidence and not row["handled_at"] and not row["canceled_at"]:
+                if not tasks_storage.has_table(connection, "requester_reviews") or not connection.execute(
+                    "UPDATE requester_reviews SET evidence = ? WHERE kind = 'attention' AND request_id = ?",
+                    (review_evidence, number),
+                ).rowcount:
+                    raise RequestError("Refresh the pending Question before recording review evidence.", 409)
             if not row["recipient"] and question and TEAM_ASK_PROJECT in question:
                 return settle_team_ask(connection, actor, number, row, question, project, cancel=cancel, reply=reply)
             linked_task = row["task_id"]
@@ -9315,6 +9329,7 @@ def create_app(
             current = ledger.get_task(connection, number)
             connection.execute("UPDATE attention_requests SET handled_at = ? WHERE id = ?", (current["at"], request_id))
             ledger.bump_revision(connection, project)
+            request_reviews.schedule(connection, project, "decision", current["event_id"], current["at"], {})
             receipt.update(ask_receipt(connection, owner, recipient, "decision", current["event_id"]))
             policy = ask_write_policy(connection, task, owner, recipient, current["at"])
         publish_assigned_question(actor, current)
@@ -9351,7 +9366,7 @@ def create_app(
     def raise_team_ask(actor, number, kind, data):
         fields = {"reason", "request_key", "priority", "tags", "force_text", "force_text_reason"}
         if kind == "attention":
-            fields.update(("options", "selection_mode"))
+            fields.update(("options", "selection_mode", "review_at"))
         if kind not in ("ask", "attention") or data.keys() - fields:
             raise RequestError("Send Team Ask or Team Question using its documented fields.")
         reason = text(data, "reason", maximum=None)
@@ -9378,6 +9393,8 @@ def create_app(
             if ledger.is_knowledge(task):
                 raise RequestError("Send a Team ask from a work ticket.", 409)
             question = {"choices": options, TEAM_ASK_PROJECT: project}
+            if "review_at" in data:
+                question["review_at"] = data["review_at"]
             if mode == "multiple":
                 question["selection_mode"] = mode
             if priority is not None:
@@ -9391,7 +9408,7 @@ def create_app(
                 saved = json.loads(previous["question"]) if previous["question"] is not None else {}
                 if (previous["recipient"] or previous["reason"] != reason or tasks_fyi.saved_tags(previous) != tags
                         or any(saved.get(field) != question.get(field) for field in (
-                            TEAM_ASK_PROJECT, "choices", "selection_mode", ledger.ASK_PRIORITY_FIELD,
+                            TEAM_ASK_PROJECT, "choices", "selection_mode", ledger.ASK_PRIORITY_FIELD, "review_at",
                         ))):
                     raise RequestError("This request key was already used for a different attention request.", 409)
                 identifier, raised_at = previous["id"], previous["raised_at"]
@@ -9410,6 +9427,8 @@ def create_app(
                     INSERT INTO attention_requests (task_id, sender, recipient, reason, links, raised_at, request_key, question)
                     VALUES (?, ?, '', ?, '[]', ?, ?, ?)
                 """, (number, sender, reason, raised_at, request_key, json.dumps(question)))
+                if options:
+                    request_reviews.schedule(connection, project, "attention", identifier, raised_at, data)
                 if tags:
                     save_request_tags(connection, identifier, tags)
                 ledger.bump_revision(connection, project)
@@ -9583,6 +9602,8 @@ def create_app(
             raise RequestError("Use a Question to offer choices or unblock a ticket.")
         if intent == "fyi" and TRANSITION_OVERRIDE_FIELDS & data.keys():
             raise RequestError("Only a Question takes an Ask override.")
+        if intent == "fyi" and "review_at" in data:
+            raise RequestError("FYIs do not take a requester review.")
         if intent == "fyi" and schedule:
             raise RequestError("FYIs do not take effort or a due date.")
         with tasks_storage.write(db()) as connection:
@@ -9635,6 +9656,7 @@ def create_app(
                     if ((previous["recipient"], previous["reason"], previous["links"], previous["unblocks_task_id"]) != (
                         recipient, reason, links, unblocks,
                     ) or intent_changed or tasks_fyi.saved_tags(previous) != tags or saved_options != options
+                            or saved_question.get("review_at") != data.get("review_at")
                             or saved_question.get("ask_schedule", {}) != schedule
                             or saved_priority != priority
                             or not question_selection_matches(saved_question, selection_mode)):
@@ -9663,6 +9685,8 @@ def create_app(
                 raise RequestError("Choose an existing ticket for this request to unblock.", 404)
             raised_at = ledger.timestamp()
             question = {"choices": options}
+            if "review_at" in data:
+                question["review_at"] = data["review_at"]
             if intent == "ask":
                 if override_reason := check_pending_ask(connection, task, recipient, data):
                     question[ask_policy.OVERRIDE_REASON] = override_reason
@@ -9680,6 +9704,8 @@ def create_app(
                 (number, sender, recipient, reason, links, raised_at, unblocks, request_key, intent,
                  json.dumps(question) if options else None),
             )
+            if intent == "ask":
+                request_reviews.schedule(connection, project, "attention", identifier, raised_at, data)
             if tags:
                 save_request_tags(connection, identifier, tags)
             if intent == "fyi" and priority and priority != "normal":
@@ -11069,6 +11095,10 @@ def create_app(
             raise RequestError("This transition does not take a dependency or recipient.")
         local = g.get("local_dri")
         decision = command in ("assign-human", "redirect-decision")
+        if "review_at" in data and not decision:
+            raise RequestError("Only a Decision takes a requester review on this transition.")
+        if "request_id" in data and command != "withdraw-decision":
+            raise RequestError("Use request_id when withdrawing a Decision.")
         if "request_key" in data and not decision:
             raise RequestError("Use a request key only when sending or redirecting a Decision.")
         decision_request_key = ask_request_key(data)
@@ -11492,6 +11522,8 @@ def create_app(
             **({"title": "Feedback recheck due", "recheck": ask} if ask["kind"] == "feedback" else {}),
             **({"title": ask["question"], "recheck": ask}
                if ask["kind"] in ("question_evidence", "decision_evidence") else {}),
+            **({"title": "Unanswered request review", "recheck": ask}
+               if ask["kind"] in request_reviews.KINDS else {}),
             **({"title": "Team Ask answered", "recheck": ask} if ask["kind"] == "team_answer" else {}),
             **({"title": "Goal decision answered", "recheck": ask} if ask["kind"] == "goal_answer" else {}),
             **({"title": "Watched PR conflict", "recheck": ask} if ask["kind"] == "conflict" else {}),
@@ -11887,16 +11919,18 @@ def create_app(
                             connection, scope, tasks_guidance.STALLED_FOLLOW_UP,
                         )
             return {"items": items}
-        if name in {"my-requested-asks", "acknowledge-ask-recheck", "defer-ask-recheck"}:
+        if name in {"my-requested-asks", "acknowledge-ask-recheck", "defer-ask-recheck", "review-request"}:
             raw = text(data, "cue_key", optional=not write, maximum=64)
             exact = None
             if raw is not None:
-                cue = re.fullmatch(rf"(decision|attention|feedback|conflict|release|goal_answer|team_answer|question_evidence|decision_evidence):([1-9][0-9]{{0,18}}):({INBOX_REMINDER_VALUE})", raw)
+                cue = re.fullmatch(rf"(decision|attention|feedback|conflict|release|goal_answer|team_answer|question_evidence|decision_evidence|question_review|decision_review):([1-9][0-9]{{0,18}}):({INBOX_REMINDER_VALUE})", raw)
                 if cue is None:
                     raise RequestError("Use the exact ask recheck key from the signed Inbox.")
                 kind, identifier, reminder = cue.groups()
                 field = "date" if len(reminder) == 10 else "at"
                 exact = (kind, integer(identifier, "request ID"), inbox_reminder({field: reminder}))
+            if write and (name == "review-request") != (exact[0] in request_reviews.KINDS):
+                raise RequestError("Use review-request for a requester deadline and the ordinary actions for other cues.")
             # The sender's exact cue can refer to work outside their default Inbox project.
             project = None if name == "acknowledge-ask-recheck" else project_scope(data, use_default=exact is None)
             if not write:
@@ -11910,6 +11944,10 @@ def create_app(
                 items = query(connection).requested_asks(key, project=project, exact=exact, today=pacific_day(at), now=at)
                 if not items:
                     raise NotFound()
+                if name == "review-request":
+                    result = request_reviews.keep(connection, items[0], data, at)
+                    ledger.bump_revision(connection, projects.identifier(items[0]["ticket"])[0])
+                    return result
                 seen = connection.execute(
                     "SELECT 1 FROM ask_recheck_acknowledgments WHERE requester = ? AND cue_key = ?", (key, raw),
                 ).fetchone()
@@ -12011,6 +12049,12 @@ def create_app(
                     if goal_runs:
                         result["goal_runs"] = list(goal_runs.values())
                 if ask:
+                    if ask["kind"] in request_reviews.KINDS:
+                        return {**result, "ask_recheck": ask, "next_step": (
+                            "Check current Activity and related work. Use review-request with evidence and a new "
+                            "deadline to keep the request, correct it, or withdraw it with evidence if authorized. "
+                            "Silence never grants approval."
+                        )}
                     instruction = "Open the due ask and check its current outcome."
                     if ask["kind"] == "team_answer":
                         instruction = "Open the Team answer and check what can proceed."
@@ -12601,7 +12645,8 @@ def create_app(
         if name == "cancel-attention":
             request_id = integer(data.get("request_id"), "request_id")
             result = settle_attention(actor, request_id, source=number,
-                                      withdrawal_reason=text(data, "withdrawal_reason", optional=True, maximum=500))
+                                      withdrawal_reason=text(data, "withdrawal_reason", optional=True, maximum=500),
+                                      review_evidence=text(data, "review_evidence", optional=True, maximum=500))
             return {**result, "receipt": f"Attention request {request_id} · {result['status'].capitalize()}"}
         if name == "escalate-request-to-question":
             return escalate_request_to_question(actor, number, data)

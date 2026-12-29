@@ -463,9 +463,10 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
     stage = "eligible queue"
     recheck_filters = {flag: "true" for flag in ("timed_ask_rechecks", "feedback_rechecks")
                        if context.get(flag) is True}
+    timed_kinds = ("team_answer", "question_evidence", "decision_evidence", "question_review", "decision_review")
     recheck_kinds = ("decision", "attention")
     if "timed_ask_rechecks" in recheck_filters:
-        recheck_kinds += ("team_answer", "question_evidence", "decision_evidence")
+        recheck_kinds += timed_kinds
     if "feedback_rechecks" in recheck_filters:
         recheck_kinds += ("feedback",)
     ask_wakes = notify_ask is not None and goal_wake is not None and context.get("ask_recheck_cues") is True
@@ -486,14 +487,14 @@ def watch_ready_count(board, owner, is_idle, notify, emit, interval=10,
             and type(ask.get("request_id")) is int and ask["request_id"] > 0
             and isinstance(ask.get("remind_on"), str)
             and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)?", ask["remind_on"])
-            and (ask["kind"] not in ("feedback", "team_answer", "question_evidence", "decision_evidence") or ask["remind_on"].endswith("Z"))
+            and (ask["kind"] not in ("feedback", *timed_kinds) or ask["remind_on"].endswith("Z"))
             and ask.get("cue_key") == f"{ask['kind']}:{ask['request_id']}:{ask['remind_on']}"
         ):
             raise SharedReadError("The board returned an invalid ask recheck cue.", reason="queue-scope")
         return {field: ask[field] for field in ("ticket", "kind", "request_id", "remind_on", "cue_key")}
 
     def event_still_selected(snapshot, offer):
-        if offer["kind"] not in ("feedback", "team_answer", "question_evidence", "decision_evidence"):
+        if offer["kind"] not in ("feedback", *timed_kinds):
             return True
         recheck = snapshot.get("ask_recheck")
         return isinstance(recheck, dict) and recheck.get("cue_key") == offer["cue_key"]
@@ -1038,6 +1039,9 @@ def raft_ask_recheck(offer, channel, message_id, can_wake, *, record_wake=None):
         url = f"{offer['board']}#event-{offer['request_id']}-log"
         title = (f"Feedback recheck due for {offer['ticket']}. Open {url}. {guidance} "
                  f"[Taskboard feedback {offer['cue_key']}]")
+    elif offer["kind"] in ("question_review", "decision_review"):
+        title = (f"Unanswered request review due for {offer['ticket']}. {guidance} "
+                 f"[Taskboard ask {offer['cue_key']}]")
     elif offer["kind"] in ("question_evidence", "decision_evidence"):
         title = (f"Linked request evidence changed for {offer['ticket']}. {guidance} "
                  f"[Taskboard ask {offer['cue_key']}]")

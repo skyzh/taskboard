@@ -251,6 +251,49 @@ class InboxWakeTest(service.BackendTestCase):
         self.assertEqual([item.key for item in items], [row["key"] for row in self.signed_head()["goal_candidates"]])
         self.assertIn("T-1 (Review), T-1 (Explore)", inbox_event_summary(items))
 
+    def test_unanswered_question_review_is_private_and_survives_a_ready_ticket(self):
+        ticket = self.add(self.avery)
+        first = "2030-04-01T20:00:00Z"
+        following = "2030-04-01T22:00:00Z"
+        send = {"id": ticket, "recipient": self.sam_id, "intent": "ask", "options": '["CSV","JSON"]',
+                "reason": "Private format question", "request_key": "choose-format", "review_at": first}
+        number = self.avery.invoke("raise-attention", send, write=True)["id"]
+        cue = f"question_review:{number}:{first}"
+        params = {"cue_key": cue, "evidence": "The export is still pending.", "at": following}
+        filters = {"timed_ask_rechecks": "true", "feedback_rechecks": "true"}
+
+        def batch(observed=()):
+            with closing(self.fixture.connect(write_existing=False)) as db, read(db):
+                members, *_ = select_batch_members(
+                    db, BOARD, self.avery_id, "T", first, observed=lambda kind, key: key in observed,
+                    allows_ready=lambda _: False, lane="quiet",
+                )
+                return [member.key for member in members]
+
+        self.assertFalse(any(item.key == cue for item in self.snapshot()))
+        with patch("tasks_core.timestamp", return_value=first):
+            self.assertEqual(self.avery.invoke("raise-attention", send, write=True)["id"], number)
+            for _ in range(2):
+                ranked = self.avery.invoke("my-next", filters)["ranked_items"]
+                self.assertEqual([item["recheck"]["cue_key"] for item in ranked if "recheck" in item], [cue])
+                self.assertTrue(any(item["kind"] == "ready" for item in ranked))
+                self.assertEqual(batch(), [cue])
+                self.assertEqual(batch([cue]), [])
+            self.assertEqual(self.blake.invoke("my-requested-asks", {"cue_key": cue})["items"], [])
+            self.fixture.action(self.blake.client, "review-request", params, status=404)
+            self.fixture.action(self.avery.client, "review-request", {**params, "at": first}, status=400)
+            self.avery.invoke("review-request", params, write=True)
+            self.fixture.action(self.avery.client, "review-request", params, status=404)
+            self.assertEqual(batch(), [])
+            request, = self.avery.invoke("my-requested-asks")["items"]
+            self.assertEqual(request["review_at"], following)
+            self.assertEqual(self.avery.invoke("task", {"id": ticket})["task"]["state"], "ready")
+        with patch("tasks_core.timestamp", return_value=following):
+            self.avery.invoke("cancel-attention", {"id": ticket, "request_id": number,
+                                                  "review_evidence": "The export was canceled."}, write=True)
+            self.assertEqual(self.avery.invoke("my-requested-asks")["items"], [])
+            self.assertEqual(self.avery.invoke("task", {"id": ticket})["task"]["state"], "ready")
+
     def test_batch_sends_due_ask_after_ready_start_when_no_ordinary_member_can_be_sent(self):
         source = self.add(self.avery)
         self.advance(self.avery, source, "park", review_after="2030-04-02")

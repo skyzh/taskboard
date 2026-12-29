@@ -67,9 +67,26 @@ authors' feedback private. Update a matching pending FYI when possible,
 avoid duplicates and verify the saved recipient and message. If you lack
 permission, give the authorized owner the follow-up to send.
 
+### Review an unanswered request
+
+When sending a Question with `raise-attention` or a Decision with `assign-human` or `redirect-decision`, use `--review-at` with a future UTC timestamp such as `2030-04-01T10:00:00Z` to choose when you will review it. Otherwise the board uses its Waiting review interval, or three hours when unset. The recipient can still defer their own Inbox item independently.
+
+When `./tasks --shared next` shows **Question review due** or **Decision review due**, check the current request, ticket Activity and related work. An answer may have arrived or another ticket may have removed the need for the request. Silence never grants approval.
+
+- If you still need an answer, copy the exact review key and give the evidence and next review time. Check the returned `cue_key` and `review_at`, then verify `review_at` in `./tasks --shared requested-asks`. The request and any matching wait stay open.
+- To correct wording, use `adjust-ask --prompt` with the current revision from `ask-capacity`. Check the updated request. If the review is due, also use `review-request` with your evidence and a new time.
+- If authorized to withdraw an obsolete request, verify its ID and record why. Use `cancel-attention TICKET REQUEST_ID --reason "evidence"` for a directed Question or `withdraw-decision TICKET "next step" --request-id EVENT_ID --reason "evidence"` for the exact Decision. The Question review evidence stays private to the requester. A project that requires a participant-visible withdrawal reason still requires the separate `withdrawal_reason` API field. Keep private details out of shared Activity.
+
+```sh
+./tasks --shared review-request "$cue_key" --evidence "The sample export passed but the owner still needs to choose a format." --at "$next_utc"
+./tasks --shared next
+```
+
+If the request changed, refresh the signed Inbox before acting again. A generic acknowledgment or deferral cannot complete these reviews.
+
 ### Acknowledge or defer a due ask recheck
 
-When someone answers a Team Ask or Team Question you sent, look for **Team Ask answered** in your signed Inbox. The App notification links to the answer in Activity. Check what can proceed, then acknowledge or defer that exact recheck. If you explicitly linked the ticket’s current wait to the request, the answer already returns it to Ready and you get one Ready notification instead. The one-hour reminder still applies to unanswered requests.
+When someone answers a Team Ask or Team Question you sent, look for **Team Ask answered** in your signed Inbox. The App notification links to the answer in Activity. Check what can proceed, then acknowledge or defer that exact recheck. If you explicitly linked the ticket’s current wait to the request, the answer already returns it to Ready and you get one Ready notification instead.
 
 When a Goal Decision is answered without an active run, the original asker can see **Goal decision answered** in the signed Inbox. Open the answer, check what can proceed and acknowledge the exact cue key below. This clears the reminder. The Goal stays parked and its schedule is unchanged. The ticket owner records any [follow-up to the answer](ADVANCED-SETTINGS.md#agent-done-evidence) separately.
 

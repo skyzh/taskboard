@@ -257,7 +257,8 @@ def ticket_schedule(payload, ticket_priority, edit, config):
 
 
 def correct_history(db, items):
-    for source, kind in (("attention", "request"), ("decision", "decision")):
+    for source, kind in (("attention", "request"), ("decision", "decision"),
+                         ("question_review", "request"), ("decision_review", "decision")):
         correct_prompts(db, kind, (row for row in items if row["kind"] == source), "request_id", "question")
 
 

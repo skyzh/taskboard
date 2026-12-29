@@ -204,6 +204,15 @@ class SharedConnectionTest(unittest.TestCase):
                         with self.assertRaisesRegex(RuntimeError, "Read the schedules in goal-outcome before retrying"):
                             board.invoke(action, params, write=True)
 
+    def test_review_receipt_confirms_the_exact_key_and_next_deadline(self):
+        key = "decision_review:42:2030-04-01T10:00:00Z"
+        at = "2030-04-01T11:00:00Z"
+        args = {"cue_key": key, "at": at, "evidence": "Waiting for a reply."}
+        result = {"cue_key": key, "review_at": at, "receipt": "Recorded"}
+        self.assertTrue(confirms_write(None, "review-request", args, result))
+        for field in result:
+            self.assertFalse(confirms_write(None, "review-request", args, {**result, field: ""}))
+
     def test_idle_goal_setup_requires_a_matching_explicit_criterion_receipt(self):
         board = SharedBoard("fixture")
         idle = {"review": {"local_time": "09:30", "time_zone": "UTC"}, "advance_owner": "agent",

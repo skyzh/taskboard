@@ -159,7 +159,7 @@ class FallbackTest(TestCase):
             self.assertEqual(rows(), watches)
             self.assertEqual(db.execute("SELECT title FROM tasks WHERE id=2").fetchone()[0], "During")
             self.assertEqual(db.execute("SELECT version_num FROM taskboard_schema_revision").fetchone()[0],
-                             "0026_summary_owner")
+                             "0027_requester_reviews")
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
         self.invoke()
         self.assertEqual(self.case.slots.selected(), 4397)

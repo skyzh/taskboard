@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 import tasks_activity_deletions as activity_deletions
 from taskboard_server import activity_candidates, blocker_report, goal_work, owner_progress
 import tasks_ask_policy as ask_policy
+from taskboard_server import request_reviews
 import tasks_capacity as capacity
 import tasks_core as ledger
 import tasks_decision_edits as decision_edits
@@ -2673,7 +2674,7 @@ class BoardQueries:
 
     def deleted_decision_activity(self, rows):
         return activity_deletions.deleted_ids(self.db, (
-            event_id for row in rows if row["kind"] == "decision"
+            event_id for row in rows if row["kind"] in ("decision", "decision_review")
             for event_id in (row["request_id"], row["answer_id"]) if event_id is not None
         ))
 
@@ -2732,7 +2733,7 @@ class BoardQueries:
                 "outcome": row["outcome"], "choice": row["choice"], "at": row["at"],
                 "source": f"#task-{projects.anchor(row)}?{parameter}={row['request_id']}",
             }
-            if row["kind"] == "decision" and row["request_id"] in deleted:
+            if row["kind"] in ("decision", "decision_review") and row["request_id"] in deleted:
                 item["question"] = ""
             context = json.loads(row["answer_context"]) if row["answer_context"] is not None else {}
             if version := versions.get(row["answer_id"]):
@@ -5279,8 +5280,9 @@ class BoardQueries:
 
     def requested_asks(self, requester, *, project, today, exact=None, due_only=False, all_due=False,
                        answer_projection=None, now=None, timed=True, feedback_rechecks=True, feedback_only=False):
-        current, current_bindings = self.current_visible_tasks(active_only=due_only)
-        visible, visible_bindings = self.project_visibility(active_only=due_only)
+        active = due_only or bool(exact and exact[0] in request_reviews.KINDS)
+        current, current_bindings = self.current_visible_tasks(active_only=active)
+        visible, visible_bindings = self.project_visibility(active_only=active)
         clock = reminder_clock(today, now)
         if exact:
             predicate = "asks.kind = ? AND asks.request_id = ? AND asks.remind_on = ?"
@@ -5408,8 +5410,38 @@ class BoardQueries:
                     JOIN visible_tasks task ON task.id = CAST(notice.column3 AS BIGINT)
                 """
                 recheck_args += tuple(value for change in changes for value in change)
+        reviews = tasks_storage.has_table(self.db, "requester_reviews")
+        # Reuse exact signed selection and delivery. A recipient reminder is not
+        # the requester's deadline. Team deadlines previously lived in JSON.
+        team_due = f"json_extract(original.question, '$.{TEAM_ASK_RECHECK_ON}')"
+        if reviews:
+            team_due = f"""CASE WHEN NOT EXISTS (
+                SELECT 1 FROM requester_reviews WHERE kind = 'attention' AND request_id = original.id
+            ) THEN {team_due} END"""
+        if reviews and ((due_only and timed) or (exact and exact[0] in request_reviews.KINDS)):
+            recheck_source += f"""
+                UNION ALL
+                SELECT 'question_review', original.id, task.id, task.project_prefix, task.project_number,
+                       original.reason, review.due_at, TRUE, NULL, NULL
+                FROM attention_requests AS original
+                JOIN requester_reviews AS review ON review.kind = 'attention' AND review.request_id = original.id
+                JOIN visible_tasks AS task ON task.id = original.task_id
+                WHERE original.sender = ? AND original.handled_at IS NULL AND original.canceled_at IS NULL
+                  AND (original.recipient <> '' OR ({team_ask_scope("original", "task.project_prefix")}))
+                UNION ALL
+                SELECT 'decision_review', original.id, task.id, task.project_prefix, task.project_number,
+                       original.note, review.due_at, TRUE, NULL, NULL
+                FROM events AS original
+                JOIN requester_reviews AS review ON review.kind = 'decision' AND review.request_id = original.id
+                JOIN visible_tasks AS task ON task.id = original.task_id
+                WHERE original.actor = ? AND EXISTS (
+                    SELECT 1 FROM current_tasks WHERE current_tasks.id = task.id
+                    AND current_tasks.state = 'human_review' AND current_tasks.event_id = original.id
+                )
+            """
+            recheck_args += (requester, requester)
         if feedback_only:
-            predicate += " AND asks.kind IN ('feedback', 'release', 'goal_answer', 'team_answer', 'question_evidence', 'decision_evidence')"
+            predicate += " AND asks.kind IN ('feedback', 'release', 'goal_answer', 'team_answer', 'question_evidence', 'decision_evidence', 'question_review', 'decision_review')"
         limit = 1 if exact or due_only else 100
         if due_only and all_due and not exact:
             limit = projects.MAX_ID
@@ -5438,7 +5470,7 @@ class BoardQueries:
                 UNION ALL
                 SELECT 'attention', original.id, task.id, task.project_prefix, task.project_number, original.reason,
                        CASE WHEN original.recipient = ''
-                            THEN json_extract(original.question, '$.{TEAM_ASK_RECHECK_ON}')
+                            THEN {team_due}
                             ELSE original.remind_on END,
                        original.handled_at IS NULL AND original.canceled_at IS NULL,
                        CASE WHEN original.handled_at IS NULL THEN NULL ELSE 'Handled' END, NULL
@@ -5478,7 +5510,7 @@ class BoardQueries:
                 choice = context.get("choice") or ", ".join(context.get("selected_choices", []))
                 if choice and choice != item["question"]:
                     item["question"] = f"{choice} · {item['question']}"
-            if row["kind"] == "decision" and row["request_id"] in deleted:
+            if row["kind"] in ("decision", "decision_review") and row["request_id"] in deleted:
                 item["question"] = ""
             if exact and cue_key:
                 deferral = self.db.execute(
@@ -5495,6 +5527,16 @@ class BoardQueries:
                 )
             result.append(item)
         capacity.correct_history(self.db, result)
+        if reviews and not due_only and not exact:
+            for kind in ("attention", "decision"):
+                by_id = {item["request_id"]: item for item in result if item["kind"] == kind}
+                if by_id:
+                    marks = ", ".join("?" for _ in by_id)
+                    for review in self.db.execute(
+                        f"SELECT request_id, due_at FROM requester_reviews WHERE kind = ? AND request_id IN ({marks})",
+                        (kind, *by_id),
+                    ):
+                        by_id[review["request_id"]]["review_at"] = review["due_at"]
         return result
 
     def open_notification_count(self, recipient, *, today, project=None, exclude_project=None):

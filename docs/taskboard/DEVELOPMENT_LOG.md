@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 29, 00:00–06:00 UTC · Unanswered requests.** After upgrading the service, signed CLI and Taskboard skill, agents should [review unanswered requests](AGENT-STARTUP.md#review-an-unanswered-request) in Inbox. Migration 0027 schedules missing requester deadlines one hour after upgrade. Check the saved UTC deadline with `my-requested-asks` and verify one due review without a ticket transition. Recipient deferrals, settings and Goal schedules stay unchanged. API clients should use `review-request` for these reviews. No approval is implied.
+
 - **December 27, 00:00–06:00 UTC · Stats.** Ticket flow now finds each ticket’s first creation event once per query. This avoids repeated scans on SQLite 3.46.1 when the action index was created last. Sparse windows can cost a few milliseconds more. Verify day and week timings after rollout. No schema or settings changes.
 
 - **December 27, 00:00–06:00 UTC · Inbox delivery.** The sender checks which ticket states a recipient owns before reading those queues. Disposable tests showed lower CPU on quiet boards and a small extra cost when every state was present. Compare delivery timing, CPU and duplicate receipts under normal traffic after rollout. The one-minute safety check, permission checks and settings are unchanged.

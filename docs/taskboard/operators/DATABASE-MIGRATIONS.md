@@ -519,9 +519,29 @@ on a closed copy with a verified backup.
    fallback. A reader that predates 0022 support cannot open it. If either
    index fails validation, stop and preserve the ledger for recovery.
 
+### Requester review deadlines
+
+Fresh ledgers use `0027_requester_reviews`. Existing 0026 ledgers retain
+their revision until an explicit upgrade. Stop writers and confirm both
+serving and fallback readers support 0027. Run the operator upgrade once
+from 0026, then verify the recorded revision with the schema check.
+
+The migration assigns open Questions and current Decisions without a
+requester deadline the same UTC instant one hour after migration time.
+It preserves existing requester deadlines, including team reminders.
+Recipient deferrals remain independent. Importing an older snapshot into
+a fresh PostgreSQL ledger applies the same rule at import time.
+
+Compare pending request IDs and deadlines before and after the upgrade.
+At the deadline, verify that each pending request appears once in its
+sender’s signed Inbox. The ticket and any approval requirement remain
+unchanged. Restarting or rerunning the upgrade must keep the deadlines.
+A failed upgrade rolls back to 0026. After commit, use a compatible
+fallback reader or follow the coordinated restore procedure.
+
 ### Summary owner lookup
 
-Fresh ledgers install `0026_summary_owner`. Existing 0025 ledgers keep their
+Revision `0026_summary_owner` adds a Summary lookup. Existing 0025 ledgers keep their
 revision on startup. An explicit upgrade from 0025 adds one SQLite partial
 index on task IDs for occurrence and completion logs. PostgreSQL advances
 the receipt without adding an index. Keyed ticket creation works on both

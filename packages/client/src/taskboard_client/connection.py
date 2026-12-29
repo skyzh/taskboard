@@ -317,6 +317,11 @@ def confirms_write(board, action, params, response):
             and isinstance(response.get("changed"), bool)
             and _confirms_goal_work_ticket(board, params.get("ticket"), response.get("ticket"))
         )
+    if action == "review-request":
+        params = params or {}
+        return (bool(params.get("cue_key")) and response.get("cue_key") == params["cue_key"]
+                and bool(params.get("at")) and response.get("review_at") == params["at"]
+                and isinstance(response.get("receipt"), str) and bool(response["receipt"].strip()))
     if action in {"acknowledge-ask-recheck", "defer-ask-recheck"}:
         params = params or {}
         if response.get("cue_key") != params.get("cue_key"):
@@ -570,7 +575,7 @@ class SharedBoard:
     def raise_attention(self, ticket, reason, *, recipient=None, request_key=None, unblocks=None, intent=None, options=None,
                         url=None, label=None, force_text=False, selection_mode=None, force=False, force_reason=None,
                         priority=None, force_text_reason=None, audience=None, tags=None,
-                        effort=None, needed_by=None, time_zone=None, check_evidence=False):
+                        effort=None, needed_by=None, time_zone=None, check_evidence=False, review_at=None):
         params = {"id": ticket, "reason": reason, "request_key": request_key if request_key is not None else str(uuid4())}
         if check_evidence:
             params["check_evidence"] = True
@@ -582,7 +587,7 @@ class SharedBoard:
             field = "recipient" if is_stable_person_id(recipient, "human") else "recipient_name"
             params[field] = recipient
         params.update({key: value for key, value in {
-            "unblocks": unblocks, "intent": intent, "url": url, "label": label,
+            "unblocks": unblocks, "intent": intent, "url": url, "label": label, "review_at": review_at,
             "effort": effort, "needed_by": needed_by, "time_zone": time_zone,
         }.items() if value is not None})
         if options is not None:

@@ -29,6 +29,7 @@ class RetainedStartupTest(unittest.TestCase):
         client, _ = board.login(app, "Avery")
         board.action(client, "create-task", dict(title="Sample", step="Inspect"))
         with closing(sqlite3.connect(board.database)) as db, db:
+            db.execute("DROP TABLE requester_reviews")
             db.execute("DROP INDEX events_summary_owner")
             db.execute("DROP TABLE ticket_create_receipts")
             db.execute("UPDATE taskboard_schema_revision SET version_num='0024_request_tags'")

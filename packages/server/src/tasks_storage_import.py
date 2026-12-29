@@ -8,11 +8,11 @@ from sqlalchemy.pool import NullPool
 
 from taskboard_server import external_agents, github_wait_watcher, goal_work, personal_agents, storage_schema, wake_reports
 from taskboard_server.migrate import (
-    check_project_number, check_relationship_pair, REFERENCE_REVISIONS, AUDIT_REVISIONS, RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, SQLITE_RELEASE_LOOKUP,
+    check_project_number, check_relationship_pair, REFERENCE_REVISIONS, AUDIT_REVISIONS, RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS, SQLITE_RELEASE_LOOKUP,
     SQLITE_WAKE_AUDIT, SQLITE_REFERENCE_CONFLICT, SQLITE_REFERENCE_LOOKUP,
     missing_wake_subscriptions, require_goal_watch_columns, watch_index_missing, goal_receipt_layout, missing_ledger_indexes, missing_cues, missing_handoffs, missing_interval_history, missing_postboards, missing_review_imports, IMPORT_REVISIONS, SOURCE_AND_LINK_REVISIONS, RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI, require_source_and_link_tables,
 )
-from taskboard_server.migrations import reminder_layout, assignee_watches, attachment_storage, checklist, decision_reminders, field_receipts, fyi_history, goal_idle_offers, goal_review_times, notification_preferences, owner_grants, presence_storage, reference_storage, rollout_storage, source_storage, summary_owner, ticket_receipts, ticket_watches, worker_runs
+from taskboard_server.migrations import reminder_layout, assignee_watches, attachment_storage, checklist, decision_reminders, field_receipts, fyi_history, goal_idle_offers, goal_review_times, notification_preferences, owner_grants, presence_storage, reference_storage, rollout_storage, source_storage, requester_reviews, summary_owner, ticket_receipts, ticket_watches, worker_runs
 from taskboard_server.migrations.task_tags import require_sqlite_tags
 from taskboard_server.migrations.project_maintenance import require_sqlite_maintenance
 from taskboard_server.migrations.milestones import require_sqlite_milestones
@@ -51,7 +51,7 @@ TABLES = (
     "provider_collection_cursors", "provider_collection_attempts",
     "github_webhook_deliveries", "github_webhook_refresh",
     "intake_errors", "attention_requests", "attention_fyi_revisions", "attention_wait_links", "ticket_rollouts",
-    "decision_reminders",
+    "decision_reminders", "requester_reviews",
     "ask_recheck_acknowledgments", "ask_recheck_deferrals", "notification_preferences", "notification_log",
     "watched_fyi_preferences", "watched_fyi_receipts", "watched_notification_deferrals",
     "wake_subscriptions", "agent_delivery_enrollments", "wake_log", "goal_idle_offers", "goal_wake_receipts",
@@ -210,21 +210,23 @@ def import_snapshot(path, dsn):
         release_index = source.execute(
             "SELECT sql FROM sqlite_schema WHERE type='index' AND name='release_tasks_by_task' COLLATE NOCASE"
         ).fetchone()
-        if release_index or (receipt and receipt[0] in (RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER)):
+        if release_index or (receipt and receipt[0] in (RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS)):
             if not release_index or " ".join(release_index[0].split()) != SQLITE_RELEASE_LOOKUP:
                 raise ValueError("Missing or invalid release_tasks_by_task index in snapshot.")
-        if receipt and receipt[0] == SUMMARY_OWNER:
+        if receipt and receipt[0] in (SUMMARY_OWNER, REQUESTER_REVIEWS):
             summary_owner.require(connection)
-        if receipt and receipt[0] in (TICKET_CREATES, SUMMARY_OWNER) and "ticket_create_receipts" not in tables:
+        if (receipt and receipt[0] == REQUESTER_REVIEWS) or requester_reviews.TABLE in tables:
+            requester_reviews.require(connection)
+        if receipt and receipt[0] in (TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS) and "ticket_create_receipts" not in tables:
             raise ValueError("Missing ticket_create_receipts. Restore a verified backup before import.")
         if "ticket_create_receipts" in tables:
             ticket_receipts.require_sqlite(source)
-        if receipt and receipt[0] in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER):
+        if receipt and receipt[0] in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS):
             for table in ("attention_requests", "attention_fyi_revisions"):
                 columns = source.execute(f"PRAGMA table_info({table})")
                 if not any(row[1:5] == ("tags", "TEXT", 1, "'[]'") for row in columns):
                     raise ValueError(f"Invalid {table}.tags in snapshot.")
-        fyi_history.missing(connection, tagged_required=bool(receipt and receipt[0] in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER)),
+        fyi_history.missing(connection, tagged_required=bool(receipt and receipt[0] in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS)),
                             exhaustive=True)
         if wake_audit:
             index = source.execute(
@@ -250,7 +252,7 @@ def import_snapshot(path, dsn):
         settings = dict(source.execute("SELECT key, value FROM board_settings"))
         if settings.get("marketplace_server_id"):
             raise ValueError("Marketplace ledgers are outside this PostgreSQL import.")
-        if receipt and receipt[0] == SUMMARY_OWNER:
+        if receipt and receipt[0] in (SUMMARY_OWNER, REQUESTER_REVIEWS):
             require_project_registry(source, settings)
         revisions = AUDIT_REVISIONS if wake_audit else REFERENCE_REVISIONS if lookup else ()
         counts = None
@@ -306,6 +308,8 @@ def copy_snapshot(source, tables, settings, revisions, connection):
     for table in TABLES:
         if table in tables:
             counts[table] = copy_table(source, destination, table)
+    if requester_reviews.TABLE not in tables and destination.has_table(requester_reviews.TABLE):
+        requester_reviews.backfill(connection, postgres=True)
     projects.ensure_schema(destination, seed_legacy=False, versioned=True)
     for table, column in IDENTITIES.items():
         reset_identity(destination, table, column)

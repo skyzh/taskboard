@@ -1,0 +1,155 @@
+"""Populated requester review upgrades on both supported databases."""
+
+from contextlib import closing
+from datetime import datetime, timezone
+from unittest.mock import patch
+
+import test_tasks_service as fixture
+from taskboard_server import migrate
+from taskboard_server.migrations import requester_reviews
+from tasks_queries import BoardQueries
+from tasks_storage import SCHEMA_REVISION_TABLE, has_table, write
+
+
+class RequesterReviewMigrationTest(fixture.BackendTestCase):
+    def setUp(self):
+        self.board = fixture.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        self.board.setUp()
+        self.addCleanup(self.board.doCleanups)
+        self.restart()
+        self.engine = (migrate.postgres_engine(self.board.postgres_dsn) if self.postgres_dsn
+                       else migrate.sqlite_engine(self.board.database))
+        self.addCleanup(self.engine.dispose)
+
+    def restart(self, **options):
+        self.board.provider = fixture.FixtureRaft()
+        return self.board.app(portal_reader=True, **options)
+
+    def test_legacy_requests_receive_one_shared_deadline_once(self):
+        with closing(self.board.connect()) as db, write(db):
+            db.execute("DROP TABLE requester_reviews")
+            db.execute(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = ?", (migrate.SUMMARY_OWNER,))
+            for number in range(1, 5):
+                db.execute("INSERT INTO tasks (id, title, dri, brief) VALUES (?, 'Review', 'Avery', '')", (number,))
+            db.execute("UPDATE tasks SET project_number = id")
+            for number, task, action, state, context in (
+                (1, 1, 'assign-human', 'human_review', '{}'),
+                (2, 1, 'log', 'human_review', '{}'),
+                (3, 2, 'assign-human', 'human_review', '{}'),
+                (4, 2, 'decide', 'ready', '{"request_event_id":3}'),
+                (5, 3, 'assign-human', 'human_review', '{"human_wait":true}'),
+                (6, 4, 'assign-human', 'human_review', '{}'),
+                (7, 4, 'redirect-decision', 'human_review', '{}'),
+            ):
+                db.execute("""INSERT INTO events (id, task_id, action, actor, at, state, note, links, context)
+                              VALUES (?, ?, ?, 'Avery', '2030-04-01T00:00:00Z', ?, '', '[]', ?)""",
+                           (number, task, action, state, context))
+            db.execute("INSERT INTO decision_reminders VALUES (1, '2030-04-12')")
+            for number, recipient, intent, question in (
+                (1, 'Sam', 'ask', '{}'), (2, 'Sam', None, '{}'), (3, 'Sam', 'fyi', None),
+                (4, 'Sam', 'ask', '{}'), (5, 'Sam', 'ask', '{}'),
+                (6, '', None, '{"sender_recheck_on":"2030-04-17T00:00:00Z"}'),
+            ):
+                db.execute("""INSERT INTO attention_requests
+                           (id, task_id, sender, recipient, reason, links, raised_at, intent, question, remind_on)
+                           VALUES (?, 1, 'Avery', ?, 'Review', '[]', '2030-04-01T00:00:00Z', ?, ?, '2030-04-12')""",
+                           (number, recipient, intent, question))
+            db.execute("UPDATE attention_requests SET handled_at='2030-04-01T00:05:00Z', answer='yes' WHERE id=4")
+            db.execute("UPDATE attention_requests SET canceled_at='2030-04-01T00:06:00Z' WHERE id=5")
+
+        def preserved():
+            with closing(self.board.connect()) as db:
+                return [[tuple(row) for row in db.execute(f"SELECT * FROM {table} ORDER BY 1")]
+                        for table in ("tasks", "events", "attention_requests", "decision_reminders", "board_settings")]
+
+        self.restart()
+        self.restart(schema_startup="validate-only")
+        before = preserved()
+        with self.assertRaisesRegex(RuntimeError, "abort after deadlines"):
+            with migrate.migration(self.engine, apply=True, explicit_upgrade=True) as (connection, report):
+                self.assertEqual(report["applied_revision"], migrate.REQUESTER_REVIEWS)
+                self.assertEqual(connection.exec_driver_sql("SELECT COUNT(*) FROM requester_reviews").scalar(), 5)
+                raise RuntimeError("abort after deadlines")
+        with closing(self.board.connect()) as db:
+            self.assertFalse(has_table(db, "requester_reviews"))
+        self.assertEqual(migrate.migrate(self.engine)["recorded_revision"], migrate.SUMMARY_OWNER)
+        self.assertEqual(before, preserved())
+        with patch.object(requester_reviews, "datetime") as clock:
+            clock.now.return_value = datetime(2030, 4, 1, 23, 45, tzinfo=timezone.utc)
+            self.assertEqual(self.restart(schema_operation="upgrade")["applied_revision"], migrate.REQUESTER_REVIEWS)
+            self.restart(schema_operation="upgrade")
+            self.restart()
+            clock.now.assert_called_once_with(timezone.utc)
+        self.assertEqual(before, preserved())
+        with closing(self.board.connect()) as db:
+            self.assertEqual({(kind, key): due for kind, key, due in db.execute(
+                "SELECT kind, request_id, due_at FROM requester_reviews"
+            )}, {
+                ("attention", 1): "2030-04-02T00:45:00Z", ("attention", 2): "2030-04-02T00:45:00Z",
+                ("attention", 6): "2030-04-17T00:00:00Z", ("decision", 1): "2030-04-02T00:45:00Z",
+                ("decision", 7): "2030-04-02T00:45:00Z",
+            })
+
+            board = BoardQueries(db, "https://example.test/tasks")
+
+            def cues(at):
+                return [item["cue_key"] for item in board.requested_asks(
+                    "Avery", project="T", today="2030-04-01", now=at, due_only=True, all_due=True,
+                )]
+
+            self.assertEqual(cues("2030-04-02T00:44:59Z"), [])
+            due = cues("2030-04-02T00:45:00Z")
+            self.assertCountEqual(due, [
+                f"{kind}:{key}:2030-04-02T00:45:00Z"
+                for kind, key in (("question_review", 1), ("question_review", 2),
+                                  ("decision_review", 1), ("decision_review", 7))
+            ])
+            self.assertEqual(cues("2030-04-02T01:45:00Z"), due)
+
+    def test_existing_deadline_preserved_and_missing_current_table_rejected(self):
+        with closing(self.board.connect()) as db, write(db):
+            db.execute(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = ?", (migrate.SUMMARY_OWNER,))
+            db.execute("INSERT INTO tasks (id, title, dri, brief) VALUES (1, 'Review', 'Avery', '')")
+            db.execute("""INSERT INTO attention_requests
+                       (id, task_id, sender, recipient, reason, links, raised_at, intent)
+                       VALUES (1, 1, 'Avery', 'Sam', 'Open', '[]', '2030-04-01T00:00:00Z', 'ask')""")
+            db.execute("INSERT INTO requester_reviews VALUES ('attention', 1, '2030-04-03T22:00:00Z', 'Reason')")
+        self.restart(schema_operation="upgrade")
+        with closing(self.board.connect()) as db, write(db):
+            self.assertEqual(tuple(db.execute("SELECT due_at, evidence FROM requester_reviews").fetchone()),
+                             ("2030-04-03T22:00:00Z", "Reason"))
+            db.execute("DROP TABLE requester_reviews")
+        for mode in ("validate-only", "auto"):
+            with self.assertRaisesRegex(ValueError, "requester_reviews"):
+                self.restart(schema_startup=mode)
+
+    def test_import_preserves_deadlines_or_backfills_legacy_snapshot(self):
+        if not self.postgres_dsn:
+            self.skipTest("Import requires a PostgreSQL destination.")
+        from tasks_storage_import import import_snapshot
+
+        for legacy in (False, True):
+            source = fixture.TasksServiceTest()
+            source.setUp()
+            self.addCleanup(source.doCleanups)
+            source.app()
+            target = fixture.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+            target.setUp()
+            self.addCleanup(target.doCleanups)
+            with closing(source.connect()) as db, write(db):
+                db.execute("""INSERT INTO tasks (id, title, dri, brief, project_number)
+                              VALUES (1, 'Review', 'Avery', '', 1)""")
+                db.execute("""INSERT INTO attention_requests
+                           (id, task_id, sender, recipient, reason, links, raised_at, intent)
+                           VALUES (1, 1, 'Avery', 'Sam', 'Open', '[]', '2030-04-01T00:00:00Z', 'ask')""")
+                if legacy:
+                    db.execute("DROP TABLE requester_reviews")
+                    db.execute(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = ?", (migrate.SUMMARY_OWNER,))
+                else:
+                    db.execute("INSERT INTO requester_reviews VALUES ('attention', 1, '2030-04-09T02:00:00Z', 'Keep')")
+            with patch.object(requester_reviews, "datetime") as clock:
+                clock.now.return_value = datetime(2030, 4, 1, 23, 45, tzinfo=timezone.utc)
+                import_snapshot(source.database, target.postgres_dsn)
+            with closing(target.connect()) as db:
+                rows = [tuple(row) for row in db.execute("SELECT due_at, evidence FROM requester_reviews")]
+                self.assertEqual(rows, [("2030-04-02T00:45:00Z", None) if legacy else ("2030-04-09T02:00:00Z", "Keep")])

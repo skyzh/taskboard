@@ -145,6 +145,20 @@ def _signals(db, now, agents=None, task_cache=None):
             owners[owner].append(tuple(row))
             deadline(owner, remind)
 
+    if has_table(db, "requester_reviews"):
+        for row in db.execute(f"""
+            SELECT q.sender, r.kind, r.request_id, r.due_at FROM requester_reviews r
+            JOIN attention_requests q ON q.id = r.request_id AND r.kind = 'attention'
+            WHERE q.handled_at IS NULL AND q.canceled_at IS NULL
+            UNION ALL
+            SELECT e.actor, r.kind, r.request_id, r.due_at FROM requester_reviews r
+            JOIN events e ON e.id = r.request_id AND r.kind = 'decision'
+            WHERE NOT EXISTS (SELECT 1 FROM events WHERE task_id = e.task_id AND id > e.id AND {CURRENT_STATE_EVENT})
+            ORDER BY 1, 2, 3
+        """):
+            owners[row[0]].append(tuple(row))
+            deadline(row[0], row[-1])
+
     for query in (
         "SELECT owner, task_id, kind, until_at FROM cue_pauses ORDER BY owner, task_id, kind",
         "SELECT requester, cue_key, deferred_until FROM ask_recheck_deferrals ORDER BY requester, cue_key",
