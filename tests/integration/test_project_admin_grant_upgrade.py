@@ -64,6 +64,10 @@ class ProjectAdminGrantUpgradeTest(fixtures.BackendTestCase):
         with closing(board.connect()) as db:
             self.assertEqual(db.execute("SELECT version_num FROM taskboard_schema_revision").fetchone()[0],
                              "0027_requester_reviews")
+        board.app(schema_operation="upgrade")
+        with closing(board.connect()) as db:
+            self.assertEqual(db.execute("SELECT version_num FROM taskboard_schema_revision").fetchone()[0],
+                             "0028_drop_create_receipts")
         board.app(schema_startup="validate-only")
         self.assertEqual(self.grants(board), [principal])
 

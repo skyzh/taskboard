@@ -97,7 +97,7 @@ import tasks_wake_subscriptions as wake_subscriptions
 import watches
 import workers
 import tasks_activity_deletions as activity_deletions
-from taskboard_server import owner_progress, reporting, ticket_creates
+from taskboard_server import owner_progress, reporting
 import tasks_historical_activity as historical_activity
 import tasks_storage
 import tasks_workflow_settings as workflow_settings
@@ -256,7 +256,7 @@ def marketplace_marker(db):
 
 
 def prepare(database, url, server_id, *, marketplace=False, member_schema=None, history=None, oidc_issuer=None, initial_project=None,
-            require_initial=False, legacy_preview=False, timing=None, finish=None, verify=None, explicit_upgrade=False,
+            require_initial=False, legacy_preview=False, timing=None, finish=None, verify=None, explicit_upgrade=False, app_from=None, automatic=False,
             attachments=False, push_enabled=False):
     if marketplace and database.exists():
         with closing(sqlite3.connect(database.as_uri() + "?mode=ro&immutable=1", uri=True)) as existing:
@@ -283,7 +283,7 @@ def prepare(database, url, server_id, *, marketplace=False, member_schema=None, 
     return prepare_and_upgrade(sqlite_engine(database, initialize=not strict), partial(
         prepare_ledger, url=url, server_id=server_id, marketplace=marketplace, oidc_issuer=oidc_issuer,
         initial_project=initial_project, require_initial=require_initial, legacy_preview=legacy_preview, timing=timing,
-    ), member_schema=member_schema, history=history, timing=timing, finish=finish_sqlite, verify=verify, explicit_upgrade=explicit_upgrade, attachments=attachments, push_enabled=push_enabled)
+    ), member_schema=member_schema, history=history, timing=timing, finish=finish_sqlite, verify=verify, explicit_upgrade=explicit_upgrade, app_from=app_from, automatic=automatic, attachments=attachments, push_enabled=push_enabled)
 
 
 def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, initial_project=None,
@@ -341,7 +341,7 @@ def prepare_ledger(db, url, server_id, *, marketplace=False, oidc_issuer=None, i
 
 
 def prepare_postgres(dsn, url, server_id, *, member_schema=None, history=None, oidc_issuer=None, initial_project=None,
-                     require_initial=False, finish=None, verify=None, snapshot_import=False, fixed_server_import=False, explicit_upgrade=False,
+                     require_initial=False, finish=None, verify=None, snapshot_import=False, fixed_server_import=False, explicit_upgrade=False, app_from=None, automatic=False,
                      attachments=False, push_enabled=False):
     def finish_postgres(connection):
         db = tasks_storage.Postgres(connection=connection)
@@ -354,7 +354,7 @@ def prepare_postgres(dsn, url, server_id, *, member_schema=None, history=None, o
         prepare_postgres_ledger, url=url, server_id=server_id, oidc_issuer=oidc_issuer,
         initial_project=initial_project, require_initial=require_initial,
     ), finish=finish_postgres, member_schema=member_schema, history=history, verify=verify, snapshot_import=snapshot_import, fixed_server_import=fixed_server_import,
-       explicit_upgrade=explicit_upgrade,
+       explicit_upgrade=explicit_upgrade, app_from=app_from, automatic=automatic,
        attachments=attachments, push_enabled=push_enabled)
 
 
@@ -581,7 +581,7 @@ def create_app(
     branding=None,
     source_icon_rules=None,
     schema_startup=None,
-    schema_operation=None,
+    schema_operation=None, app_from=None,
     validate_retained=False, retained_policy=None,
 ):
     """Configure the board with Raft, OIDC, or one deployment-provided login adapter."""
@@ -1002,6 +1002,11 @@ def create_app(
             public_url=base + "/", server_id=raft_config["server_id"], issuer=issuer,
         )
 
+    require_current = (schema_operation is None and not local_readonly and not marketplace
+                       and os.environ.get("TASKS_REQUIRE_CURRENT_SCHEMA") == "1")
+    if require_current and validate_retained:
+        raise ValueError("A managed app upgrade cannot use a retained schema.")
+
     def prepare_board(dsn):
         server = raft_config["server_id"] if raft_config else None
         bindings = {"history": notification_guard, "public_url": base + "/", "server_id": server, "issuer": issuer}
@@ -1011,6 +1016,13 @@ def create_app(
 
         if validate_retained:
             return validate_retained_board()
+        if require_current:
+            from taskboard_server.migrate import application_head
+
+            report = startup_schema.validate(path, dsn, reference_schema, **bindings)
+            if report["recorded_revision"] != application_head():
+                raise ValueError("Complete the application upgrade before starting workers.")
+            return report
         if schema_operation == "check-upgrade":
             # Explicit upgrade can extend verified checklist and worker layouts. Normal
             # check, serving and post-upgrade validation still require the full layout.
@@ -1018,6 +1030,7 @@ def create_app(
         if schema_operation == "check" or (schema_operation is None and schema_startup == "validate-only"):
             return startup_schema.validate(path, dsn, reference_schema, exhaustive=schema_operation == "check", **bindings)
 
+        automatic = schema_operation is None and not (local_readonly or marketplace)
         required = startup_schema.reference_columns(reference_schema) if schema_operation == "upgrade" else None
 
         def verify_upgrade(connection):
@@ -1028,13 +1041,13 @@ def create_app(
         if dsn:
             return prepare_postgres(dsn, base + "/", server, member_schema=kh.schema(), history=notification_guard, oidc_issuer=issuer, initial_project=initial_project,
                                     require_initial=True, finish=prepare_optional_features, verify=verify, attachments=attachment_storage is not None,
-                                    push_enabled=browser_push_config is not None, explicit_upgrade=schema_operation == "upgrade")
+                                    push_enabled=browser_push_config is not None, explicit_upgrade=schema_operation == "upgrade", app_from=app_from, automatic=automatic)
         timing = SQLiteStartupTiming() if not local_readonly and schema_operation is None else None
         with timing.report(app.logger) if timing is not None else nullcontext():
             return prepare(path, base + "/", server, member_schema=kh.schema(), history=notification_guard, oidc_issuer=issuer, initial_project=initial_project,
                            require_initial=not local_readonly, legacy_preview=local_readonly, timing=timing,
                            finish=prepare_optional_features, verify=verify, attachments=attachment_storage is not None,
-                           push_enabled=browser_push_config is not None, explicit_upgrade=schema_operation == "upgrade")
+                           push_enabled=browser_push_config is not None, explicit_upgrade=schema_operation == "upgrade", app_from=app_from, automatic=automatic)
 
     if validate_retained:
         retained_guard.require(raft is not None, "session profile")
@@ -1048,13 +1061,19 @@ def create_app(
 
         app.extensions["retained_policy_check"] = check_worker
 
+    if require_current:
+        app.extensions["current_schema_check"] = lambda: prepare_board(postgres_dsn)
+
     push_sign_in = member_mode == "oidc" or (uses_raft_auth and raft_config.get("server_id"))
     if browser_push_config is not None and (local_readonly or marketplace or not push_sign_in):
         raise ValueError("Browser push requires a single shared board with OpenID Connect or fixed-server Raft sign-in.")
     if schema_operation is not None:
         return prepare_board(postgres_dsn)
     if postgres_runtime is not None:
-        postgres_runtime.initialize(prepare_board, app.logger)
+        if require_current:
+            postgres_runtime.attempt(prepare_board)
+        else:
+            postgres_runtime.initialize(prepare_board, app.logger)
     elif not marketplace and not local_readonly:
         prepare_board(postgres_dsn)
 
@@ -2845,8 +2864,6 @@ def create_app(
             if project is None:
                 return
             require_visible_project(connection, project)
-            if command == "add" and "request_key" in data and not project_writer_in_scope(actor, project):
-                raise RequestError("You do not have permission to create tickets in this project.", 403)
             if command == "add" and (data.get("origin") is not None or actor["kind"] == "agent"):
                 field = next((item for item in ticket_fields.definitions(connection, project)
                               if item["key"] == "origin" and item["kind"] == "choice"), None)
@@ -3075,11 +3092,6 @@ def create_app(
 
             args.can_reassign = can_reassign
         links = one_link(data)
-        if command == "add" and "request_key" in data:
-            key = ask_request_key(data)
-            if not key:
-                raise RequestError("Provide a request key or omit it.")
-            args.create_intent = ticket_creates.Intent.from_request(key, args, data, links)
         if any(field in data for field in ledger.REVIEW_FIELDS):
             if command != "assign-human" or not direct_ask:
                 raise RequestError("Use review rationale only when sending a Decision.")
@@ -6072,7 +6084,7 @@ def create_app(
     @app.post("/api/v1/tasks")
     def create_browser_ticket():
         actor = current_actor(write=True, required=True)
-        data = json_body({"project", "title", "brief", "step", "origin", "origin_ticket", "request_key"}, writing=True)
+        data = json_body({"project", "title", "brief", "step", "origin", "origin_ticket"}, writing=True)
         if not project_writer_in_scope(actor, project_filter(data, use_default=True)):
             raise RequestError("You do not have permission to create tickets in this project.", 403)
         return create_owned_ticket(actor, data)
@@ -13441,7 +13453,7 @@ def create_app(
 
 
 def serve(database, host, port, *, local_readonly, portal_reader=False, websocket_revisions=False,
-          marketplace_root=None, postgres_dsn=None, server_config=None, schema_operation=None, validate_retained=False, retained_policy=None):
+          marketplace_root=None, postgres_dsn=None, server_config=None, schema_operation=None, app_from=None, validate_retained=False, retained_policy=None):
     from waitress import serve as run_wsgi
     from taskboard_server import installer_witness
     from tasks_github import service_settings as github_settings
@@ -13612,7 +13624,7 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
             watcher_measurement_ticket=(os.environ.get("TASKS_WATCHER_MEASUREMENT_TICKET") or None)
             if not marketplace else None,
             schema_startup=schema_startup,
-            schema_operation=schema_operation, validate_retained=validate_retained, retained_policy=retained_policy,
+            schema_operation=schema_operation, app_from=app_from, validate_retained=validate_retained, retained_policy=retained_policy,
         )
         if local_readonly:
             shutdown.callback(app.extensions["local_preview"].cleanup)
@@ -13624,7 +13636,8 @@ def serve(database, host, port, *, local_readonly, portal_reader=False, websocke
         if websocket_revisions:
             serve_revision_socket(
                 app, listener, witness=witness, runtime_stage_probe=stage_probe, jobs=jobs,
-                check_policy=app.extensions["retained_policy_check"] if validate_retained else None,
+                check_policy=(app.extensions["retained_policy_check"] if validate_retained
+                              else app.extensions.get("current_schema_check")),
             )
         else:
             if jobs:

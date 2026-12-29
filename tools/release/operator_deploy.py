@@ -21,7 +21,7 @@ from notification_worker import checked_worker, exec_notification_worker, schedu
 from publish_receipt import publish_outcome, release_event, signed_in_service
 from queue_provenance import GIT_COMMIT, ticket_number
 from release_plan import (
-    check_activation, attended_event, MountedCheckFailed, ReleaseLayout, ReleaseRejected, file_hash, release_lock, release_locked, run_release, verify_manifest,
+    schema_hold, committed_schema, check_activation, attended_event, MountedCheckFailed, ReleaseLayout, ReleaseRejected, file_hash, release_lock, release_locked, run_release, verify_manifest,
 )
 from release_slots import ReleaseSlots
 from stage_transfer import extract_transfer
@@ -192,6 +192,15 @@ def require_reconciled_attended_launches(receipt):
             raise attended_recovery_required(result.with_suffix(".activation"))
 
 
+def check_schema_receipt(layout, receipt):
+    if schema_hold(layout).exists():
+        raise ValueError("Reconcile the pending migration before receipt reuse.")
+    if "upgrade" in receipt:
+        plan = receipt["upgrade"]
+        if committed_schema(layout.database) != (plan["identity"], plan["target"]):
+            raise ValueError("The current ledger no longer matches the migration receipt.")
+
+
 def read_main_state(config, layout, commit, *, attempt=None):
     receipt = checked_main_receipt(config, commit, attempt)
     queue = receipt.parent.parent
@@ -200,6 +209,7 @@ def read_main_state(config, layout, commit, *, attempt=None):
         original = retry_origin(config, commit) if attempt is not None else None
         if receipt.is_file():
             outcome = json.loads(receipt.read_text(encoding="utf-8"))
+            check_schema_receipt(layout, outcome)
             require_reconciled_attended_receipt(receipt, outcome)
         else:
             require_reconciled_attended_launches(receipt)
@@ -235,6 +245,7 @@ def receive_checked_main(config, layout, commit, candidate, base, source, verify
                 result = json.loads(receipt.read_text(encoding="utf-8"))
                 if (result["commit"], result["candidate"], result["base"]) != (commit, candidate, base):
                     raise ReleaseRejected("The stored result belongs to different release inputs.")
+                check_schema_receipt(layout, result)
                 require_reconciled_attended_receipt(receipt, result)
                 return result
             require_reconciled_attended_launches(receipt)
@@ -279,7 +290,9 @@ def receive_checked_main(config, layout, commit, candidate, base, source, verify
                     result = run_release(layout, artifact, job, restart, healthy, journal,
                                          require_review=False, slots=slots, preflight=preflight)
             except ReleaseRejected as error:
-                if saved:
+                # The first attempt can create migration intent inside release_locked.
+                # A rejection receipt would hide that journal on every subsequent retry.
+                if saved or (journal.is_file() and "upgrade" in json.loads(journal.read_text(encoding="utf-8"))):
                     raise
                 result = {"ticket": ticket, "candidate": candidate, "status": "rejected",
                           "reason_code": stage if error.code == "invalid_entry" else error.code,

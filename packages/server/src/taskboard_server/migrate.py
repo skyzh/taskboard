@@ -65,7 +65,8 @@ REQUEST_TAGS = "0024_request_tags"
 TICKET_CREATES = ticket_receipts.REVISION
 SUMMARY_OWNER = summary_owner.REVISION
 REQUESTER_REVIEWS = requester_reviews.REVISION
-AUDIT_REVISIONS = (WAKE_AUDIT, RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS)
+DROP_CREATE_RECEIPTS = "0028_drop_create_receipts"
+AUDIT_REVISIONS = (WAKE_AUDIT, RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS)
 REFERENCE_REVISIONS = (REFERENCE_LOOKUP, *AUDIT_REVISIONS)
 WAIT_LINK_REVISIONS = (ATTENTION_WAIT_LINKS, RELEASE_WATCHES, GOAL_RELATIONSHIPS, *REFERENCE_REVISIONS)
 # Retirement history, decision reminders and ask rechecks both first shipped during 0005.
@@ -379,9 +380,9 @@ def enable_sqlite_wal(connection, *, explicit_upgrade):
     if recorded == TASKNOTE_SNAPSHOTS and recognize_through_snapshots(connection, recorded) != recorded:
         raise ValueError("Cannot verify the pre-0018 schema.")
     fyi_history.missing(connection, seed=seed, upgrading_requests=recorded == TASKNOTE_SNAPSHOTS,
-                        tagged_required=recorded in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS),
+                        tagged_required=recorded in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS),
                         exhaustive=explicit_upgrade)
-    if recorded in (SUMMARY_OWNER, REQUESTER_REVIEWS):
+    if recorded in (SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS):
         require_settings(connection)
         require_startup_registry(connection)
     connection.exec_driver_sql("PRAGMA journal_mode = WAL").close()
@@ -593,6 +594,14 @@ def require_reference_lookup(connection):
         raise ValueError("0021_reference_lookup requires a full nonunique task_references (url, task_id) index.")
 
 
+def application_head():
+    config = migration_config(None, Path(__file__).with_name("migrations"), SCHEMA_REVISION_TABLE)
+    head = ScriptDirectory.from_config(config).get_current_head()
+    if not head:
+        raise ValueError("The application has no core migration head.")
+    return head
+
+
 def migration_receipt(connection):
     config = migration_config(connection, Path(__file__).with_name("migrations"), SCHEMA_REVISION_TABLE)
     recorded = MigrationContext.configure(connection, opts={"version_table": SCHEMA_REVISION_TABLE}).get_current_revision()
@@ -611,15 +620,17 @@ def migration_receipt(connection):
         require_queue_uniqueness(connection)
     if recorded in AUDIT_REVISIONS:
         require_wake_audit(connection)
-    if recorded == REQUESTER_REVIEWS:
+    if recorded in (REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS):
         requester_reviews.require(connection)
-    if recorded in (SUMMARY_OWNER, REQUESTER_REVIEWS):
+    if recorded in (SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS):
         summary_owner.require(connection)
     if recorded in (TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS):
         ticket_receipts.require(connection)
-    if recorded in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS):
+    if recorded == DROP_CREATE_RECEIPTS and inspect(connection).has_table(ticket_receipts.TABLE):
+        raise ValueError("Unexpected ticket_create_receipts after revision 0028.")
+    if recorded in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS):
         require_request_tags(connection)
-    if recorded in (RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS):
+    if recorded in (RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS):
         require_release_lookup(connection)
     if recorded not in THROUGH_WATCHED_FYI:
         require_retirements(connection)
@@ -1390,7 +1401,7 @@ def revision_report(connection, *, upgrade_preflight=False, exhaustive=True):
     source_storage.require(connection)
     source_storage.missing_intake(connection)
     field_receipts.missing(connection, exhaustive=exhaustive)
-    fyi_history.missing(connection, tagged_required=recorded in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS),
+    fyi_history.missing(connection, tagged_required=recorded in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS),
                         exhaustive=exhaustive)
     reference_storage.layout(connection)
     goal_receipt_layout(connection, recorded, upgrade=upgrade_preflight)
@@ -1412,7 +1423,7 @@ def revision_report(connection, *, upgrade_preflight=False, exhaustive=True):
 
 
 @contextmanager
-def migration(engine, *, history=None, member_schema=None, apply=False, prepare=None, timing=None, snapshot_import=False, explicit_upgrade=False,
+def migration(engine, *, history=None, member_schema=None, apply=False, prepare=None, timing=None, snapshot_import=False, explicit_upgrade=False, app_from=None, automatic=False,
               attachments=False, push_enabled=False):
     with timing.connection(engine) if timing is not None else engine.connect() as connection:
         if member_schema is not None:
@@ -1438,6 +1449,12 @@ def migration(engine, *, history=None, member_schema=None, apply=False, prepare=
         push_width = browser_push.layout(connection.connection.driver_connection)
         has_attachments = attachment_storage.check(connection.connection.driver_connection)
         config, current = migration_receipt(connection)
+        if app_from is not None:
+            if not (apply and explicit_upgrade and prepare is not None):
+                raise ValueError("Application upgrades require service preparation.")
+            if current != app_from and not (current is None and app_from == "fresh"
+                                            and not inspect(connection).get_table_names()):
+                raise ValueError("The application upgrade source changed under the writer lock.")
         pair = check_relationship_pair(connection, current, upgrade=apply)
         check_project_number(connection, preparing=prepare is not None, legacy=current is None)
         if ticket_fields is None and (current is not None or prepare is None):
@@ -1498,14 +1515,14 @@ def migration(engine, *, history=None, member_schema=None, apply=False, prepare=
         )
         upgrading_requests = apply and current == TASKNOTE_SNAPSHOTS and not snapshot_import
         install_fyi = fyi_history.missing(
-            connection, upgrading_requests=upgrading_requests, seed=new or cli_seed, tagged_required=current in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS),
+            connection, upgrading_requests=upgrading_requests, seed=new or cli_seed, tagged_required=current in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS),
             exhaustive=explicit_upgrade or prepare is None or snapshot_import,
         )
         add_icon = reference_storage.layout(connection, fresh=new)
         if not new and current not in SOURCE_AND_LINK_REVISIONS:
             check_reference_uniqueness(connection)
         bootstrap_writer(connection, initialize=prepare is not None)
-        if prepare is not None and current in (SUMMARY_OWNER, REQUESTER_REVIEWS) and not snapshot_import:
+        if prepare is not None and current in (SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS) and not snapshot_import:
             require_startup_registry(connection)
         # Service preparation already installs the key before Goal writes. Standalone
         # PostgreSQL 0008 only alters the existing table and cannot supply a missing key.
@@ -1564,7 +1581,11 @@ def migration(engine, *, history=None, member_schema=None, apply=False, prepare=
             checklist.install(connection, width)
         with startup_phase(timing, "revision"):
             report = schema_report(connection, config, current)
-            if apply and explicit_upgrade and current in (ATTENTION_WAIT_LINKS, RELEASE_WATCHES):
+            # The historical relationship store is a separate lineage without
+            # an Alembic path into the release-watch chain.
+            if app_from is not None or (automatic and current != GOAL_RELATIONSHIPS):
+                report["target_revision"] = application_head()
+            elif apply and explicit_upgrade and current in (ATTENTION_WAIT_LINKS, RELEASE_WATCHES):
                 report["target_revision"] = REFERENCE_LOOKUP
             elif apply and explicit_upgrade and current == REFERENCE_LOOKUP:
                 # Keep a separate operator step between the two retained revisions.
@@ -1579,6 +1600,8 @@ def migration(engine, *, history=None, member_schema=None, apply=False, prepare=
                 report["target_revision"] = SUMMARY_OWNER
             elif apply and explicit_upgrade and current == SUMMARY_OWNER:
                 report["target_revision"] = REQUESTER_REVIEWS
+            elif apply and explicit_upgrade and current == REQUESTER_REVIEWS:
+                report["target_revision"] = DROP_CREATE_RECEIPTS
             baseline = report["recognized_revision"]
             target = report["target_revision"]
             if not compatible_revision(current, baseline):
@@ -1613,6 +1636,8 @@ def migration(engine, *, history=None, member_schema=None, apply=False, prepare=
                 command.upgrade(config, target)
             if legacy:
                 require_merge_queue_index(connection)
+        if (app_from is not None or (automatic and current != target)) and migration_receipt(connection)[1] != target:
+            raise ValueError("The application upgrade did not reach the core migration head.")
         # Rollout checks reference attention_requests from revision 0018.
         if new or standalone:
             rollout_storage.install(connection)
@@ -1675,10 +1700,10 @@ def migrate_extension(engine, name, scripts, *, apply=False):
 
 def prepare_and_upgrade(engine, prepare, *, history=None, member_schema=None, finish=None, verify=None, timing=None, snapshot_import=False,
                         fixed_server_import=False,
-                        explicit_upgrade=False, attachments=False, push_enabled=False):
+                        explicit_upgrade=False, app_from=None, automatic=False, attachments=False, push_enabled=False):
     try:
         with migration(engine, apply=True, prepare=prepare, timing=timing, member_schema=member_schema, history=history,
-                       snapshot_import=snapshot_import, explicit_upgrade=explicit_upgrade,
+                       snapshot_import=snapshot_import, explicit_upgrade=explicit_upgrade, app_from=app_from, automatic=automatic,
                        attachments=attachments, push_enabled=push_enabled) as (connection, report):
             if snapshot_import and fixed_server_import:
                 from taskboard_server.migrations import personal_import
@@ -1707,8 +1732,13 @@ def main(argv=None):
                         help="Match a portal reader. Without --config, require SQLite and the WebSocket extra.")
     parser.add_argument("--extension", help="Name of a single schema extension.")
     parser.add_argument("--extension-scripts", type=Path, help="Path to the extension's Alembic directory.")
-    parser.add_argument("operation", choices=("check", "upgrade"))
+    parser.add_argument("--app-from", help="Apply all pending service revisions from this locked revision or fresh.")
+    parser.add_argument("operation", choices=("check", "upgrade", "app-upgrade"))
     args = parser.parse_args(argv)
+    if args.operation == "app-upgrade" and not (args.config or args.portal_reader):
+        parser.error("Use the staged service configuration for app-upgrade.")
+    if args.app_from is not None and (not args.app_from or args.operation != "app-upgrade"):
+        parser.error("--app-from requires app-upgrade.")
     if (args.extension is None) != (args.extension_scripts is None):
         parser.error("--extension and --extension-scripts must be supplied together.")
     portal_without_toml = args.portal_reader and args.config is None
@@ -1731,16 +1761,29 @@ def main(argv=None):
         if args.config is not None or portal_without_toml:
             from tasks_service import serve
 
-            def service_schema(operation):
+            def service_schema(operation, **options):
                 return serve(path, "127.0.0.1", 0, local_readonly=False, portal_reader=args.portal_reader,
                              websocket_revisions=portal_without_toml, postgres_dsn=dsn,
-                             server_config=args.config, schema_operation=operation)
+                             server_config=args.config, schema_operation=operation,
+                             **options)
 
             # SQLite service preparation can initialize a ledger. Verify the existing
             # portal and its board bindings read-only before opening a writer.
-            if portal_without_toml and args.operation == "upgrade":
-                service_schema("check-upgrade")
-            report = service_schema(args.operation)
+            if args.operation == "app-upgrade":
+                if args.app_from == "fresh" and not portal_without_toml:
+                    report = service_schema("upgrade", app_from="fresh")
+                else:
+                    before = service_schema("check-upgrade")["recorded_revision"]
+                    if not before or args.app_from not in (None, before):
+                        raise ValueError("Verify the application upgrade source revision.")
+                    if before == application_head():
+                        report = {**service_schema("check"), "applied_revision": before}
+                    else:
+                        report = service_schema("upgrade", app_from=before)
+            else:
+                if portal_without_toml and args.operation == "upgrade":
+                    service_schema("check-upgrade")
+                report = service_schema(args.operation)
         else:
             engine = postgres_engine(dsn) if dsn else sqlite_engine(path)
             try:

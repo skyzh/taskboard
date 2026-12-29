@@ -83,7 +83,7 @@ import test_tasks_ring1 as ring1_fixture
 import test_tasks_reports_presence as presence_fixture
 from test_tasks_typed_search import replay_typed_search
 from test_tasks_wake_plan_receipts import replay_wake_plan_receipts
-from taskboard_server.migrate import PROFILE_SHORT_ROLE, REQUESTER_REVIEWS, migrate, migration, postgres_engine
+from taskboard_server.migrate import PROFILE_SHORT_ROLE, DROP_CREATE_RECEIPTS, migrate, migration, postgres_engine
 from taskboard_server.ready_wake_operator import main as send_ready
 from tasks_core import import_notification_on
 import tasks_projects as projects
@@ -2169,13 +2169,13 @@ class StorageReplayTest(unittest.TestCase):
         app = self.board.app(portal_reader=True)
         owner, owner_id = self.board.login(app, "Avery")
         self.board.action(owner, "set-profile", {"short_role": "Reviewer"})
-        intent = {"title": "Keep the imported ticket", "step": "Verify the upgrade.", "request_key": "import-1"}
+        intent = {"title": "Keep the imported ticket", "step": "Verify the upgrade."}
         created = self.board.action(owner, "create-task", intent)
         snapshot = self.board.database.with_name("versioned.sqlite3")
         with closing(sqlite3.connect(self.board.database)) as source, closing(sqlite3.connect(snapshot)) as backup:
             source.backup(backup)
         for table in ("ask_recheck_acknowledgments", "ask_recheck_deferrals",
-                      "decision_reminders", "recurring_review_retirements", "github_release_watches", "ticket_create_receipts"):
+                      "decision_reminders", "recurring_review_retirements", "github_release_watches"):
             damaged = snapshot.with_name(f"missing-{table}.sqlite3")
             with closing(sqlite3.connect(snapshot)) as source, closing(sqlite3.connect(damaged)) as backup:
                 source.backup(backup)
@@ -2233,8 +2233,8 @@ class StorageReplayTest(unittest.TestCase):
         self.assertNotIn(SCHEMA_REVISION_TABLE, imported)
         target_engine = create_engine(dsn.replace("postgresql://", "postgresql+psycopg://", 1), poolclass=NullPool)
         self.addCleanup(target_engine.dispose)
-        self.assertEqual(migrate(target_engine)["recorded_revision"], REQUESTER_REVIEWS)
-        self.assertEqual(migrate(target_engine, apply=True)["applied_revision"], REQUESTER_REVIEWS)
+        self.assertEqual(migrate(target_engine)["recorded_revision"], DROP_CREATE_RECEIPTS)
+        self.assertEqual(migrate(target_engine, apply=True)["applied_revision"], DROP_CREATE_RECEIPTS)
 
         with target_engine.connect() as connection:
             self.assertEqual(connection.exec_driver_sql("SELECT * FROM ask_recheck_acknowledgments").all(),
@@ -2246,7 +2246,7 @@ class StorageReplayTest(unittest.TestCase):
         profile = self.board.call(owner, "/api/v1/session").json["actor"]
         self.assertEqual((signed_id, task["dri"], profile["short_role"]), (owner_id, owner_id, "Reviewer"))
         self.assertEqual(task["title"], "Keep the imported ticket")
-        self.assertEqual(self.board.action(owner, "create-task", intent)["key"], created["key"])
+        self.assertNotEqual(self.board.action(owner, "create-task", intent)["key"], created["key"])
 
     def test_postgres_worker_wake_checkpoint_matches_the_signed_run(self):
         app = self.postgres_app(self.postgres_fixture())

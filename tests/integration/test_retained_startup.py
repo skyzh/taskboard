@@ -31,7 +31,6 @@ class RetainedStartupTest(unittest.TestCase):
         with closing(sqlite3.connect(board.database)) as db, db:
             db.execute("DROP TABLE requester_reviews")
             db.execute("DROP INDEX events_summary_owner")
-            db.execute("DROP TABLE ticket_create_receipts")
             db.execute("UPDATE taskboard_schema_revision SET version_num='0024_request_tags'")
             tasks_service.push_schema.install(db, None)
             for statement in personal_codex.SCHEMA:

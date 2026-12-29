@@ -8,7 +8,7 @@ from sqlalchemy.pool import NullPool
 
 from taskboard_server import external_agents, github_wait_watcher, goal_work, personal_agents, storage_schema, wake_reports
 from taskboard_server.migrate import (
-    check_project_number, check_relationship_pair, REFERENCE_REVISIONS, AUDIT_REVISIONS, RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS, SQLITE_RELEASE_LOOKUP,
+    check_project_number, check_relationship_pair, REFERENCE_REVISIONS, AUDIT_REVISIONS, RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS, SQLITE_RELEASE_LOOKUP,
     SQLITE_WAKE_AUDIT, SQLITE_REFERENCE_CONFLICT, SQLITE_REFERENCE_LOOKUP,
     missing_wake_subscriptions, require_goal_watch_columns, watch_index_missing, goal_receipt_layout, missing_ledger_indexes, missing_cues, missing_handoffs, missing_interval_history, missing_postboards, missing_review_imports, IMPORT_REVISIONS, SOURCE_AND_LINK_REVISIONS, RELEASE_WATCHES, RETIREMENT_EVENT, THROUGH_WATCHED_FYI, require_source_and_link_tables,
 )
@@ -31,7 +31,7 @@ from tasks_storage import Postgres, SCHEMA_REVISION_TABLE
 # Parents precede their dependents. Operator and ledger settings are data too.
 TABLES = (
     "projects", "project_ring1", "project_ring1_members", "project_dri_removals", "board_settings", "tasks",
-    "ticket_create_receipts", "task_project_aliases", "events", "activity_deletions", "ticket_field_receipts", "task_steps", "milestones",
+    "task_project_aliases", "events", "activity_deletions", "ticket_field_receipts", "task_steps", "milestones",
     "decision_answer_tracking", "decision_answer_corrections",
     "task_tags", "tasknote_snapshots", "sources", "source_deliveries", "task_sources", "github_release_watches",
     "task_references", "task_relationships", "task_link_exclusions", "task_watches", "goal_watches", "assignee_watches",
@@ -66,6 +66,7 @@ TABLES = (
 )
 # Ephemeral deployment records and migration history belong to the source database.
 NON_PORTABLE_TABLES = {
+    ticket_receipts.TABLE,  # Validate historical snapshots, but never import obsolete creation receipts.
     "personal_agent_connections", "personal_agent_cli_approvals", "local_dri_watchers", "reports_presence",
     "watcher_health", "runtime_observations", "agent_delivery_runtime", SCHEMA_REVISION_TABLE,
 }
@@ -210,23 +211,25 @@ def import_snapshot(path, dsn):
         release_index = source.execute(
             "SELECT sql FROM sqlite_schema WHERE type='index' AND name='release_tasks_by_task' COLLATE NOCASE"
         ).fetchone()
-        if release_index or (receipt and receipt[0] in (RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS)):
+        if release_index or (receipt and receipt[0] in (RELEASE_LOOKUP, REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS)):
             if not release_index or " ".join(release_index[0].split()) != SQLITE_RELEASE_LOOKUP:
                 raise ValueError("Missing or invalid release_tasks_by_task index in snapshot.")
-        if receipt and receipt[0] in (SUMMARY_OWNER, REQUESTER_REVIEWS):
+        if receipt and receipt[0] in (SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS):
             summary_owner.require(connection)
-        if (receipt and receipt[0] == REQUESTER_REVIEWS) or requester_reviews.TABLE in tables:
+        if (receipt and receipt[0] in (REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS)) or requester_reviews.TABLE in tables:
             requester_reviews.require(connection)
         if receipt and receipt[0] in (TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS) and "ticket_create_receipts" not in tables:
             raise ValueError("Missing ticket_create_receipts. Restore a verified backup before import.")
         if "ticket_create_receipts" in tables:
+            if receipt and receipt[0] == DROP_CREATE_RECEIPTS:
+                raise ValueError("Unexpected ticket_create_receipts after revision 0028.")
             ticket_receipts.require_sqlite(source)
-        if receipt and receipt[0] in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS):
+        if receipt and receipt[0] in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS):
             for table in ("attention_requests", "attention_fyi_revisions"):
                 columns = source.execute(f"PRAGMA table_info({table})")
                 if not any(row[1:5] == ("tags", "TEXT", 1, "'[]'") for row in columns):
                     raise ValueError(f"Invalid {table}.tags in snapshot.")
-        fyi_history.missing(connection, tagged_required=bool(receipt and receipt[0] in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS)),
+        fyi_history.missing(connection, tagged_required=bool(receipt and receipt[0] in (REQUEST_TAGS, TICKET_CREATES, SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS)),
                             exhaustive=True)
         if wake_audit:
             index = source.execute(
@@ -252,7 +255,7 @@ def import_snapshot(path, dsn):
         settings = dict(source.execute("SELECT key, value FROM board_settings"))
         if settings.get("marketplace_server_id"):
             raise ValueError("Marketplace ledgers are outside this PostgreSQL import.")
-        if receipt and receipt[0] in (SUMMARY_OWNER, REQUESTER_REVIEWS):
+        if receipt and receipt[0] in (SUMMARY_OWNER, REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS):
             require_project_registry(source, settings)
         revisions = AUDIT_REVISIONS if wake_audit else REFERENCE_REVISIONS if lookup else ()
         counts = None
@@ -310,7 +313,7 @@ def copy_snapshot(source, tables, settings, revisions, source_revision, connecti
             counts[table] = copy_table(source, destination, table)
     # A legacy snapshot can already contain some reviews. Match the upgrade's
     # insert-only backfill without synthesizing missing history for current ledgers.
-    if source_revision != REQUESTER_REVIEWS and destination.has_table(requester_reviews.TABLE):
+    if source_revision not in (REQUESTER_REVIEWS, DROP_CREATE_RECEIPTS) and destination.has_table(requester_reviews.TABLE):
         requester_reviews.backfill(connection, postgres=True)
     projects.ensure_schema(destination, seed_legacy=False, versioned=True)
     for table, column in IDENTITIES.items():

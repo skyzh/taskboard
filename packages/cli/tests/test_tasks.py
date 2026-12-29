@@ -387,12 +387,49 @@ class TasksTest(unittest.TestCase):
             self.assertEqual(stopped.exception.code, 2)
             invoke.assert_not_called()
 
+    def test_local_create_action_confirms_once_per_actor_and_board(self):
+        actor = {"kind": "agent", "id": "agent-1"}
+        context = {"actor": actor, "board": "https://board.example/tasks/"}
+        args = ["--shared", "add", "Check", "--step", "Read", "--request-key", "try_1"]
+        result = {"key": "T-8", "receipt": "T-8 created"}
+        with (
+            TemporaryDirectory() as directory, patch.dict("os.environ", {"XDG_STATE_HOME": directory}, clear=True),
+            patch("taskboard_cli.shared.SharedBoard.invoke", side_effect=[
+                context, result, context, context, context, result,
+                dict(context, actor=dict(actor, id="agent-2")), result,
+                dict(context, board="https://second.example/tasks/"), result,
+            ]) as invoke, redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as errors,
+        ):
+            self.assertEqual(main(args), 0)
+            invoke.assert_called_with("create-task", {"title": "Check", "step": "Read"}, write=True)
+            self.assertEqual(main(args), 0)
+            self.assertIn("T-8 previously confirmed", output.getvalue())
+            self.assertEqual(main(args[:2] + ["Changed"] + args[3:]), 1)
+            self.assertIn("different ticket", errors.getvalue())
+            self.assertEqual(main(args[:-1] + ["try_2"]), 0)
+            self.assertEqual(main(args), 0)
+            self.assertEqual(main(args), 0)
+            self.assertEqual(sum(call.args[0] == "create-task" for call in invoke.call_args_list), 4)
+
+    def test_local_create_action_never_resends_an_unknown_result(self):
+        context = {"actor": {"kind": "agent", "id": "agent-1"}, "board": "https://board.example/tasks/"}
+        args = ["--shared", "add", "Check", "--step", "Read", "--request-key", "try_1"]
+        for failure in (RuntimeError("lost reply"), {}, {"key": "T-8"}):
+            with (
+                self.subTest(failure=failure), TemporaryDirectory() as directory,
+                patch.dict("os.environ", {"XDG_STATE_HOME": directory}, clear=True),
+                patch("taskboard_cli.shared.SharedBoard.invoke", side_effect=[context, failure, context]) as invoke,
+                redirect_stderr(StringIO()) as errors,
+            ):
+                self.assertEqual(main(args), 1)
+                self.assertEqual(main(args), 1)
+                self.assertIn("outcome unknown", errors.getvalue())
+                self.assertEqual(sum(call.args[0] == "create-task" for call in invoke.call_args_list), 1)
+
     def test_signed_relationships_use_explicit_origins_and_outgoing_ids(self):
         context = {"actor": {"kind": "agent"}, "board": "https://board.example/tasks/"}
         for command, action, fields in (
             (["add", "Check", "--step", "Read"], "create-task", {"title": "Check", "step": "Read"}),
-            (["add", "Check", "--step", "Read", "--request-key", "try_1"], "create-task",
-             {"title": "Check", "step": "Read", "request_key": "try_1"}),
             (["add", "Check", "--step", "Read", "--origin-ticket", "T-9"], "create-task",
              {"title": "Check", "step": "Read", "origin_ticket": "T-9"}),
             (["save-relationship", "--ticket", "T-8", "--kind", "part_of", "--target-id", "LAB-5"],

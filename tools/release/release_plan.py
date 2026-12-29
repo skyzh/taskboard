@@ -149,8 +149,117 @@ def hold_path(layout):
     return layout.database.with_name(layout.database.name + ".reporting-hold")
 
 
+def schema_hold(layout):
+    return layout.database.with_name(layout.database.name + ".app-upgrade")
+
+
+def committed_schema(database):
+    info = database.stat()
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+        rows = db.execute("SELECT version_num FROM taskboard_schema_revision").fetchall()
+    if len(rows) != 1 or not rows[0][0]:
+        raise ValueError("Reconcile the ledger revision under writer exclusion.")
+    return [info.st_dev, info.st_ino], rows[0][0]
+
+
+def staged_schema(slots, directory, *args, env=None):
+    result = subprocess.run(
+        [slots.python, "-E", "-B", directory / "tools/migrate_database.py", *args],
+        cwd=directory, env=env, check=True, capture_output=True, text=True,
+    )
+    return json.loads(result.stdout)
+
+
+def require_proof(result):
+    if result is not True:
+        raise ValueError("The operator did not confirm the required upgrade check.")
+
+
+def pending_upgrade(layout, directory, previous, slots):
+    files = verify_manifest(directory, directory.name)
+    runner = Path("tools/migrate_database.py")
+    if runner not in files:
+        if (previous / runner).exists() or Path("packages/server/src/tasks_service.py") in files:
+            raise ValueError("Missing staged migration runner.")
+        return None  # Standalone release fixtures without a Taskboard service.
+    if slots is None or Path("tools/checkout.py") not in files:
+        raise ValueError("Use the migration-aware slot operator for this artifact.")
+    target = staged_schema(slots, directory, "head")["head"]
+    identity, source = committed_schema(layout.database)
+    if source == target:
+        return None
+    if slots.grant is not None or slots.writer_fence is None:
+        raise ValueError("Pending migrations require verified exclusion of all writers.")
+    plan = {"identity": identity, "source": source, "target": target}
+    if not slots.development_fix_forward:
+        from release_compatibility import verify_rollback_ledger
+        verify_rollback_ledger(slots.python, previous, directory)
+    # Require the recovery build to read the upgraded rehearsal ledger.
+    require_proof(slots.writer_fence.rehearse(previous, directory, plan))
+    return plan
+
+
+def activate_upgrade(layout, journal, marker, directory, slots, healthy, ticket):
+    """Never enter ordinary rollback once there is migration intent."""
+    plan = marker["upgrade"]
+    port, candidate = marker["slots"]
+    if slots is None or port == candidate or set(slots.units) != {port, candidate}:
+        raise ValueError("Recover with the original port pair.")
+    digest = marker["candidate"]
+    fence = slots.writer_fence
+    if (fence is None or slots.grant is not None or slots.selected() not in (port, candidate)
+            or slots.ledger != layout.database or directory.name != digest):
+        raise ValueError("Restore the original migration operator and writer fence.")
+    verify_manifest(directory, digest)
+    if staged_schema(slots, directory, "head")["head"] != plan["target"]:
+        raise ValueError("The candidate migration head changed.")
+    hold = schema_hold(layout)
+    intent = {"candidate": digest, "journal": str(journal.resolve())}
+    if hold.exists() and json.loads(hold.read_text()) != intent:
+        raise ValueError("Another application upgrade needs reconciliation.")
+    write_json(hold, intent)
+    try:
+        # Reenter after a crash. The host must keep admission closed on any exception.
+        env = fence.exclude(marker)
+        if not isinstance(env, dict):
+            raise ValueError("Writer exclusion did not supply the serving environment.")
+        require_proof(fence.require_exclusive())
+        identity, revision = committed_schema(layout.database)
+        if identity != plan["identity"] or revision not in (plan["source"], plan["target"]):
+            raise ValueError("Ledger or committed migration revision changed.")
+        if revision == plan["source"]:
+            if slots.selected() != port:
+                raise ValueError("Candidate selected before migration.")
+            backup = layout.backups / marker["backup"]
+            save_ledger_backup(layout.database, backup)
+            require_proof(fence.verify_backup(layout.database, backup))
+            require_proof(fence.require_exclusive())
+            staged_schema(slots, directory, "--db", layout.database, "--portal-reader",
+                          "--app-from", revision, "app-upgrade", env=env)
+        if committed_schema(layout.database) != (identity, plan["target"]):
+            raise ValueError("Migration did not reach the reviewed target.")
+        require_proof(fence.require_exclusive())
+        if slots.selected() == port:
+            slots.prepare(candidate, directory, layout.releases / marker["previous"], forward=True)
+            slots.select(candidate)
+        else:
+            slots.ensure_running(candidate, directory)
+        switch_current(layout.current, directory)
+        if not healthy(digest):
+            raise ValueError("Candidate failed health after migration.")
+        require_proof(fence.reconcile_and_open(marker))
+        hold.unlink()
+    except Exception as error:
+        # ReleaseRejected would otherwise become a terminal receipt on this path.
+        raise RuntimeError("Reconcile the application upgrade under writer exclusion.") from error
+    return {"ticket": ticket, "candidate": digest, "active": digest, "status": "released",
+            "backup": marker["backup"], "upgrade": plan}
+
+
 def check_activation(layout, *, restoring=None):
     """A hold defers work without creating a terminal rejection receipt."""
+    if restoring and schema_hold(layout).exists():
+        raise ValueError("Reconcile the migration journal before restoring a slot.")
     try:
         raw = hold_path(layout).read_text()
     except FileNotFoundError:
@@ -278,6 +387,8 @@ def recover_activation(layout, entry, journal, active, restart, healthy, slots):
         verify_manifest(previous, base)
     except ReleaseRejected as error:
         raise ValueError("Verify the recorded prior release before recovering the job.") from error
+    if "upgrade" in marker:
+        return activate_upgrade(layout, journal, marker, layout.releases / digest, slots, healthy, entry["ticket"])
     result = {"ticket": entry["ticket"], "candidate": digest, "backup": marker["backup"],
               **marker["execution"]}
     recorded_ports = marker.get("slots")
@@ -361,6 +472,11 @@ def release_locked(layout, artifact, entry, restart, healthy, journal, *, requir
     check_activation(layout)
     releases = layout.releases
     current = layout.current
+    if schema_hold(layout).exists():
+        hold = json.loads(schema_hold(layout).read_text())
+        if (journal is None or not journal.exists() or hold.get("journal") != str(journal.resolve())
+                or "upgrade" not in json.loads(journal.read_text())):
+            raise ValueError("Recover the original migration journal first.")
     if journal is not None and journal.exists():
         if not current.is_symlink():
             raise ValueError("Verify the active release pointer before recovering the job.")
@@ -386,10 +502,12 @@ def release_locked(layout, artifact, entry, restart, healthy, journal, *, requir
             stage.mkdir()
             copy_release(artifact, stage, digest)
             stage.rename(directory)
+    upgrade = pending_upgrade(layout, directory, previous, slots)
     descriptor, location = mkstemp(prefix=digest + "-", suffix=".sqlite3", dir=layout.backups)
     os.close(descriptor)
     backup = Path(location)
-    save_ledger_backup(layout.database, backup)
+    if not upgrade:
+        save_ledger_backup(layout.database, backup)
     marker = None
     if journal is not None:
         marker = {"candidate": digest, "base": entry["base"], "previous": previous.name,
@@ -400,7 +518,11 @@ def release_locked(layout, artifact, entry, restart, healthy, journal, *, requir
                 marker["development_fix_forward"] = True
             if slots.grant is not None:
                 marker[slots.launch_key] = slots.grant.decision_event
+        if upgrade:
+            marker["upgrade"] = upgrade
         write_json(journal, marker)
+        if upgrade:
+            return activate_upgrade(layout, journal, marker, directory, slots, healthy, entry["ticket"])
 
     prior_port = None
     if planned_ports is not None:

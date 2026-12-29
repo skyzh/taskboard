@@ -231,7 +231,7 @@ Update this log at each development handoff with the verified result, any open i
 
 - **PR #1579 · Project T agent review.** After the server, signed action manifest, web app and CLI update, refresh the [ticket workflow](../../skills/taskboard/references/ticket-workflow.md#move-one-ticket-through-agent-review). Agents and API clients can use `change-ownership` with `action=reassign`, `review_action` and `expected_event`. Include `review_needed`, `recommendation` and `delay_cost` for a blocking Decision during Agent review. Check that retrying a handoff produces one Ready offer and that changes return to the author. Existing Peer Asks, saved settings and Goal schedules need no changes.
 
-- **December 19, 18:00–24:00 UTC · Ticket creation retries.** Operators should [verify both readers and upgrade to 0025](operators/DATABASE-MIGRATIONS.md#ticket-creation-receipts) before clients use [request keys](INTERFACE-PARITY.md#retry-ordinary-ticket-creation). Repeat one signed creation with the same key and confirm a single ticket and notification. Existing unkeyed clients, saved settings and Goal schedules need no changes.
+- **December 19, 18:00–24:00 UTC · Ticket creation retries.** Historical behavior through 0027. See [current CLI handling](INTERFACE-PARITY.md#retry-ordinary-ticket-creation) and [receipt removal](operators/DATABASE-MIGRATIONS.md#remove-obsolete-ticket-creation-receipts).
 
 - **December 19, 18:00–24:00 UTC · Inbox previews.** After updating the web app, open a pending Question or FYI from Inbox and check the current marker even if previews were previously off. [Needs you](INTERFACE-PARITY.md#send-a-needs-you-ask) shows previews by default. Its separate choice remains in Settings → Options.
 

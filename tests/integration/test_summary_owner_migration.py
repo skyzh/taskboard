@@ -4,6 +4,7 @@ from contextlib import closing
 import sqlite3
 from unittest.mock import patch
 
+import legacy_creates
 import test_tasks_service as fixture
 
 from taskboard_server import migrate
@@ -39,6 +40,7 @@ class SummaryOwnerMigrationTest(fixture.BackendTestCase):
         with closing(self.board.connect()) as db, write(db):
             if not self.postgres_dsn:
                 db.execute("DROP INDEX events_summary_owner")
+            db.execute(legacy_creates.TABLE)
             db.execute(f"UPDATE {SCHEMA_REVISION_TABLE} SET version_num = ?", (migrate.TICKET_CREATES,))
             db.execute("INSERT INTO tasks (id, title, dri, brief) VALUES (1, 'Review', 'Avery', 'Read')")
             for number, context in enumerate(('{}', '{"goal_occurrence":"review"}',
@@ -46,7 +48,6 @@ class SummaryOwnerMigrationTest(fixture.BackendTestCase):
                 db.execute("""INSERT INTO events (id, task_id, action, actor, at, state, note, links, context)
                               VALUES (?, 1, 'log', 'Avery', '2030-04-01T00:00:00Z', 'ready', '', '[]', ?)""",
                            (number, context))
-        self.restart()
         self.restart(schema_startup="validate-only")
         self.assertFalse(self.indexed())
         with self.assertRaisesRegex(RuntimeError, "abort after index"):

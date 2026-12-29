@@ -192,7 +192,7 @@ def arguments(argv=None):
     add.add_argument("--step", required=True, type=nonblank, help="First step for the owner.")
     add.add_argument("--origin", type=nonblank, help="Project origin choice from field-guidance.")
     add.add_argument("--origin-ticket", type=task_id, help="Explicit source ticket for a follow-up. Creates no wait.")
-    add.add_argument("--request-key", type=nonblank, help="Reuse this key only to retry the same signed creation.")
+    add.add_argument("--request-key", type=nonblank, help="Local action ID for shared creation. A repeat shows a confirmed ticket or stops if the outcome is unknown.")
     add_link_flag(add)
 
     reminder = commands.add_parser("remind", help="Set or clear an exact-time or date-only task reminder.")

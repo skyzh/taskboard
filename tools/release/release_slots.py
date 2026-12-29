@@ -40,7 +40,8 @@ def read_process_environment(pid):
 
 class ReleaseSlots:
     def __init__(self, settings, ledger, *, run=subprocess.run, pause=time.sleep, decision_answer=None,
-                 report=None, claim_records=None):
+                 report=None, claim_records=None, writer_fence=None):
+        self.writer_fence = writer_fence
         self.development_fix_forward = settings.get("development_fix_forward", False)
         if type(self.development_fix_forward) is not bool:
             raise ValueError("Set development_fix_forward to a boolean.")
@@ -147,10 +148,11 @@ class ReleaseSlots:
     def _systemctl(self, *arguments):
         return self.run(["systemctl", "--user", *arguments], check=True, capture_output=True, text=True, timeout=45)
 
-    def prepare(self, port, release, previous):
+    def prepare(self, port, release, previous, *, forward=False):
         if self.selected() == port:
             raise ReleaseRejected("The Taskboard candidate port must be inactive.", "slot_selector")
-        verify_rollback_ledger(self.python, previous, release)
+        if not forward:
+            verify_rollback_ledger(self.python, previous, release)
         if self.report:
             self.check_report(port, previous)
         self._launch(port, release, attempts=_CANDIDATE_STARTUP_ATTEMPTS, decision_answer=self.decision_answer,
@@ -215,6 +217,7 @@ class ReleaseSlots:
             "systemd-run", "--user", "--collect", f"--unit={unit}", "--property=Type=exec",
             f"--property=WorkingDirectory={release}", f"--property=EnvironmentFile={self.environment}",
             *_SERVING_POLICY,
+            *(["--setenv=TASKS_REQUIRE_CURRENT_SCHEMA=1"] if (release / "tools/migrate_database.py").is_file() else []),
             self.python, "-B",
         ]
         serve = [
