@@ -4,6 +4,7 @@ from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timezone
 import json
+import os
 import subprocess
 from types import SimpleNamespace
 import unittest
@@ -29,8 +30,6 @@ OFFLINE = "Status: active; offline"
 
 class BareOnlineReplay(service.BackendTestCase):
     sqlite_only = {
-        "test_only_one_board_wide_project_t_trial_may_be_configured":
-            "Validates managed sender configuration bound to a local SQLite ledger path.",
         "test_removing_default_inbox_setting_restores_idle_on_same_journal":
             "Reloads managed sender configuration bound to the original SQLite ledger and journal.",
     }
@@ -456,7 +455,9 @@ class BareOnlineReplay(service.BackendTestCase):
         path = self.fixture.ledger.with_name("notifications.json")
         scope = {"recipient": self.fixture.identity.subject, "project": "T", "state": str(self.fixture.state),
                  "client": "fixture", "secret": None, "goals": True, "batches": True}
-        config = {"ledger": str(self.fixture.ledger), "server": self.fixture.identity.server_id,
+        if self.postgres_dsn:
+            self.enterContext(patch.dict(os.environ, TASKS_POSTGRES_DSN=self.fixture.service.postgres_dsn))
+        config = {"ledger": "postgres" if self.postgres_dsn else str(self.fixture.ledger), "server": self.fixture.identity.server_id,
                   "slug": "fixture", "board_wide": True}
 
         def parse(scopes, **updates):

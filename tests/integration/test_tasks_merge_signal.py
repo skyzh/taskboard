@@ -3,12 +3,11 @@
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from signal_ledger import add_ticket, fixture_ledger, transition
+from signal_ledger import add_ticket, transition
+from test_shared_signal_outbox import SignalFixture
 from taskboard_server import merge_signal as tasks_merge_signal
 from tasks_core import get_task
 
@@ -19,17 +18,13 @@ SECOND = "b" * 40
 SQUASH = "c" * 40
 
 
-class MergeSignalTest(unittest.TestCase):
+class MergeSignalTest(SignalFixture):
     def setUp(self):
-        temporary = TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
-        self.ledger = self.root / "ledger.sqlite3"
-        self.db = fixture_ledger(self, self.ledger)
-        self.outbox = self.root / "merges.sqlite3"
+        super().setUp()
+        self.outbox = self.folder / "merges.sqlite3"
 
     def signal(self, *args, status=0, board=BOARD):
-        argv = ["merge-signal", "--db", str(self.ledger), "--state", str(self.outbox), "--board-url", board, *args]
+        argv = ["merge-signal", *self.storage_args(self.outbox), "--board-url", board, *args]
         output, errors = StringIO(), StringIO()
         with patch("sys.argv", argv), redirect_stdout(output), redirect_stderr(errors):
             self.assertEqual(tasks_merge_signal.main(), status, errors.getvalue())
@@ -53,7 +48,10 @@ class MergeSignalTest(unittest.TestCase):
         self.create("A first change")
         self.create("Another ticket for the same change")
         self.assertEqual(self.signal("init")["after_event"], 2)
-        self.assertEqual(self.outbox.stat().st_mode & 0o777, 0o600)
+        if self.postgres_dsn:
+            self.assertFalse(self.outbox.exists())
+        else:
+            self.assertEqual(self.outbox.stat().st_mode & 0o777, 0o600)
         self.merge_activity(1, "submit")
         self.merge_activity(1, "review", actor="Casey")
         transition(self.db, "log", 1, "CI passed. PR closed without a merge.")
@@ -80,7 +78,7 @@ class MergeSignalTest(unittest.TestCase):
         self.assertTrue(offered["pending"])
         self.assertEqual(offered["recipient"], "Blake")
         self.assertEqual(offered["observations"], {})
-        before = self.ledger.read_bytes()
+        before = self.ledger_snapshot()
         for _ in range(2):
             result = self.signal("ack", "--event-id", event, "--owner", "Blake", "--receipt", "fixture-1")
             self.assertEqual(result["acknowledged_event"], original["event_id"])
@@ -90,11 +88,14 @@ class MergeSignalTest(unittest.TestCase):
         self.assertEqual(exported["source"]["task"], "T-1")
         self.assertEqual(set(exported["observations"]), {"send_confirmed"})
         self.assertNotIn("fixture-1", json.dumps(exported))
-        self.assertEqual(self.ledger.read_bytes(), before)
+        self.assertEqual(self.ledger_snapshot(), before)
         self.assertEqual(self.signal("pending", "--event-id", event)["pending"], [])
         self.assertIn("different delivery receipt", self.signal(
             "ack", "--event-id", event, "--owner", "Blake", "--receipt", "fixture-2", status=1,
         ))
+        if self.postgres_dsn:
+            rows = self.db.execute("SELECT owner, event_id, receipt FROM merge_deliveries")
+            self.assertEqual([tuple(row) for row in rows], [("Blake", original["event_id"], "fixture-1")])
         transition(self.db, "transfer", 1, "Avery handles the follow-up.", dri="Avery", by="Blake")
         self.assertEqual([notice["task_id"] for notice in self.signal("pending")["pending"]], ["T-2"])
 

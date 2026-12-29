@@ -78,6 +78,20 @@ class FixtureProvider:
 
 
 class RaftAuthTest(unittest.TestCase):
+    postgres_dsn = None
+
+    def durable_store(self, folder):
+        if not self.postgres_dsn:
+            return folder
+        from postgres_fixture import disposable_schema
+        from raft_sessions import PrivateSessionStore
+        from tasks_storage import Postgres
+
+        dsn = disposable_schema(self.postgres_dsn, self.addCleanup)
+        store = PrivateSessionStore(lambda: closing(Postgres(dsn)))
+        store.initialize()
+        return store
+
     def setUp(self):
         self.provider = FixtureProvider()
         self.app = self.make_app()
@@ -311,14 +325,14 @@ class RaftAuthTest(unittest.TestCase):
 
     def test_marketplace_durable_sessions_keep_verified_server_and_discard_rejected_tokens(self):
         with TemporaryDirectory() as temp:
-            folder = Path(temp) / "sessions"
-            app = self.make_app(prefix="/tasks", session_dir=folder, marketplace=True, server_id=None)
+            store = self.durable_store(Path(temp) / "sessions")
+            app = self.make_app(prefix="/tasks", session_dir=store, marketplace=True, server_id=None)
             alpha, beta = app.test_client(), app.test_client()
             alpha_token = self.provider.issue("alpha", "agent", server_id=SERVER)
             beta_token = self.provider.issue("beta", "agent", server_id=OTHER_SERVER)
             self.assertEqual(self.callback("alpha", client=alpha, prefix="/tasks").status_code, 200)
             self.assertEqual(self.callback("beta", client=beta, prefix="/tasks").status_code, 200)
-            restarted = self.make_app(prefix="/tasks", session_dir=folder, marketplace=True, server_id=None)
+            restarted = self.make_app(prefix="/tasks", session_dir=store, marketplace=True, server_id=None)
             restarted_alpha, restarted_beta = restarted.test_client(), restarted.test_client()
             for initial, next_client in ((alpha, restarted_alpha), (beta, restarted_beta)):
                 cookie = initial.get_cookie(SESSION_COOKIE, domain="board.test", path="/tasks/").value
@@ -348,8 +362,12 @@ class RaftAuthTest(unittest.TestCase):
                     json.dumps([API, BOARD, SERVER, CLIENT]), hashlib.sha256(legacy_cookie.encode()).hexdigest(),
                     token, time() + 60, AGENT, "agent",
                 ))
+            store = self.durable_store(folder)
+            if self.postgres_dsn:
+                self.assertEqual(store.import_legacy(folder), 1)
+                legacy = self.make_app(session_dir=store).test_client()
             legacy.set_cookie(SESSION_COOKIE, legacy_cookie, domain="board.test")
-            marketplace = self.make_app(session_dir=folder, marketplace=True, server_id=None).test_client()
+            marketplace = self.make_app(session_dir=store, marketplace=True, server_id=None).test_client()
             marketplace.set_cookie(SESSION_COOKIE, legacy_cookie, domain="board.test")
             self.assertEqual(self.action(client=marketplace).status_code, 401)
             self.assertEqual(self.action(client=legacy).json["server_id"], SERVER)
@@ -430,8 +448,8 @@ class RaftAuthTest(unittest.TestCase):
     def test_human_session_survives_thirty_minutes_and_restart_until_the_hour_cap(self):
         issued = time()
         with TemporaryDirectory() as temp, patch("raft_auth.time", return_value=issued) as clock:
-            folder = Path(temp) / "sessions"
-            browser = self.make_app(prefix="/tasks", session_dir=folder).test_client()
+            store = self.durable_store(Path(temp) / "sessions")
+            browser = self.make_app(prefix="/tasks", session_dir=store).test_client()
             self.provider.issue("browser", "human", expiry=7200)
             login = browser.get("/tasks/auth/login", base_url=BOARD, query_string={"fragment": "#task-42"})
             state = parse_qs(urlsplit(login.location).query)["state"][0]
@@ -439,12 +457,16 @@ class RaftAuthTest(unittest.TestCase):
             self.assertEqual(response.location, BOARD + "/tasks/#task-42")
             cookie = browser.get_cookie(SESSION_COOKIE, domain="board.test", path="/tasks/")
             self.assertEqual(cookie.max_age, 3600)
-            with closing(sqlite3.connect(folder / "raft-sessions.sqlite3")) as db:
-                self.assertEqual(db.execute("SELECT expires FROM sessions").fetchone()[0], issued + 3600)
+            if self.postgres_dsn:
+                with store.connection() as db:
+                    self.assertEqual(db.execute("SELECT expires FROM private_sessions").fetchone()[0], issued + 3600)
+            else:
+                with closing(sqlite3.connect(store / "raft-sessions.sqlite3")) as db:
+                    self.assertEqual(db.execute("SELECT expires FROM sessions").fetchone()[0], issued + 3600)
             clock.return_value = issued + 1800
             self.assertEqual(self.action(client=browser, prefix="/tasks").json["subject"], HUMAN)
 
-            restarted = self.make_app(prefix="/tasks", session_dir=folder).test_client()
+            restarted = self.make_app(prefix="/tasks", session_dir=store).test_client()
             restarted.set_cookie(SESSION_COOKIE, cookie.value, domain="board.test", path="/tasks/")
             clock.return_value = issued + 3540
             self.assertEqual(self.action(client=restarted, prefix="/tasks").json["subject"], HUMAN)
@@ -482,20 +504,21 @@ class RaftAuthTest(unittest.TestCase):
 
     def test_durable_session_expires_and_is_bound_to_original_mount(self):
         with TemporaryDirectory() as temp:
-            folder = Path(temp) / "sessions"
-            app = self.make_app(prefix="/tasks", session_dir=folder)
+            store = self.durable_store(Path(temp) / "sessions")
+            app = self.make_app(prefix="/tasks", session_dir=store)
             client = app.test_client()
             issued = time()
             self.provider.issue("agent", "agent", expiry=30)
             with patch("raft_auth.time", return_value=issued):
                 self.assertEqual(self.callback("agent", client=client, prefix="/tasks").status_code, 200)
-            self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
-            self.assertEqual((folder / "raft-sessions.sqlite3").stat().st_mode & 0o777, 0o600)
+            if not self.postgres_dsn:
+                self.assertEqual(store.stat().st_mode & 0o777, 0o700)
+                self.assertEqual((store / "raft-sessions.sqlite3").stat().st_mode & 0o777, 0o600)
             cookie = client.get_cookie(SESSION_COOKIE, domain="board.test", path="/tasks/").value
-            elsewhere = self.make_app(prefix="/other", session_dir=folder).test_client()
+            elsewhere = self.make_app(prefix="/other", session_dir=store).test_client()
             elsewhere.set_cookie(SESSION_COOKIE, cookie, domain="board.test", path="/other/")
             self.assertEqual(self.action(client=elsewhere, prefix="/other").status_code, 401)
-            restarted = self.make_app(prefix="/tasks", session_dir=folder).test_client()
+            restarted = self.make_app(prefix="/tasks", session_dir=store).test_client()
             restarted.set_cookie(SESSION_COOKIE, cookie, domain="board.test", path="/tasks/")
             with patch("raft_auth.time", return_value=issued + 29):
                 self.assertEqual(self.action(client=restarted, prefix="/tasks").json["subject"], AGENT)

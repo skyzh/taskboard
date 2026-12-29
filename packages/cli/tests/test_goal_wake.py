@@ -1,9 +1,11 @@
-"""Replay goal wakes using a private disposable watcher state and carrier."""
+"""Replay goal wakes using a disposable file or hosted watcher state and a simulated carrier."""
 
 from contextlib import closing
+from functools import cached_property
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -75,13 +77,40 @@ class OccurrenceFixture(SignedFixture):
 
 
 class GoalWakeTest(unittest.TestCase):
+    postgres_dsn = None
+
     def setUp(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name) / "goal-cues.sqlite3"
-        self.state = self.open_state()
+        self.factories = {}
+
+    def storage(self, path=None):
+        path = path or self.path
+        if not self.postgres_dsn:
+            return {"goal_state": path}
+
+        # Each legacy state file represents an independent watcher installation.
+        # Reopening the same fixture must use the same board, even across restarts.
+        if path not in self.factories:
+            from taskboard_server.goal_wake_state import goal_wake_state_factory
+            from test_tasks_service import TasksServiceTest
+
+            board = TasksServiceTest(postgres_dsn=self.postgres_dsn)
+            self.addCleanup(board.doCleanups)
+            board.setUp()
+            board.app()
+            runtime = SimpleNamespace(connection=lambda: closing(board.connect()))
+            self.factories[path] = goal_wake_state_factory(runtime)
+        return {"goal_state_factory": self.factories[path]}
+
+    @cached_property
+    def state(self):
+        return self.open_state()
 
     def open_state(self):
+        if self.postgres_dsn:
+            return self.storage()["goal_state_factory"](BOARD, OWNER, "T")
         return GoalWakeState(self.path, BOARD, OWNER)
 
     def test_standing_episodes_survive_restart_and_require_an_ordinary_drain(self):
@@ -200,8 +229,12 @@ class GoalWakeTest(unittest.TestCase):
         self.assertIsNone(GoalWake(board, self.open_state()).lookup())
         self.assertEqual(len(carrier_calls), 1)
         self.assertEqual(len(board.offers), 1)
-        with closing(sqlite3.connect(self.path)) as db:
-            self.assertEqual(db.execute("SELECT outcome, reminder FROM cue").fetchone(), ("unknown", None))
+        with self.state.transaction() as db:
+            if self.postgres_dsn:
+                rows = db.execute("SELECT outcome, reminder FROM goal_wake_cue WHERE scope = ?", (self.state.scope,))
+            else:
+                rows = db.execute("SELECT outcome, reminder FROM cue")
+            self.assertEqual([tuple(row) for row in rows], [("unknown", None)])
 
     def test_continuation_retries_failed_spawn_and_reopens_only_unstarted_reservation(self):
         board = SignedFixture(snapshot(
@@ -320,13 +353,14 @@ class GoalWakeTest(unittest.TestCase):
             self.assertRaises(KeyboardInterrupt),
         ):
             watch_ready_count(board, OWNER, lambda _: True, notify_ready, observe, interval=10, idle_delay=0,
-                              goal_state=self.path, notify_goal=notify_goal, goal_occurrences=True)
+                              **self.storage(), notify_goal=notify_goal, goal_occurrences=True)
         self.assertEqual(ready_wakes, [(40, 1)])
         self.assertEqual(goal_wakes, [(80, "T-15")])
         self.assertEqual(log, ["wake-requested", "goal-wake-requested"])
         self.assertIsNone(self.open_state().select(board.current))
 
     def test_state_file_stays_private_and_is_tied_to_the_signed_board_and_owner(self):
+        GoalWakeState(self.path, BOARD, OWNER)
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
         with self.assertRaisesRegex(ValueError, "different board or agent"):
             GoalWakeState(self.path, BOARD, "A second fixture agent")
@@ -382,12 +416,12 @@ class GoalWakeTest(unittest.TestCase):
         ):
             with self.assertRaises(KeyboardInterrupt):
                 watch_ready_count(board, OWNER, lambda _: True, ready, observe,
-                                  interval=10, idle_delay=0, goal_state=self.path, notify_goal=goal, notify_ask=sent)
+                                  interval=10, idle_delay=0, **self.storage(), notify_goal=goal, notify_ask=sent)
             self.assertEqual(clock, 40)
             clock = 0
             with self.assertRaises(KeyboardInterrupt):
                 watch_ready_count(board, OWNER, lambda _: True, ready, Mock(),
-                                  interval=10, idle_delay=0, goal_state=self.path, notify_goal=goal, notify_ask=sent)
+                                  interval=10, idle_delay=0, **self.storage(), notify_goal=goal, notify_ask=sent)
         self.assertGreater(clock, 40)
         sent.assert_called_once()
         goal.assert_not_called()
@@ -458,7 +492,7 @@ class GoalWakeTest(unittest.TestCase):
             self.assertRaises(KeyboardInterrupt),
         ):
             watch_ready_count(FeedbackFixture(), OWNER, lambda _: True, self.fail, observe,
-                              goal_state=self.path, notify_goal=self.fail, notify_ask=notify, notify_inbox=self.fail)
+                              **self.storage(), notify_goal=self.fail, notify_ask=notify, notify_inbox=self.fail)
         self.assertEqual(calls, [
             ("my-inbox-wake", expected, False), ("my-next", expected, False),
             ("my-next", expected, False), ("my-inbox-wake", expected, False),
@@ -529,7 +563,7 @@ class GoalWakeTest(unittest.TestCase):
             self.assertRaises(KeyboardInterrupt),
         ):
             watch_ready_count(board, OWNER, lambda _: True, self.fail, observe,
-                              goal_state=self.path, notify_goal=deliver, goal_occurrences=True)
+                              **self.storage(), notify_goal=deliver, goal_occurrences=True)
         self.assertIsNone(GoalWake(board, self.open_state(), include_occurrences=True).lookup())
 
     def test_signed_stalled_retry_tracks_the_source_event_across_pending_and_delivery(self):
@@ -594,7 +628,7 @@ class GoalWakeTest(unittest.TestCase):
             patch("taskboard_cli.ready_checkpoint.sleep", side_effect=sleep_for),
         ):
             watch_ready_count(ChangedFixture(), OWNER, lambda _: True, self.fail, self.fail,
-                              goal_state=self.path, notify_goal=deliver, notify_inbox=self.fail,
+                              **self.storage(), notify_goal=deliver, notify_inbox=self.fail,
                               goal_occurrences=True, stop_requested=lambda: clock >= 40)
         self.assertEqual(checks, [False])
 
@@ -645,7 +679,7 @@ class GoalWakeTest(unittest.TestCase):
                     self.assertRaises(KeyboardInterrupt),
                 ):
                     watch_ready_count(SharedIdleFixture(), OWNER, lambda _: True, self.fail, observe,
-                                      goal_state=self.path.with_name(f"{flag}-{capability}.sqlite3"),
+                                      **self.storage(self.path.with_name(f"{flag}-{capability}.sqlite3")),
                                       notify_goal=deliver, notify_inbox=self.fail, goal_occurrences=flag)
 
                 inbox_filters = {"scope": "all"}

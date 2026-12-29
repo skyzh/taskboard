@@ -11,12 +11,40 @@ from threading import Barrier
 
 from tools.checkout import ROOT
 import test_tasks_service as fixture
-from signal_ledger import transition
+from signal_ledger import fixture_ledger, transition
 from taskboard_server import merge_signal, ready_signal
 from tasks_storage import write
 
 
 URL = "https://example.test/tasks"
+
+
+class SignalFixture(fixture.BackendTestCase):
+    """Replay legacy file commands on SQLite and the board outbox on PostgreSQL."""
+
+    def setUp(self):
+        self.board = fixture.TasksServiceTest(postgres_dsn=self.postgres_dsn)
+        self.board.setUp()
+        self.addCleanup(self.board.doCleanups)
+        self.folder = self.board.scratch
+        self.operator = self.enterContext(self.board.operator_args())
+        if self.postgres_dsn:
+            from tasks_service import prepare_postgres
+
+            prepare_postgres(self.board.postgres_dsn, None, None, initial_project=("T", "Taskboard"))
+            self.db = self.enterContext(closing(self.board.connect()))
+        else:
+            self.db = fixture_ledger(self, self.board.database)
+
+    def storage_args(self, outbox):
+        return [*self.operator, "--shared-outbox"] if self.postgres_dsn else [*self.operator, "--state", str(outbox)]
+
+    def ledger_snapshot(self):
+        if not self.postgres_dsn:
+            return self.board.database.read_bytes()
+        # The shared outbox writes its own tables. The underlying work and event history must stay intact.
+        return ([tuple(row) for row in self.db.execute("SELECT * FROM tasks ORDER BY id")],
+                [tuple(row) for row in self.db.execute("SELECT * FROM events ORDER BY id")])
 
 
 class SharedSignalTest(fixture.BackendTestCase):

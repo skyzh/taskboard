@@ -2,19 +2,15 @@
 
 from tools.checkout import ROOT
 
-from contextlib import closing
-from hashlib import sha256
 import json
 import os
-from pathlib import Path
-import sqlite3
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 import unittest
 
 from legacy_parking import seed_legacy_park
-from signal_ledger import add_ticket, fixture_ledger, transition
+from signal_ledger import add_ticket, transition
+from test_shared_signal_outbox import SignalFixture
 from tasks_core import defer_time, event_context, get_task
 from tasks_storage import write
 
@@ -23,20 +19,9 @@ BOARD = "https://tasks.example.test/tasks"
 OWNER = "Avery"
 
 
-class ReadySignalTest(unittest.TestCase):
-    backend_matrix = True
-    sqlite_only = {
-        "test_unchanged_queue_quiet_and_receipt_is_idempotent": "Checks that the signal CLI preserves the SQLite ledger byte for byte.",
-        "test_waiting_review_parked_and_done_tasks_only_signal_on_fresh_ready": "Checks the signal CLI against transitions in a SQLite ledger.",
-        "test_reassignment_invalidates_pending_signal_for_old_owner": "Checks locally scoped signal files after an ownership transfer.",
-        "test_exact_deferral_returns_once_to_the_existing_ready_signal": "Releases deferrals on the same SQLite file read by the signal CLI.",
-        "test_wrong_scope_and_ledger_alias_do_not_write": "Checks hard-linked path alias rejection and preservation of both SQLite files.",
-    }
-
+class ReadySignalTest(SignalFixture):
     def setUp(self):
-        self.folder = Path(self.enterContext(TemporaryDirectory()))
-        self.ledger = self.folder / "tasks.sqlite"
-        self.db = fixture_ledger(self, self.ledger)
+        super().setUp()
         self.outbox = self.folder / "signals.sqlite"
         self.add("Existing backlog")
         self.read_signal("init")
@@ -50,32 +35,34 @@ class ReadySignalTest(unittest.TestCase):
         return result
 
     def tick(self, at):
-        self.run_cli("tasks", "--db", str(self.ledger), "recurring-tick", "--as-of", at)
+        self.run_cli("tasks", *self.operator, "recurring-tick", "--as-of", at)
 
     def read_signal(self, *args, owner=OWNER, outbox=None, expected=0):
         result = self.run_cli(
-            "tasks_ready_signal.py", "--db", str(self.ledger), "--state", str(outbox or self.outbox),
+            "tasks_ready_signal.py", *self.storage_args(outbox or self.outbox),
             "--owner", owner, "--board-url", BOARD, *args, expected=expected,
         )
         return json.loads(result.stdout) if expected == 0 else result.stderr
 
     def current_event(self, task_id, action):
-        with closing(sqlite3.connect(self.ledger)) as db:
-            return db.execute(
-                "SELECT id FROM events WHERE task_id = ? AND action = ? ORDER BY id DESC LIMIT 1",
-                (task_id, action),
-            ).fetchone()[0]
+        return self.db.execute(
+            "SELECT id FROM events WHERE task_id = ? AND action = ? ORDER BY id DESC LIMIT 1",
+            (task_id, action),
+        ).fetchone()[0]
 
     def add(self, title):
         add_ticket(self.db, title, OWNER, "Continue.")
 
     def test_unchanged_queue_quiet_and_receipt_is_idempotent(self):
-        self.assertEqual(self.outbox.stat().st_mode & 0o777, 0o600)
+        if self.postgres_dsn:
+            self.assertFalse(self.outbox.exists())
+        else:
+            self.assertEqual(self.outbox.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.read_signal("scan")["queued"], [])
         self.assertEqual(self.read_signal("pending")["pending"], [])
         self.add("New work")
         event = self.current_event(2, "add")
-        ledger_bytes = sha256(self.ledger.read_bytes()).digest()
+        before = self.ledger_snapshot()
         queued = self.read_signal("scan")["queued"]
         self.assertEqual(len(queued), 1)
         self.assertEqual(queued[0]["event_id"], event)
@@ -99,7 +86,10 @@ class ReadySignalTest(unittest.TestCase):
         self.assertIn("different delivery receipt", self.read_signal(
             "ack", "--event-id", str(event), "--receipt", "fixture-message-456", expected=1,
         ))
-        self.assertEqual(sha256(self.ledger.read_bytes()).digest(), ledger_bytes)
+        if self.postgres_dsn:
+            rows = self.db.execute("SELECT owner, event_id, receipt FROM ready_signals")
+            self.assertEqual([tuple(row) for row in rows], [(OWNER, event, "fixture-message-123")])
+        self.assertEqual(self.ledger_snapshot(), before)
         transition(self.db, "log", 2, "Routine chatter.")
         self.assertEqual(self.read_signal("scan")["queued"], [])
 
@@ -169,14 +159,23 @@ class ReadySignalTest(unittest.TestCase):
         self.assertEqual(self.read_signal("pending")["pending"], [])
 
     def test_wrong_scope_and_ledger_alias_do_not_write(self):
-        old_outbox = self.outbox.read_bytes()
-        old_ledger = self.ledger.read_bytes()
+        before = self.ledger_snapshot()
+        old_outbox = self.outbox.read_bytes() if not self.postgres_dsn else None
         self.assertIn("Outbox scope differs", self.read_signal("scan", owner="Blake", expected=1))
-        alternate_path = self.folder / "ledger-alias.sqlite"
-        os.link(self.ledger, alternate_path)
-        self.assertIn("cannot be the task ledger", self.read_signal("init", outbox=alternate_path, expected=1))
-        self.assertEqual(self.outbox.read_bytes(), old_outbox)
-        self.assertEqual(self.ledger.read_bytes(), old_ledger)
+        if self.postgres_dsn:
+            result = self.run_cli("tasks_ready_signal.py", *self.operator, "--state", str(self.outbox),
+                                  "--owner", OWNER, "--board-url", BOARD, "init", expected=1)
+            self.assertIn("Use --shared-outbox with --postgres", result.stderr)
+            self.assertFalse(self.outbox.exists())
+            rows = self.db.execute("SELECT owner, board_url, through_event FROM ready_signal_scopes")
+            self.assertEqual([tuple(row) for row in rows], [(OWNER, BOARD, self.current_event(1, "add"))])
+            self.assertEqual(self.db.execute("SELECT COUNT(*) FROM ready_signals").fetchone()[0], 0)
+        else:
+            alternate_path = self.folder / "ledger-alias.sqlite"
+            os.link(self.board.database, alternate_path)
+            self.assertIn("cannot be the task ledger", self.read_signal("init", outbox=alternate_path, expected=1))
+            self.assertEqual(self.outbox.read_bytes(), old_outbox)
+        self.assertEqual(self.ledger_snapshot(), before)
 
 
 if __name__ == "__main__":
