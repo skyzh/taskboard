@@ -574,6 +574,31 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertEqual(member["source_event"], fresh["event"])
         self.assertEqual(json.loads(self.wire[-1])["delivery"], "wake")
 
+    def test_overdue_inbox_fallback_paces_only_the_member_it_woke(self):
+        fixture = self.fixture
+        self.origin = int(self.origin)
+        fixture.scope = replace(fixture.scope, board_wide=True)
+
+        def poll(offset):
+            self.gate.read_status = lambda: "idle"
+            with patch("tasks_app_wake_activity.observation_at", return_value=self.stamp(offset)):
+                return self.poll(offset, enrollment_revision=0, app_delivery="inbox", recovery_profile="balanced")
+
+        with patch("tasks_core.timestamp", return_value=self.stamp(0)):
+            ready = fixture.create()
+        fixture.provider.on_event = lambda event: (202, {"status": "queued", "delivery": "wake"}, {})
+        self.assertEqual(poll(400)[0], "accepted")
+        self.assertEqual(json.loads(self.wire[-1])["delivery"], "inbox")
+        self.restart()
+        self.assertEqual(poll(401), ("idle", None))
+        self.assertEqual(poll(579), ("idle", None))
+        for offset in (580, 760):
+            result, key = poll(offset)
+            self.assertEqual(result, "accepted")
+            member, = json.loads(self.history(key)["members"])
+            self.assertEqual(member["source_event"], ready["event"])
+        self.assertEqual(poll(940), ("idle", None))
+
     def test_general_acceptance_caps_unconfirmed_idle_series_without_blocking_new_work(self):
         fixture = self.fixture
         self.origin = int(self.origin)

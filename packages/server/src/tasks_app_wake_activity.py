@@ -85,14 +85,16 @@ def _episodes(db, owner, now, *, operation=_IDLE_RECOVERY_ACCEPTED, record_type=
         joins = """LEFT JOIN inbox_wake_members m
                    ON m.recipient = a.actor AND m.receipt_ref = a.record_id AND m.acceptance = 'accepted'
                    LEFT JOIN tasks t ON t.id = m.task_id AND t.project_prefix = m.project"""
+    fallback = "0"
     if operation == _ACCEPTED and has_table(db, "inbox_wake_delivery"):
         joins += """ LEFT JOIN inbox_wake_delivery d
                      ON d.recipient = a.actor AND d.receipt_ref = a.record_id"""
+        fallback = "CASE WHEN d.requested_delivery = 'inbox' AND d.effective_delivery = 'wake' THEN 1 ELSE 0 END"
         condition = "AND (d.effective_delivery IS NULL OR d.effective_delivery <> 'inbox')"
     else:
         condition = ""
     rows = db.execute(f"""
-        SELECT a.record_id, a.at, {fields} FROM audit_events a {joins}
+        SELECT a.record_id, a.at, {fields}, {fallback} AS fallback FROM audit_events a {joins}
         WHERE a.actor = ? AND a.record_type LIKE ? AND a.operation = ? {condition}
     """, (owner, record_type, operation))
     episodes = {}
@@ -100,14 +102,15 @@ def _episodes(db, owner, now, *, operation=_IDLE_RECOVERY_ACCEPTED, record_type=
         at = datetime.fromisoformat(row["at"])
         if now is None or at <= now:
             key = row["cue_kind"], row["cue_key"]
-            episodes.setdefault(key, {}).setdefault(row["record_id"], (at, row["at"], row["project"], row["ticket"]))
+            attempt = (at, row["at"], row["project"], row["ticket"], row["fallback"])
+            episodes.setdefault(key, {}).setdefault(row["record_id"], attempt)
     return {key: sorted(values.values()) for key, values in episodes.items()}
 
 
 def _since_reset(episodes, reset):
     result = {}
     for key, rows in episodes.items():
-        times = [at for at, stamp, _, _ in rows if not reset or after_recovery(at, stamp, reset["at"])]
+        times = [at for at, stamp, *_ in rows if not reset or after_recovery(at, stamp, reset["at"])]
         if times:
             result[key] = times
     return result
@@ -139,6 +142,9 @@ def recovery_holds(db, owner, now):
     held = {key for episodes in (general, idle) for key, rows in episodes.items()
             if len(rows) >= LIMIT or (reset and not after_recovery(*rows[0][:2], reset["at"]))}
     held.update(key for key, rows in idle.items() if now < rows[-1][0] + IDLE_RECOVERY_INTERVAL)
+    # A quiet request can become a real wake before the first Idle poll.
+    held.update(key for key, rows in general.items()
+                if any(fallback and now < at + IDLE_RECOVERY_INTERVAL for at, _, _, _, fallback in rows))
     return held
 
 
@@ -147,7 +153,7 @@ def idle_recovery_status(db, owner, *, now, visible=None):
     recovery = _latest_recovery(db, owner, "app-wake:%")
     recovery_at = recovery["at"] if recovery else None
     episodes = _episodes(db, owner, now)
-    series = [[(at, stamp) for at, stamp, _, _ in rows if after_recovery(at, stamp, recovery_at)]
+    series = [[(at, stamp) for at, stamp, *_ in rows if after_recovery(at, stamp, recovery_at)]
               for rows in episodes.values()]
     attempts = max(series, default=[], key=lambda group: (len(group), group))
     history = {}
@@ -155,7 +161,7 @@ def idle_recovery_status(db, owner, *, now, visible=None):
         exhausted = [rows[LIMIT - 1] for rows in episodes.values()
                      if len(rows) >= LIMIT and rows[LIMIT - 1][2] and visible(rows[LIMIT - 1][2])]
         if exhausted:
-            _, at, project, ticket = max(exhausted)
+            _, at, project, ticket, _ = max(exhausted)
             history["last_exhausted"] = {"project": project, "ticket": ticket, "at": at}
     paused_at = deadline = None
     if len(attempts) >= LIMIT:
