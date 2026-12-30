@@ -73,13 +73,16 @@ class SandboxOwner(unittest.TestCase):
         import tasks_profiles
         import tasks_storage
         from raft_auth import Identity
-        from taskboard_server import inbox_batch, managed_ready, sender_journal, worker_import
+        from taskboard_server import inbox_batch, managed_ready, personal_agents, sender_journal, worker_import
         from taskboard_server.scheduled_work import ownership
         from test_sender_journal import envelope
 
         rows = []
         with ownership(fixture.db, "process"), closing(tasks_storage.open_sqlite(fixture.db)) as db:
             with tasks_storage.write(db):
+                # The portal fixture starts without the fixed-server Raft features.
+                db.execute(personal_agents.SCHEMA)
+                db.execute(personal_agents.CLI_SCHEMA)
                 db.execute("INSERT INTO board_settings VALUES ('raft_server_id', ?)", (server,))
             for index in range(COUNT):
                 name = f"fixture{index}"

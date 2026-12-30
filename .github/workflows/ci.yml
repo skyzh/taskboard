@@ -135,10 +135,12 @@ jobs:
       - name: Verify synthetic units and queued starts are gone
         if: ${{ always() }}
         run: |
-          units=$(systemctl --user --no-pager list-units --all --plain --no-legend 'sre512-*.service')
-          jobs=$(systemctl --user --no-pager list-jobs --no-legend)
-          test -z "$units"
-          [[ "$jobs" != *sre512-* ]]
+          for manager in --user --system; do
+            units=$(systemctl "$manager" --no-pager list-units --all --plain --no-legend 'sre512-*.service')
+            jobs=$(systemctl "$manager" --no-pager list-jobs --no-legend)
+            test -z "$units"
+            [[ "$jobs" != *sre512-* ]]
+          done
           echo "No SRE-512 units or queued starts remain." >> "$GITHUB_STEP_SUMMARY"
 
   retained-operator:
