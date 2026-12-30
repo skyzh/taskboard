@@ -1395,31 +1395,27 @@ may have no public identity until its metadata is published. A worker that drift
 its independent pin requires reconciliation even when routing succeeded.
 Do not infer restoration or retry from a nonzero exit.
 
-### Signed read while the SQLite writer gate is closed
+### Separate the signed release trial from the offline SQLite upgrade
 
-Use `staged_read.probe` only in the private host's closed branch of
-`signed_read`, after WriterFence has verified the marker and excluded writers.
-Keep open-owner recovery on the running owner's normal signed path.
+Before migration, rehearse removal of the test instance and recovery of the
+prior version with its data intact. Use an isolated disposable ledger and
+sessions. Keep scheduled work and deliveries disabled. Only after the
+rehearsal passes, use existing non-admin agents from their ordinary clients
+to verify the registered board, signed principal, exact candidate revision,
+permitted fixture ticket and denied read. Remove the test binding, verify
+that it no longer serves the fixture and confirm the normal route. A local
+identity fixture alone cannot satisfy this deployed trial.
 
-Run a trusted local wrapper once per attempt with
-`slots.python -I -B /absolute/path/to/private_wrapper.py`. Import
-`staged_read` from the reviewed operator's `tools/release` directory before
-importing any board packages. Pass the verified target directory, target
-binding and literal `True`, with the following keyword arguments.
+The trusted host's `release_trial()` must reread the current evidence on
+each call. Verify the tested revision against the reviewed artifact and the
+approved deployment attempt. Return None for unavailable, revoked, expired
+or superseded evidence. Otherwise return a dictionary with `base` and
+`candidate` set to the previous and proposed manifest SHA-256 digests and
+literal True for each of `rollback`, `context`, `revision`, `allowed`,
+`denied`, `teardown` and `normal_route`. Keep private evidence on the host.
 
-- Set `candidate` from the marker's manifest digest, independently of the path.
-- Read `public_url`, `portal_token`, `api_origin`, `server_id`, `client_id`
-  and `client_secret` from the authorized local board configuration.
-- Pin `subject` to an approved registered Raft agent and `project` to the
-  intended project. Supply `issue_code` as a local callable that obtains a
-  fresh one-use agent authorization code for the board app. A missing
-  issuer or unapproved identity blocks this check. Never use a sender,
-  browser session or portal identity as the agent.
-
-The probe uses the staged server's in-memory Raft login with live OAuth
-exchange and userinfo, then reads permissions through the mounted WSGI
-application against read-only SQLite. No HTTP listener is started. Keep
-credentials out of arguments, manifests, logs and responses. Discard all
-child output. Return literal True only if the probe returned True and the
-child exited cleanly. Fail closed on timeout, interruption or error. Retry
-in a new process under renewed exclusion with a fresh code.
+The operator checks this receipt before migration intent, on entry or retry
+and before reopening. Under exclusion it checks the staged schema, actual
+ledger identity and revision, selected manifest and paused sender offline.
+Never issue an agent login on the host. Recovery of an already open owner
+still requires its normal mounted `signed_read(marker)`.
