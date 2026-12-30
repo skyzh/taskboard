@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 
+from taskboard_server.paths import CHECKOUT, PACKAGE
 from tasks_core import live_board_url
 from tasks_extensions import configuration
 from tasks_github import GitHubReader
@@ -58,7 +59,7 @@ class HourlyExtensions:
                 callback = partial(intake, directory=Path(folder))
             # The Pi extension tick uses public reads, even if the web app has a token.
             budget = ScheduledReadBudget(db, connection=self.runtime.connection)
-            report = refresh_projects(db, configured, url, None, budget, callback)
+            report = refresh_projects(db, configured, url, CHECKOUT or PACKAGE, budget, callback)
             if report["errors"]:
                 return {"status": "failed", "at": now}
             ci = report.get("main_ci")

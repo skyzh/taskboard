@@ -161,7 +161,8 @@ not reconfigure the Pi.
 Add `"extensions": "server"` to the existing `jobs` map to run the hourly
 refresh in the elected server process. Keep `TASKS_PROJECT_EXTENSIONS` in
 that process. The job borrows a board connection and shares the ledger's
-GitHub read budget. Each successful tick records its start time in
+GitHub read budget. A Pi deployment rule checks the running release's
+manifest against the active release metadata before CI intake. Each successful tick records its start time in
 `board_settings`. A restart within the hour waits for the remaining time.
 When several hours have passed, one refresh catches up from the saved cursor.
 The private host status reports `extensions.status` and `extensions.at`

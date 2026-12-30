@@ -1,6 +1,7 @@
 """Exercise the optional operator job against disposable service ledgers."""
 
 from contextlib import closing
+from hashlib import sha256
 import json
 import os
 import unittest
@@ -139,7 +140,7 @@ class IntakeTest(unittest.TestCase):
         self.assertEqual(self.calls, [])
         self.assertEqual(json.loads(self.cursor.read_text()), self.original)
 
-    def hourly(self):
+    def hourly(self, *, real_refresh=False):
         ledger = (ScheduleBoard(self.board.scratch / "plan", self.board.postgres_dsn)
                   if self.postgres_dsn else self.board.database)
         runtime = self.enterContext(closing(worker_runtime(ledger)))
@@ -156,9 +157,10 @@ class IntakeTest(unittest.TestCase):
             return result
 
         self.enterContext(patch.object(extension_tick, "ScheduledReadBudget", budget))
-        self.refresh = self.enterContext(patch.object(extension_tick, "refresh", return_value={
-            "errors": [], "merge_coverage": {"stale": 0, "unknown_age": 0},
-        }))
+        if not real_refresh:
+            self.refresh = self.enterContext(patch.object(extension_tick, "refresh", return_value={
+                "errors": [], "merge_coverage": {"stale": 0, "unknown_age": 0},
+            }))
         return lambda: extension_tick.HourlyExtensions(runtime, lambda: self.now).tick()
 
     def test_hourly_refresh_then_catch_up_once_after_restart(self):
@@ -205,3 +207,22 @@ class IntakeTest(unittest.TestCase):
         self.refresh.assert_called_once()
         self.assertEqual(self.calls, [])
         self.assertEqual(json.loads(self.cursor.read_text()), self.original)
+
+    def test_pi_rule_requires_the_running_release_before_intake(self):
+        tick = self.hourly(real_refresh=True)
+        configured = json.loads(os.environ["TASKS_PROJECT_EXTENSIONS"])
+        configured["T"]["github-events"]["deployment"] = {"provider": "pi", "environment": "Production"}
+        os.environ["TASKS_PROJECT_EXTENSIONS"] = json.dumps(configured)
+        release = self.board.scratch / "running"
+        release.mkdir()
+        with patch.object(extension_tick, "CHECKOUT", release):
+            self.assertEqual(tick()["status"], "failed")
+            self.assertEqual(self.calls, [])
+            self.assertEqual(json.loads(self.cursor.read_text()), self.original)
+            (release / "SHA256SUMS").write_bytes(b"fixture")
+            (release.parent / "active-release.json").write_text(json.dumps({
+                "manifest": sha256(b"fixture").hexdigest(), "commit": "b" * 40,
+                "built_at": "2026-12-29T03:00:00Z", "deployed_at": "2026-12-29T03:10:00Z",
+            }))
+            self.assertEqual(tick()["status"], "completed")
+            self.assertEqual(json.loads(self.cursor.read_text())["pending"], [42])
