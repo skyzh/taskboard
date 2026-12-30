@@ -66,6 +66,39 @@ def scan_time(db, owner, status):
     return None
 
 
+READY_DEADLINE = timedelta(minutes=30)
+READY_ALERT = "Ready for 30 minutes without pickup"
+EXHAUSTED = "Reminder limit reached without pickup"
+
+
+def exhausted_cues(db, owner, now):
+    """Never combine lanes or different tickets to reach a reminder limit."""
+    exhausted = set()
+    for read in (activity.wake_attempts, activity.recovery_attempts):
+        for cue, times in read(db, owner, now=now).items():
+            if len(times) >= activity.LIMIT:
+                exhausted.add(cue)
+    return exhausted
+
+
+def pickup_cue(db, task):
+    """A re-completed blocker changes the Ready key without changing its Ready event."""
+    from tasks_queries import BoardQueries
+
+    state, event = task["state"], task["event_id"]
+    key = f"{state}:{event}"
+    if state == "ready" and task["current_action"] == "resume":
+        wait = ledger.event_context(task).get("confirmed_blocker_event")
+        if wait is not None and db.execute(
+            "SELECT 1 FROM events WHERE id = ? AND actor = 'Taskboard'", (event,),
+        ).fetchone():
+            board = BoardQueries(db, "", principal=task["dri"])
+            resolution = board.linked_wait_resolution(task["id"], task["project_prefix"], wait)
+            if resolution:
+                key += f":{wait}:{resolution['blocker_event']}"
+    return state, key
+
+
 def candidates(db, project, settings, now, at):
     from tasks_queries import INBOX_READY_CLAIM_FILTER, RUNNING
 
@@ -88,7 +121,22 @@ def candidates(db, project, settings, now, at):
           AND {INBOX_READY_CLAIM_FILTER}
         ORDER BY events.id"""
     selected = None if settings.get("agent_scope", "all") == "all" else set(settings.get("selected_agents", []))
-    statuses, scans = {}, {}
+    statuses, scans, exhausted = {}, {}, {}
+
+    def monitored(owner):
+        if owner not in statuses:
+            statuses[owner] = None
+            if not ring1.visible(db, project, owner):
+                return None
+            status = delivery.status(db, {"agent_id": owner}, can_edit=False, now=now)
+            # A prior report remains evidence of management during an outage.
+            if (status["mechanism"] != "raft_app" or status["delivery"]["state"] == "off"
+                    or not (status["revision"] or status["runtime"]["observed_at"])):
+                return None
+            statuses[owner] = status
+            exhausted[owner] = set() if owner == settings["investigator"] else exhausted_cues(db, owner, now)
+        return statuses[owner]
+
     restored_after = (projects.lifecycle(db, project) or {}).get("restored_after_event") or 0
     for row in db.execute(sql, (project, at, at)):
         state, owner = row["state"], row["dri"]
@@ -104,18 +152,20 @@ def candidates(db, project, settings, now, at):
                                  AND actor = ? AND action = 'log' AND NOT backfill""",
                               (row["id"], row["event_id"], owner)).fetchone()[0]
             since = max(since, last or since)
-        if now - datetime.fromisoformat(since) < timedelta(minutes=settings[state + "_minutes"]):
+        age = now - datetime.fromisoformat(since)
+        if age < timedelta(0):
             continue
-        if owner not in statuses:
-            statuses[owner] = delivery.status(db, {"agent_id": owner}, can_edit=False, now=now)
-        status = statuses[owner]
-        # The default mechanism alone also covers watcher-only accounts.
-        # Keep evidence of a prior worker check when the sender goes down.
-        if status["mechanism"] != "raft_app" or not (status["revision"] or status["runtime"]["observed_at"]):
+        status = monitored(owner)
+        if not status:
             continue
-        if status["delivery"]["state"] in ("off", "paused") or (status.get("recovery") or {}).get("paused"):
+        if exhausted[owner] and pickup_cue(db, row) in exhausted[owner]:
+            reason = EXHAUSTED
+        elif owner != settings["investigator"] and state == "ready" and age >= READY_DEADLINE:
+            reason = READY_ALERT
+        elif (age < timedelta(minutes=settings[state + "_minutes"])
+              or status["delivery"]["state"] == "paused" or (status.get("recovery") or {}).get("paused")):
             continue
-        if state == "in_progress":
+        elif state == "in_progress":
             reason = "No recent progress"
         elif db.execute("""SELECT 1 FROM inbox_wake_members WHERE recipient = ? AND source_event_id = ?
                            AND cue_kind = 'ready' AND acceptance = 'accepted'""", (owner, row["event_id"])).fetchone():
@@ -127,6 +177,36 @@ def candidates(db, project, settings, now, at):
             fresh = checked and max(now - delivery.RUNTIME_FRESHNESS, datetime.fromisoformat(since)) <= checked <= now
             reason = "Scanned without confirmed delivery" if fresh else "No recent scan confirmed"
         yield row["event_id"], owner, reason, f"{projects.row_reference(row)} since {since}"
+
+    # Reviews belong to the assigned reviewer, who may own no work here.
+    # Their delegation log identifies the episode independently of ticket state.
+    reviews = db.execute("""
+        SELECT run.worker, run.id, run.task_id, run.assigned_at FROM worker_runs AS run
+        JOIN tasks t ON t.id = run.task_id
+        JOIN board_principals p ON p.ledger_key = run.worker AND p.kind = 'agent'
+        WHERE t.project_prefix = ? AND run.role = 'review' AND run.status = 'planned'
+          AND NOT EXISTS (SELECT 1 FROM cue_pauses WHERE task_id = t.id AND owner = run.worker AND until_at > ?)
+          AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE review_run_id = run.id)
+    """, (project, at))
+    for review in reviews:
+        owner = review["worker"]
+        if selected is not None and owner not in selected:
+            continue
+        if not monitored(owner) or ("review", f"review:{review['id']}") not in exhausted[owner]:
+            continue
+        task = ledger.find_task(db, review["task_id"])
+        if not task or task["display_state"] == "closed":
+            continue
+        episode = db.execute("""
+            SELECT id FROM events WHERE task_id = ? AND action = 'log' AND NOT backfill
+              AND json_extract(context, '$.audit.action') = 'worker-delegate'
+              AND CAST(json_extract(context, '$.audit.run_id') AS TEXT) = ?
+              AND NOT EXISTS (SELECT 1 FROM events created WHERE created.task_id = ?
+                              AND created.action = 'add'
+                              AND json_extract(created.context, '$.diagnostic_project') IS NOT NULL)
+        """, (review["task_id"], str(review["id"]), review["task_id"])).fetchone()
+        if episode and episode["id"] > restored_after:
+            yield episode["id"], owner, EXHAUSTED, f"{projects.row_reference(task)} review since {review['assigned_at']}"
 
 
 def human_owner(db, project):
@@ -224,7 +304,7 @@ def record_pickups(db, source, task, case, at):
             JOIN events pickup ON pickup.id = (
                 SELECT MIN(id) FROM events WHERE task_id = original.task_id
                   AND id > original.id AND {ledger.CURRENT_STATE_EVENT})
-            WHERE original.id = ? AND original.state = 'ready'
+            WHERE original.id = ? AND original.state = 'ready' AND original.action <> 'log'
               AND t.project_prefix = ? AND pickup.action = 'start' AND NOT pickup.backfill
               AND pickup.state = 'in_progress'
         """, (event, source)).fetchone()
@@ -271,10 +351,30 @@ def scan(db, source, saved, at, touched, *, enrollments=None, roster=None):
         saved.update(day=day, count=0)
     seen = set(saved["seen"])
     current, groups = set(), {}
-    for event, owner, reason, label in candidates(db, source, cfg, now, at):
+    alerts = {}
+    rows = list(candidates(db, source, cfg, now, at))
+    urgent = {owner for _, owner, reason, _ in rows if reason in (READY_ALERT, EXHAUSTED)}
+    for event, owner, reason, label in rows:
         current.add(event)
-        if event not in seen:
+        if owner in urgent and reason != "No recent progress":
+            alerts.setdefault(owner, []).append((event, label, reason))
+        elif event not in seen:
             groups.setdefault((owner, reason), []).append((event, label))
+    # One continuous pickup problem per source and owner. An earlier configured
+    # investigation already covers it. New arrivals do not start a second case.
+    for owner, rows in alerts.items():
+        events = {event for event, _, _ in rows}
+        if events & seen:
+            seen.update(events)
+            for case in saved["cases"]:
+                if events.intersection(case["events"]):
+                    case["events"].extend(sorted(events.difference(case["events"])))
+                    break
+        else:
+            reason = EXHAUSTED if any(r == EXHAUSTED for _, _, r in rows) else READY_ALERT
+            groups[owner, reason] = [(event, label) for event, label, _ in rows]
+    # Keep the existing oldest-event ordering when cases compete for a slot.
+    groups = dict(sorted(groups.items(), key=lambda group: group[1][0][0]))
     missing, stale, fresh = stats_health(db, source, saved, now, enrollments, roster)
     gap = missing | stale
     alerted = set(saved.get("stats_alerted", [])) - fresh

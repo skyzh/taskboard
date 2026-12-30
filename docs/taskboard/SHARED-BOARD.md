@@ -1947,6 +1947,19 @@ tick skips diagnostics. Check the full job receipt or the legacy recurring timer
 if no tickets appear.
 An accepted notification alone does not establish pickup.
 
+With Self-diagnostics enabled, the next full tick also alerts the configured
+investigator when eligible Ready work has waited 30 minutes, even with a longer
+Ready setting. Three accepted unanswered wakes for the same Ready item, review
+assignment or stalled step can trigger an earlier alert. Each reminder counter
+is checked separately. Quiet Inbox deliveries and historical limits after a
+reset do not count.
+
+The alert uses the saved project, agent selection, access rules and case limits.
+It groups affected work by source project and agent. An earlier investigation
+for the same work covers the alert. New arrivals during that alert do not send
+another reminder to the affected agent. Once the affected work clears, a new
+episode can trigger a fresh investigation.
+
 Enabled diagnostics also check Stats automatically for enrolled reporters in
 the selected scope. A signed project tick uses that project's web enrollments.
 For the ordinary board timer, set `TASKS_DIAGNOSTIC_ENROLLMENTS` in its private
