@@ -133,10 +133,10 @@ function ReportGoals({ goals, owner, goalScope, from, goalsLink, publicPreview, 
   )
 }
 
-function ReportActivityTime({ event, label }) {
+function ReportActivityTime({ event, label, last }) {
   const { formatTimestamp } = useTimeZone()
   return (
-    <BoardLink href={eventHref(event.id)} aria-label={`${label}, ${formatTimestamp(event.at)}`}>
+    <BoardLink href={eventHref(event.id)} data-report-activity={last} aria-label={`${label}, ${formatTimestamp(event.at)}`}>
       <ReportTime at={event.at} linked />
     </BoardLink>
   )
@@ -345,7 +345,7 @@ export function AssigneeReport({ previewLimit = defaultPreviewLimit, entry, anch
               {workCounts}
               {entry.last_activity && <>
                 {workCounts && ' · '}Last activity {publicPreview ? <ReportTime at={entry.last_activity.at} />
-                  : <ReportActivityTime event={entry.last_activity} label="Last activity" />}
+                  : <ReportActivityTime event={entry.last_activity} label="Last activity" last />}
               </>}
             </p>
           )}
@@ -356,7 +356,7 @@ export function AssigneeReport({ previewLimit = defaultPreviewLimit, entry, anch
         {compact && <div className="report-line">
           {profile?.short_role && <span>{profile.short_role}</span>}
           {workCounts && <span>{workCounts}</span>}
-          {entry.last_activity && <ReportActivityTime event={entry.last_activity} label="Last activity" />}
+          {entry.last_activity && <ReportActivityTime event={entry.last_activity} label="Last activity" last />}
         </div>}
         <WorkSections {...workSectionProps}>
           {watchedTickets?.items.length > 0 && (
@@ -750,7 +750,7 @@ function TeamAsksSection({ page, project, lines, filters, keepFilters, onChange,
   </TeamAsksPanel>
 }
 
-function ProjectReports({ rosterPages, showAskPreview, previewLimit = defaultPreviewLimit, navigation, revision, project, projectNames, hideRequests, viewer, view, heading, assigneeControl, teamAsks, sharedRequests, team, onAccessBlocked, onOtherRequests }) {
+function ProjectReports({ rosterPages, controls, showAskPreview, previewLimit = defaultPreviewLimit, navigation, revision, project, projectNames, hideRequests, viewer, view, heading, assigneeControl, teamAsks, sharedRequests, team, onAccessBlocked, onOtherRequests }) {
   const watching = view === 'watching'
   const showNeedsYou = Boolean(viewer && (!watching || sharedRequests))
   const [accessAttempt, checkAccess] = useState(0)
@@ -761,10 +761,17 @@ function ProjectReports({ rosterPages, showAskPreview, previewLimit = defaultPre
     view, ...(projectNames ? { scope: 'all' } : { project }), ...(hideRequests && { hide_requests: true }),
     ...(!watching && viewer?.kind === 'human' && { include_self: true }),
   }
-  const [order, setOrder] = useState('')
-  const [agent, setAgent] = useState('')
-  const roster = team && !watching
   const navigationKey = useBoardLocation()?.location.key
+  const reportQuery = queryPath('/reports', filters)
+  // Restore only the controls. The board must authorize and fetch the rows again.
+  const controlKey = JSON.stringify([navigationKey, viewer?.id, reportQuery])
+  const saved = controls?.current?.key === controlKey ? controls.current : null
+  const [order, setOrder] = useState(saved?.order || '')
+  const [agent, setAgent] = useState(saved?.agent || '')
+  useLayoutEffect(() => {
+    if (controls) controls.current = { key: controlKey, order, agent }
+  }, [controls, controlKey, order, agent])
+  const roster = team && !watching
   const [rosterIntent, setRosterIntent] = useState('idle')
   const complete = Boolean(order || agent || (roster && rosterIntent === 'all'))
   const lines = useReportingLines(project, revision)
@@ -788,7 +795,6 @@ function ProjectReports({ rosterPages, showAskPreview, previewLimit = defaultPre
   const optionStatus = needRoster && (page.error || page.moreError)
     ? 'Unable to load the team. Retry in Reports.'
     : needRoster || (roster && lines.pending && !lines.data) ? 'Loading team…' : null
-  const reportQuery = queryPath('/reports', filters)
   const summaryDenied = [401, 403, 404].includes(page.error?.status)
   const needsYouDenied = [401, 404].includes(needsYou.error?.status)
   const accessError = summaryDenied ? page.error : needsYouDenied && needsYou.error
@@ -885,7 +891,7 @@ function ProjectReports({ rosterPages, showAskPreview, previewLimit = defaultPre
         <QueuedAsks revision={revision} project={project} projectNames={projectNames} viewer={viewer} />}>
         {watching && viewer && <p className="visually-hidden" role="status">{watchStatus}</p>}
         <ResourceStatus resource={viewer ? { ...page, retry: retryReports } : page} label="reports" />
-        {page.data?.items.length === 0 && <p className="section-message" role="status">{empty}</p>}
+        {page.data?.items.length === 0 && <p className="section-message" role="status" tabIndex={-1}>{empty}</p>}
         {entries.length > 0 && <div className="report-order">
           <AgentFilter lines={lines.data?.items} options={options} agent={agent} onChange={setAgent}
             onOpen={requestRoster} optionStatus={optionStatus} />
@@ -893,7 +899,7 @@ function ProjectReports({ rosterPages, showAskPreview, previewLimit = defaultPre
             options={[['', 'Default order'], ['name', 'Agent name'],
             ['human', 'Human then agent'], ['latest', 'Latest activity']]} value={order} onChange={setOrder} /></div>
         </div>}
-        {(lines.error || groupValue(agent)) && <ResourceStatus resource={lines} label="reporting lines" />}
+        {(lines.error || order === 'human' || groupValue(agent)) && <ResourceStatus resource={lines} label="reporting lines" />}
         {agent && entries.length > 0 && !visibleEntries.length && !page.pending && !page.error && (!groupValue(agent) || lines.data) && <p role="status">No matching reports.</p>}
         <AssigneeReportList previewLimit={previewLimit} navigation={navigation} trimmed={team}
           entries={orderReports(visibleEntries, order, lines.data?.items || [], profileName)} label={label} revision={revision} project={project}
@@ -912,13 +918,13 @@ const assigneeViews = [
 const signedAssigneeViews = [...assigneeViews, { value: 'watching', label: 'Watching' }]
 
 export default function Reports({
-  rosterPages, showAskPreview, previewLimit, navigation, revision, viewer, project, projects, assigneeView = 'active',
+  rosterPages, controls, showAskPreview, previewLimit, navigation, revision, viewer, project, projects, assigneeView = 'active',
   onAssigneeViewChange, presenceScope, hideRequests, onClearHiddenRequests, teamAsks, team, sharedRequests, onAccessBlocked, onOtherRequests,
 }) {
   const view = assigneeView === 'watching' && !viewer ? 'active' : assigneeView
   const presence = viewer?.kind === 'human' && presenceScope &&
     <ReportPresence key={`${viewer.id}:${presenceScope}`} scope={presenceScope} />
-  const reportProps = { rosterPages, showAskPreview, previewLimit, navigation, revision, viewer, view, hideRequests, teamAsks, team, sharedRequests, onAccessBlocked, onOtherRequests }
+  const reportProps = { rosterPages, controls, showAskPreview, previewLimit, navigation, revision, viewer, view, hideRequests, teamAsks, team, sharedRequests, onAccessBlocked, onOtherRequests }
   const heading = useRef(null)
   const assigneeControl = useRef(null)
   const projectNames = useMemo(() => projects && new Map(projects.map(({ prefix, title }) => [prefix, title])), [projects])

@@ -131,7 +131,7 @@ function useFragment(preview) {
         reportReturn.current = onTeam || onActivity
           ? { navigationKey, href: link.href, section: link.closest('section').getAttribute('aria-labelledby'),
               eventId: link.closest('[data-event-id]')?.dataset.eventId, top: link.getBoundingClientRect().top }
-          : { navigationKey, href: link.href, row: reportTicketRow(link) }
+          : { navigationKey, href: link.href, row: reportTicketRow(link), activity: link.hasAttribute('data-report-activity') }
       } else reportReturn.current = null
     }
     document.addEventListener('click', remember, true)
@@ -169,7 +169,8 @@ function useFragment(preview) {
       && (base === 'team-overview' || teamOverviewAnchor(base)))
     const id = (teamOverview && teamOverviewAnchor(targetId)) || targetId
     const alignReport = reportTab && !explicitAnchor && id === 'reports'
-    const restore = (onTeam || !explicitAnchor) && previous.startsWith('task-') && reportReturn.current?.navigationKey === navigationKey
+    const returning = reportReturn.current?.activity ? previous.startsWith('event-') : previous.startsWith('task-')
+    const restore = (onTeam || !explicitAnchor) && returning && reportReturn.current?.navigationKey === navigationKey
       ? reportReturn.current : null
     const waitForSections = restore || alignReport || (section && params.has('dri')) || teamOverviewAnchor(id)
 
@@ -196,10 +197,12 @@ function useFragment(preview) {
       }
       if (restore) {
         if (document.querySelector('.reports-summary [data-section-loading]')) return false
-        const link = findReportTicket(document, restore)
-        if (link) {
-          link.focus({ preventScroll: true })
-          link.scrollIntoView({ block: 'center' })
+        const destination = findReportTicket(document, restore) || (restore.activity && document.querySelector(
+          '.reports-summary .report-sort > button, .reports-summary [role="status"] button, ' +
+          '.reports-summary [role="status"][tabindex], main section[aria-label="Project"] a'))
+        if (destination) {
+          destination.focus({ preventScroll: true })
+          destination.scrollIntoView({ block: 'center' })
           return true
         }
       }
@@ -526,6 +529,7 @@ function Board({ previewNotice, tourSteps, readSession, branding = defaultSiteBr
   const [queueLayout, setQueueLayout] = useState('list')
   const [phoneColumn, setPhoneColumn] = useState('ready')
   const rosterPages = useRef({})
+  const reportControls = useRef(null)
   const kanbanNavigation = useRef({})
   const listNavigation = useRef({})
   const queueReturn = useRef(null)
@@ -1163,7 +1167,7 @@ function Board({ previewNotice, tourSteps, readSession, branding = defaultSiteBr
                 onFilter={href => writeFilterFragment(href.slice(1), false)} />
               : <>
                 <Reports rosterPages={rosterPages} showAskPreview={showAskPreview} previewLimit={previewLimit} navigation={activeChild === 'summary' ? reportNav : null} team={reportPage} onAccessBlocked={setReportsBlocked} onOtherRequests={setOtherRequests} sharedRequests={showRequests ? sharedRequests : undefined} revision={contentRevision} project={projectsPending ? undefined : project}
-                assigneeView={assigneeView}
+                controls={reportControls} assigneeView={assigneeView}
                 onAssigneeViewChange={value => writeFilterFragment(
                   reportFragment(allProjectRead ? 'all' : project, value, requestedReportsProject ? null : defaultProject, hideReportRequests),
                   false,

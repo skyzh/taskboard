@@ -1,4 +1,4 @@
-export const reportTicketSelector = '.report-owner a[data-ticket-fragment], .queued-asks a[data-ticket-fragment]'
+export const reportTicketSelector = '.report-owner a[data-ticket-fragment], .report-owner a[data-report-activity], .queued-asks a[data-ticket-fragment]'
 
 export function reportTicketRow(link) {
   return link.closest('[data-report-row]')?.dataset.reportRow

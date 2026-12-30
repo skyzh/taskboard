@@ -213,7 +213,7 @@ test('Reports lead with progress and link to goals, outcomes and exact activity 
   assert.match(primary, /4 in progress · 1 waiting/)
   assert.match(primary, /href="#dri=Avery&amp;project=COURSE"[^>]+>\+2 more tasks<\/a>/)
   const exact = zone.formatTimestamp(activityAt)
-  assert.ok(primary.includes(`href="#event-35-log" aria-label="Last activity, ${exact}"><time dateTime="${activityAt}" title="${exact}">1m ago<span class="relative-time-accessible"> (${exact})</span></time>`))
+  assert.ok(primary.includes(`href="#event-35-log" data-report-activity="true" aria-label="Last activity, ${exact}"><time dateTime="${activityAt}" title="${exact}">1m ago<span class="relative-time-accessible"> (${exact})</span></time>`))
   assert.ok(!primary.includes(stepAt))
   assert.match(primary, /<a[^>]+class="task-checklist"[^>]+aria-label="Checklist for T-12, 1 of 2 complete"/)
   assert.doesNotMatch(primary, /aria-label="Display current work for Avery"/)
