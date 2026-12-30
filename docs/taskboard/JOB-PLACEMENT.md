@@ -155,3 +155,26 @@ The Pi inventory also includes two web slots, notifications, a recurring
 timer at second 15 and a deferral timer at seconds 00 and 30. The latter
 two are legacy alternatives to scheduling here. Running this command does
 not reconfigure the Pi.
+
+## Observe completed deployments
+
+This option is off by default. It applies only to an elected serving process
+running both scheduling and board-wide delivery. After separate operator
+approval, set `TASKS_COMPLETED_RELEASE` to a private read-only directory.
+The operator projects two JSON documents from a completed checked-main
+release outside the deployment path. Never mount the operator queue or
+include credentials.
+
+* `outcome.json` contains `status`, `release_id`, `commit`, `candidate`,
+  `active` and `at` from the released result.
+* `hosted.json` contains `github` with `repo`, `commit` and `main_tip`,
+  `build` with `commit` and `candidate`, and UTC `preparation_started_at`.
+
+The server checks both against its running release, completed scheduling
+pass and fresh delivery status for every enrolled recipient. It retries
+incomplete evidence independently of startup. Only a reviewed deployed
+wait for that exact commit and registration generation can resume.
+Both the registration and wait must predate preparation. Verify one Ready
+event and one accepted delivery on the waiting ticket. An owner restart
+can replay the evidence without delivering twice. No PR or ancestor
+matching, passive links or notification-only watches participate.
