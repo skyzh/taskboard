@@ -134,7 +134,7 @@ class MergeDiscoveryTest(fixtures.BackendTestCase):
             "repository": "example/board", "merge": False, "ci_jobs": {},
         }}})
         app = self.board.app(portal_reader=True, project_extensions=ext.configuration(config))
-        self.author, owner = self.board.login(app, "Avery")
+        self.author, owner = self.board.login(app, "Blake")
         ticket = self.link(1)
         for number in range(2, 14):
             self.link(number)
