@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 
 export async function checkTeamReturn(page, board) {
+  await checkRosterBack(page, board)
   const ready = url => url.pathname === '/tasks/api/v1/tasks' && url.searchParams.get('state') === 'ready'
   const closed = url => url.pathname === '/tasks/api/v1/tasks' && url.searchParams.get('state') === 'closed'
   const items = Array.from({ length: 20 }, (_, index) => ({
@@ -107,5 +108,45 @@ export async function checkTeamReturn(page, board) {
     await page.unroute(ready, respond)
     await page.unroute(detail, ticket)
     await page.unroute(revisions, poll)
+  }
+}
+
+async function checkRosterBack(page, board) {
+  const reports = url => url.pathname === '/tasks/api/v1/reports'
+  const revision = url => url.pathname === '/tasks/api/v1/revision'
+  const poll = route => route.fulfill({ json: { revision: 'stable' } })
+  const activity = page.locator('li.report-owner a[aria-label^="Last activity"]').first()
+  const reads = []
+  const roster = route => {
+    reads.push(new URL(route.request().url()).search)
+    return route.fulfill({ json: { items: [{
+      owner: 'owner', projects: ['T'], profile: { kind: 'agent', name: 'Owner' },
+      last_activity: { id: 1, at: '2026-01-01T00:00:00Z' },
+    }], next_cursor: null } })
+  }
+  await page.route(revision, poll)
+  await page.route(reports, roster)
+  try {
+    for (const scope of ['project=T', 'scope=all']) {
+      await page.goto(board + '/reports?' + scope)
+      await activity.waitFor()
+      // With one visible project, Reports resolves scope=all to that project.
+      const initialQuery = reads.at(-1)
+      const departure = page.waitForResponse(response => revision(new URL(response.url())))
+      await activity.click()
+      await departure
+      await page.waitForURL('**/activity/events/1')
+      reads.length = 0
+      const returning = page.waitForResponse(response => revision(new URL(response.url())))
+      await page.goBack()
+      await (await returning).finished()
+      await activity.waitFor()
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+      assert.equal(reads.length, 1, 'Unchanged revision should read the returning roster once')
+      assert.equal(reads[0], initialQuery, 'Back should preserve the effective Reports query')
+    }
+  } finally {
+    await page.unroute(reports, roster)
+    await page.unroute(revision, poll)
   }
 }

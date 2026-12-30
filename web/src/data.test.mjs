@@ -463,3 +463,38 @@ test('requested frontend reload waits for concurrent mutations after navigation 
     stop()
   }
 })
+
+test('Team return checks the revision once and ignores the superseded Activity poll', async t => {
+  const saved = { document: globalThis.document, fetch: globalThis.fetch, window: globalThis.window }
+  let tick, delay, release, previousSignal
+  globalThis.document = Object.assign(new EventTarget(), { visibilityState: 'visible', hasFocus: () => true })
+  globalThis.window = Object.assign(new EventTarget(), {
+    setInterval(callback, ms) { tick = callback; delay = ms; return 1 },
+    clearInterval() { delay = undefined },
+  })
+  let polls = 0
+  globalThis.fetch = async (path, { signal }) => {
+    polls++
+    if (polls === 2) {
+      previousSignal = signal
+      await new Promise(resolve => { release = resolve })
+      return Response.json({ revision: 'obsolete' })
+    }
+    return Response.json({ revision: polls > 3 ? 'changed' : 'same' })
+  }
+  let changes = 0
+  const watcher = watchBoardRevision(() => { changes++ }, undefined, { interval: 10_000 })
+  t.after(() => { watcher.stop(); Object.assign(globalThis, saved) })
+  await new Promise(setImmediate)
+  watcher.setInterval(60_000)
+  assert.equal(delay, 60_000)
+  watcher.setInterval(10_000)
+  assert.equal(previousSignal.aborted, true)
+  release()
+  await new Promise(setImmediate)
+  assert.equal(delay, 10_000)
+  assert.equal(polls, 3)
+  assert.equal(changes, 1)
+  await tick()
+  assert.equal(changes, 2)
+})
