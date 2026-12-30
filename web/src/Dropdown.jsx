@@ -54,7 +54,7 @@ export function useDropdownPosition() {
   return { popupId, trigger, popup, positionPopup }
 }
 
-export default function Dropdown({ label, summary, children, options, value, onChange, describedBy, placeholder, onOpen }) {
+export default function Dropdown({ label, summary, children, options, value, onChange, describedBy, placeholder, onOpen, pending }) {
   const { popupId, trigger, popup, positionPopup } = useDropdownPosition()
 
   const search = useRef(null)
@@ -105,7 +105,7 @@ export default function Dropdown({ label, summary, children, options, value, onC
       }}
       onKeyDown={navigate}>
       <legend className="visually-hidden">{label}</legend>
-      {options ? options.map(([id, name, content]) => (
+      {pending ? <span role="status">Loading agents…</span> : options ? options.map(([id, name, content]) => (
         <button type="button" key={id} aria-pressed={id === value} onClick={() => choose(id)}>{content ?? name}</button>
       )) : children}
     </fieldset>

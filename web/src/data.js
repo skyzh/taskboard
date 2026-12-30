@@ -374,7 +374,7 @@ export function useLoadedPages(path, filters, revision, {
   const [result, setResult] = useState(null)
   const cached = useRef(null)
   const count = navigation.base === base ? navigation.count : rememberedNavigation?.current[base]?.count ?? 1
-  const key = JSON.stringify([base, cacheScope, count, revision, attempt])
+  const key = JSON.stringify([base, cacheScope, count, revision, attempt, loadAll])
 
   useEffect(() => {
     if (!base || !enabled) return
@@ -417,6 +417,7 @@ export function useLoadedPages(path, filters, revision, {
         const appended = requestingMore && (loaded > previous.loaded || finalPage)
         const finished = finalPage && (appended || (sameList && previous.finished))
         const snapshot = { base, cacheScope, revision, firstPage, attempt, count, loaded, data, finished }
+        if (loadAll && rememberedNavigation) rememberedNavigation.current[base] = { base, count: loaded }
         cached.current = snapshot
         setResult({ key, firstPage, snapshot, appended })
       } catch (error) {

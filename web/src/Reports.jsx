@@ -750,7 +750,7 @@ function TeamAsksSection({ page, project, lines, filters, keepFilters, onChange,
   </TeamAsksPanel>
 }
 
-function ProjectReports({ showAskPreview, previewLimit = defaultPreviewLimit, navigation, revision, project, projectNames, hideRequests, viewer, view, heading, assigneeControl, teamAsks, sharedRequests, team, onAccessBlocked, onOtherRequests }) {
+function ProjectReports({ rosterPages, showAskPreview, previewLimit = defaultPreviewLimit, navigation, revision, project, projectNames, hideRequests, viewer, view, heading, assigneeControl, teamAsks, sharedRequests, team, onAccessBlocked, onOtherRequests }) {
   const watching = view === 'watching'
   const showNeedsYou = Boolean(viewer && (!watching || sharedRequests))
   const [accessAttempt, checkAccess] = useState(0)
@@ -763,13 +763,15 @@ function ProjectReports({ showAskPreview, previewLimit = defaultPreviewLimit, na
   }
   const [order, setOrder] = useState('')
   const [agent, setAgent] = useState('')
+  const [expanded, expand] = useState(false)
+  const complete = Boolean(order || agent || (team && !watching && expanded))
   const lines = useReportingLines(project, revision)
   const page = useLoadedPages('/reports', {
     ...filters, summary: true, ...(team && view === 'all' && { outcome_presence: true }),
     ...(previewLimit !== defaultPreviewLimit && { preview_limit: previewLimit }),
   }, revision, {
     // Keep the first page stable so changing the order preserves keyboard focus.
-    loadAll: (team && !watching) || Boolean(order || agent),
+    loadAll: complete, rememberedNavigation: team && !watching ? rosterPages : undefined,
     keepErrorWhilePending: showNeedsYou, cacheScope: accessAttempt,
   })
   const reportQuery = queryPath('/reports', filters)
@@ -871,14 +873,15 @@ function ProjectReports({ showAskPreview, previewLimit = defaultPreviewLimit, na
         <ResourceStatus resource={viewer ? { ...page, retry: retryReports } : page} label="reports" />
         {page.data?.items.length === 0 && <p className="section-message" role="status">{empty}</p>}
         {entries.length > 0 && <div className="report-order">
-          <AgentFilter lines={lines.data?.items} options={options} agent={agent} onChange={setAgent} />
+          <AgentFilter lines={lines.data?.items} options={options} agent={agent} onChange={setAgent}
+            onOpen={() => expand(true)} pending={complete && page.data?.next_cursor != null && !page.error} />
           <div className="report-sort">Sort <Dropdown label="Sort reports" options={[['', 'Default order'], ['name', 'Agent name'],
             ['human', 'Human then agent'], ['latest', 'Latest activity']]} value={order} onChange={setOrder} /></div>
         </div>}
         {(lines.error || groupValue(agent)) && <ResourceStatus resource={lines} label="reporting lines" />}
-        {agent && entries.length > 0 && !visibleEntries.length && !page.pending && (!groupValue(agent) || lines.data) && <p role="status">No matching reports.</p>}
+        {agent && entries.length > 0 && !visibleEntries.length && !page.pending && !page.error && (!groupValue(agent) || lines.data) && <p role="status">No matching reports.</p>}
         <AssigneeReportList previewLimit={previewLimit} navigation={navigation} trimmed={team}
-          entries={orderReports(visibleEntries, order, lines.data?.items || [], profileName)} label={label} revision={revision} project={project}
+          entries={orderReports(visibleEntries, page.data?.next_cursor ? '' : order, lines.data?.items || [], profileName)} label={label} revision={revision} project={project}
           projectNames={projectNames} reportFilters={filters} onWatchChanged={watching && viewer ? onWatchChanged : undefined} />
         <LoadMore page={page} label="assignees" />
       </ReportsLayout>
@@ -893,14 +896,14 @@ const assigneeViews = [
 
 const signedAssigneeViews = [...assigneeViews, { value: 'watching', label: 'Watching' }]
 
-export default function Reports({
+export default function Reports({ rosterPages,
   showAskPreview, previewLimit, navigation, revision, viewer, project, projects, assigneeView = 'active',
   onAssigneeViewChange, presenceScope, hideRequests, onClearHiddenRequests, teamAsks, team, sharedRequests, onAccessBlocked, onOtherRequests,
 }) {
   const view = assigneeView === 'watching' && !viewer ? 'active' : assigneeView
   const presence = viewer?.kind === 'human' && presenceScope &&
     <ReportPresence key={`${viewer.id}:${presenceScope}`} scope={presenceScope} />
-  const reportProps = { showAskPreview, previewLimit, navigation, revision, viewer, view, hideRequests, teamAsks, team, sharedRequests, onAccessBlocked, onOtherRequests }
+  const reportProps = { rosterPages, showAskPreview, previewLimit, navigation, revision, viewer, view, hideRequests, teamAsks, team, sharedRequests, onAccessBlocked, onOtherRequests }
   const heading = useRef(null)
   const assigneeControl = useRef(null)
   const projectNames = useMemo(() => projects && new Map(projects.map(({ prefix, title }) => [prefix, title])), [projects])
