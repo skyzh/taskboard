@@ -62,7 +62,7 @@ export default function PermissionSettings({ actor, project, projects, revision,
     </label>}
     <ResourceStatus resource={directory} label="permissions" />
     {person && <>
-      <IdentitySelect key={project} label="Person or agent" people={items} describe={personLabel}
+      <IdentitySelect key={`person-${project}`} label="Person or agent" people={items} describe={personLabel}
         value={person.id} onChange={id => { setResult(null); setSelected(id) }} disabled={busy} />
       <h3>Board</h3>
       <dl className="permission-list">
@@ -82,8 +82,8 @@ export default function PermissionSettings({ actor, project, projects, revision,
     </>}
     {result && <p role={result.error ? 'alert' : 'status'}>{result.message}</p>}
     {active && selectedProject &&
-      <ProjectDriSettings key={project} actor={actor} project={selectedProject} revision={revision} onChanged={onChanged} />}
+      <ProjectDriSettings key={`dri-${project}`} actor={actor} project={selectedProject} revision={revision} onChanged={onChanged} />}
     {selectedProject?.visibility === 'ring1' && selectedProject.can_manage_ring1 === true &&
-      <RingOneSettings key={project} project={project} revision={revision} onChanged={onChanged} />}
+      <RingOneSettings key={`ring-${project}`} project={project} revision={revision} onChanged={onChanged} />}
   </section>
 }
