@@ -19,6 +19,7 @@ from taskboard_server.managed_ready_operator import locked_state
 from taskboard_server.managed_ready_service import Enrollment, _config, _join_board_wide, _progress, _run_scope
 from taskboard_server.sender_schedule import SchedulerCounts, SenderSchedule
 import tasks_app_wake_activity as app_wake_activity
+import tasks_decision_edits as answers
 import tasks_goal_outcomes as outcomes
 import tasks_goal_wake_receipts as goal_wakes
 from tasks_goal_wake_receipts import receipt as goal_receipt
@@ -155,8 +156,49 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertEqual(len(self.wire), 1)
 
     def test_app_wake_and_shared_cli_link_the_exact_ready_start(self):
+        self.deliver_and_start(self.fixture.create()["task"])
+
+    def test_corrected_answer_survives_app_delivery_until_signed_pickup(self):
         fixture = self.fixture
+        service = fixture.service
+        human, responder = service.login(service.app(portal_reader=True, decision_answer_edits=True), "Sam")
         ticket = fixture.create()["task"]
+        fixture.board.invoke("advance-task", {
+            "id": ticket, "transition": "start", "note": "Review the export.",
+        }, write=True)
+        fixture.board.invoke("advance-task", {
+            "id": ticket, "transition": "assign-human", "on": responder, "note": "Which format?",
+            "options": '["CSV", "JSON"]', "selection_mode": "single",
+        }, write=True)
+        path = f"/api/v1/tasks/{ticket}"
+        request = service.call(human, path).json["task"]["decision_request_id"]
+        service.call(human, path + "/decision", method="POST", json={
+            "request_id": request, "choice": "CSV", "note": "Original export answer.",
+        })
+        receipt = f"{path}/decision/{request}"
+        original = service.call(human, receipt).json["answer"]
+        event = original["event_id"]
+        change = {"answer_event_id": event, "generation": 1, "choice": "JSON", "note": "Corrected export answer."}
+        edited = service.call(human, receipt, method="PATCH", json=change).json["answer"]
+        self.assertEqual((edited["event_id"], edited["generation"], edited["can_edit"]), (event, 2, True))
+
+        summary, offer = self.deliver_and_start(ticket)
+        for text in (summary, offer):
+            self.assertNotIn(original["note"], text)
+            self.assertNotIn(edited["note"], text)
+        with closing(service.connect()) as db:
+            frozen = answers.current_answers(db, [event])[event]
+            self.assertEqual((frozen["lock_reason"], frozen["generation"], frozen["note"]),
+                             ("pickup", 2, change["note"]))
+        service.call(human, receipt, method="PATCH", status=409,
+                     json={**change, "generation": 2, "note": "Too late."})
+        self.assertEqual(service.call(human, receipt).json["answer"], {**edited, "can_edit": False})
+        activity = service.call(fixture.board.client, f"/api/v1/activity/{event}").json
+        self.assertEqual((activity["id"], activity["note"], activity["context"]["choice"]),
+                         (event, change["note"], "JSON"))
+
+    def deliver_and_start(self, ticket):
+        fixture = self.fixture
         self.established_idle()
         status, envelope = self.poll(30)
         self.assertEqual(status, "accepted")
@@ -174,9 +216,9 @@ class InboxBatchTest(service.BackendTestCase):
                                                         "--wake-member", reference)
             self.assertNotEqual(code, 0)
             self.assertIn(f"tasks --shared next --wake-member {reference}", error)
-            code, output, error = fixture.service.shared_cli(client, "next", "--wake-member", reference)
+            code, offer, error = fixture.service.shared_cli(client, "next", "--wake-member", reference)
             self.assertEqual((code, error), (0, ""))
-            self.assertIn(f'start {ticket} "<current step>" --wake-member {reference}', output)
+            self.assertIn(f'start {ticket} "<current step>" --wake-member {reference}', offer)
             code, output, error = fixture.service.shared_cli(client, "start", ticket, "Check the sample.",
                                                              "--wake-member", reference)
             self.assertEqual((code, error), (0, ""))
@@ -186,6 +228,7 @@ class InboxBatchTest(service.BackendTestCase):
             "project": managed.PROJECT, "action": "wake", "wake_status": "all",
         }).json["items"]
         self.assertEqual((history["start_event_id"], history["delivery"]), (event, None))
+        return summary, offer
 
     def test_read_only_preview_matches_signed_watcher_and_accepted_app_members(self):
         fixture = self.fixture
