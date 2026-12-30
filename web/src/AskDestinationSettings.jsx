@@ -1,3 +1,4 @@
+import IdentitySelect from './IdentitySelect.jsx'
 import React, { useState } from 'react'
 import { queryPath, useLoadedPages, useResource } from './data.js'
 import { LoadMore, profileName, ResourceStatus } from './shared.jsx'
@@ -18,15 +19,11 @@ export default function AskDestinationSettings({ project, revision }) {
     <section className="panel settings-panel" aria-labelledby="ask-destination-heading">
       <h2 id="ask-destination-heading">Incoming agent decisions</h2>
       <p>Choose where agents open a decision for you. Your signed answer is saved on the original ticket.</p>
-      <label className="settings-preference">
-        Applies to
-        <select value={agent} disabled={mutation.saving} onChange={event => selectAgent(event.target.value)}>
-          <option value="">Your default</option>
-          {(agents.data?.items || []).filter(person => person.kind === 'agent').map(person => (
-            <option key={person.id} value={person.id}>{profileName(person.id, person)}</option>
-          ))}
-        </select>
-      </label>
+      <IdentitySelect label="Applies to" searchLabel="Search loaded agents" value={agent}
+        people={(agents.data?.items || []).filter(person => person.kind === 'agent')}
+        describe={person => profileName(person.id, person)} disabled={mutation.saving} onChange={selectAgent}>
+        <option value="">Your default</option>
+      </IdentitySelect>
       <LoadMore page={agents} label="project agents" />
       <ResourceStatus resource={preference} label="your decision destination" />
       {value && <label className="settings-preference">

@@ -1,3 +1,4 @@
+import IdentitySelect from './IdentitySelect.jsx'
 import React, { useEffect, useId, useRef, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { request, useLoadedPages } from './data.js'
@@ -58,11 +59,13 @@ function GuidanceRow({ project, field, title, entry, reload, editable, prompt = 
         {editable && !editing && <button ref={editButton} type="button" aria-label={`Edit ${title.toLowerCase()} ${label}`}
           onClick={() => { setDraft(entry.guidance); setResult(null) }}>Edit</button>}
       </div>
-      {agentPicker && <GuidancePicker {...agentPicker} disabled={saving} onChange={value => {
+      {agentPicker && <IdentitySelect {...agentPicker} searchLabel="Search loaded agents" disabled={saving} onChange={value => {
         setDraft(null)
         setResult(null)
         agentPicker.onChange(value)
-      }} />}
+      }}>
+        <option value="">Project default</option>
+      </IdentitySelect>}
       {children}
       {entry?.source && <p className="report-note">{sourceLabels[entry.source]}</p>}
       {editing ? <form ref={form} className="ownership-form" data-reload-blocked={saving || draft !== entry.guidance}
@@ -138,7 +141,7 @@ export function AgentPromptSettings({ project, projects, revision, initialPrompt
         const entry = resource.data?.prompts?.[field]
         const agentPicker = canSelectAgent ? {
           label: 'Applies to', value: agent,
-          choices: [['', 'Project default'], ...agents.map(person => [person.id, profileName(person.id, person)])],
+          people: agents, describe: person => profileName(person.id, person),
           onChange: id => setAgentSelection({ project: scope, id }),
         } : null
         return <GuidanceRow key={`${scope}:${field}`} rowId={`agent-prompt-${field}`}

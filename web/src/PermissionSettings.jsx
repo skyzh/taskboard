@@ -1,3 +1,4 @@
+import IdentitySelect from './IdentitySelect.jsx'
 import React, { useState } from 'react'
 import { queryPath, request, useResource } from './data.js'
 import { ResourceStatus } from './shared.jsx'
@@ -33,15 +34,8 @@ export default function PermissionSettings({ actor, project, projects, revision,
   const person = items.find(item => item.id === selected) || items.find(item => item.id === actor.id) || items[0]
   const selectedProject = projects?.find(item => item.prefix === project)
   const title = selectedProject?.title || project
-  const names = new Map()
-  for (const { kind, name } of items) {
-    const key = `${kind}:${name}`
-    names.set(key, (names.get(key) ?? 0) + 1)
-  }
   function personLabel(item) {
-    const duplicate = names.get(`${item.kind}:${item.name}`) > 1
-    const disambiguation = item.handle ? `@${item.handle}` : duplicate ? item.id : ''
-    return [item.name, kinds[item.kind], disambiguation].filter(Boolean).join(' · ')
+    return [item.name, kinds[item.kind], item.handle && `@${item.handle}`].filter(Boolean).join(' · ')
   }
 
   async function change(path, allowed, label) {
@@ -49,7 +43,7 @@ export default function PermissionSettings({ actor, project, projects, revision,
     setResult(null)
     try {
       await request(path, { method: 'PUT', body: { principal: person.id, allowed } })
-      setResult({ message: `${label} updated for ${person.name}.` })
+      setResult({ message: `${label} updated for ${personLabel(person)} (${person.id}).` })
       onChanged()
     } catch (error) {
       setResult({ error: true, message: error.message })
@@ -68,11 +62,8 @@ export default function PermissionSettings({ actor, project, projects, revision,
     </label>}
     <ResourceStatus resource={directory} label="permissions" />
     {person && <>
-      <label className="settings-preference">Person or agent
-        <select aria-label="Person or agent" value={person.id} onChange={event => { setResult(null); setSelected(event.target.value) }} disabled={busy}>
-          {items.map(item => <option key={item.id} value={item.id}>{personLabel(item)}</option>)}
-        </select>
-      </label>
+      <IdentitySelect key={`person-${project}`} label="Person or agent" people={items} describe={personLabel}
+        value={person.id} onChange={id => { setResult(null); setSelected(id) }} disabled={busy} />
       <h3>Board</h3>
       <dl className="permission-list">
         <Permission label="Create project" value={person.permissions.create_projects}
@@ -91,8 +82,8 @@ export default function PermissionSettings({ actor, project, projects, revision,
     </>}
     {result && <p role={result.error ? 'alert' : 'status'}>{result.message}</p>}
     {active && selectedProject &&
-      <ProjectDriSettings key={project} actor={actor} project={selectedProject} revision={revision} onChanged={onChanged} />}
+      <ProjectDriSettings key={`dri-${project}`} actor={actor} project={selectedProject} revision={revision} onChanged={onChanged} />}
     {selectedProject?.visibility === 'ring1' && selectedProject.can_manage_ring1 === true &&
-      <RingOneSettings key={project} project={project} revision={revision} onChanged={onChanged} />}
+      <RingOneSettings key={`ring-${project}`} project={project} revision={revision} onChanged={onChanged} />}
   </section>
 }

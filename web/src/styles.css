@@ -1703,6 +1703,10 @@ p.ticket-heading-kind { margin: .25rem 0; }
   min-height: 2.75rem;
   gap: .5rem;
 }
+.identity-select { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.identity-select label { display: grid; gap: .25rem; width: 100%; grid-template-columns: minmax(0, 1fr); }
+.identity-select :is(input, select, button) { min-width: 0; min-height: 2.75rem; }
+.identity-select > div { display: flex; flex-wrap: wrap; gap: .5rem; }
 .settings-preference.settings-welcome-banner { display: flex; }
 .settings-browser-zone { margin-top: .3rem; color: var(--muted); font-size: .88rem; overflow-wrap: anywhere; }
 .theme-preference {
