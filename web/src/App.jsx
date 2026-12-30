@@ -449,7 +449,10 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const requestedReportsProject = reportsParams?.get('project')
   const requestedAssigneeView = reportsParams?.get('view')
   const hideReportRequests = reportsParams?.get('hide_requests') === 'true'
-  const [sessionPath] = useState(() => !preview && (reportsParams || taskAnchor === 'stats')
+  const questionPage = (taskAnchor === 'notifications' && taskParams.get('type') === 'question')
+    || Boolean((attentionRequest || decisionRequest) && taskParams.has('inbox-at'))
+  const [questionStartup] = useState(questionPage)
+  const [sessionPath] = useState(() => !preview && (reportsParams || taskAnchor === 'stats' || questionStartup)
     ? '/session?revision=true' : '/session')
   const sessionResource = useResource(sessionPath)
   const canWatch = ['human', 'agent'].includes(sessionResource.data?.actor?.kind)
@@ -497,6 +500,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const [revision, setRevision] = useState(0)
   const [initialConfirmed, setInitialConfirmed] = useState(false)
   const contentRevision = initialConfirmed && revision === 1 ? 0 : revision
+  const questionRevision = questionPage ? contentRevision : revision
   const [connection, setConnection] = useState({ stale: false })
   const syncState = useBoardUpdateState(connection)
   const revisionWatcher = useRef(null)
@@ -590,8 +594,9 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const summaryView = !preview && view === 'reports' && !namedReports
   const canReadProjects = hasSession || publicProjectView
   // The directory authorizes its own request. Keep its result behind the existing session gate.
-  const startProjectsWithSession = summaryView && sessionResource.pending
-  const projectList = useResource(canReadProjects || startProjectsWithSession ? '/projects' : null, revision)
+  const startProjectsWithSession = summaryView && !questionStartup && sessionResource.pending
+  const projectList = useResource(canReadProjects || startProjectsWithSession ? '/projects' : null,
+    questionStartup ? contentRevision : revision)
   const projectDirectory = canReadProjects ? projectList.data : undefined
   const visibleProjects = projectDirectory?.items
   const defaultProject = projectDirectory?.default_project
@@ -818,8 +823,8 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   useEffect(() => {
     if ((!hasSession && !sessionUnavailable) || preview) return
     const watcher = watchBoardRevision(confirmed => {
-      // Stats and Team start after the session snapshot. Earlier reads such as
-      // the project directory still need their first confirmation.
+      // Reuse only reads started after the session snapshot. Ticket detail and
+      // the Reports directory start earlier and still need their first refresh.
       if (confirmed) setInitialConfirmed(true)
       refresh()
     }, updateConnection, {
@@ -1184,7 +1189,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
             profileResource={assigneeResource} reportSections={assigneeSections}
             reportsHref={profileReportsHref}
             viewer={verified ? session.data.actor : null} portalReader={portalReader} onWatchChanged={refresh} />}
-          {view === 'notifications' && <Notifications session={session} verified={verified} revision={revision}
+          {view === 'notifications' && <Notifications session={session} verified={verified} revision={questionRevision}
             onChanged={refresh} fragment={fragment} project={projectRead} projects={visibleProjects} />}
           {view === 'activity' && <WorkLog requested={linkedEvent} revision={revision} ownerProfiles={overview.data?.owner_profiles}
             fragment={fragment} project={projectRead} onFiltersChange={writeFilterFragment} />}
@@ -1212,7 +1217,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
                 kanbanNavigation={kanbanNavigation} listNavigation={listNavigation} queueReturn={queueReturn} fragment={fragment} />
             </>
           )}
-          {view === 'task' && <TaskDetail key={selected} id={selected} revision={revision} session={session}
+          {view === 'task' && <TaskDetail key={selected} id={selected} revision={revision} questionRevision={questionRevision} session={session}
             preferredProject={defaultProject} returnHref={fromQueue ? queueReturn.current.board : undefined}
             allProjects={allProjectRead} detailProject={recordScope ? projectRead : undefined}
             fromSearch={fromSearch} history={recordHistory} progression={progression} detailContext={taskContext}

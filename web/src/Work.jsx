@@ -720,7 +720,7 @@ export function KnowledgeRecordTools({ id, detail, revision, children }) {
   </>
 }
 
-export function TaskDetail({ id, revision, session, onChanged,
+export function TaskDetail({ id, revision, questionRevision = revision, session, onChanged,
   preferredProject = 'T', returnHref, fromSearch, history, progression, allProjects, detailProject, detailContext,
   decisionProject, attentionRequest, decisionRequest, preview }) {
   const [checklistOpen, setChecklistOpen] = useState(true)
@@ -755,9 +755,10 @@ export function TaskDetail({ id, revision, session, onChanged,
     record, canOpenGraph && !history && !progression, revision,
   )
   const inboxPass = useMemo(() => readAskInboxPass(new URLSearchParams(detailContext)), [detailContext])
-  const waitForQuestion = actorKind === 'human' && inboxPass?.at && (attentionRequest || decisionRequest) && !task
+  const waitForQuestion = inboxPass?.at && (attentionRequest || decisionRequest)
+    && (session.pending || (actorKind === 'human' && !task))
   const activity = useLoadedPages(history || showGraph || waitForQuestion ? null : `/tasks/${id}/activity`,
-    progression ? { view: 'progression' } : {}, revision, activityPageOptions)
+    progression ? { view: 'progression' } : {}, inboxPass?.at ? questionRevision : revision, activityPageOptions)
   const canWatch = signedIn && task && !history && !knowledge && !showProgression
   const canAnswer = task && mayAnswer(task, session)
   const human = session.data?.actor?.kind === 'human'
@@ -767,7 +768,7 @@ export function TaskDetail({ id, revision, session, onChanged,
   const attention = useAttentionRequestsPage({
     taskId: id, requestId, readRequests: human && !history && !progression && !knowledge,
     viewer: session.data?.actor,
-  }, revision)
+  }, questionRevision)
   const loadingAttention = decisionRequest === undefined && ((session.pending && !session.data)
     || (attention.pending && !attention.data && !attention.error))
   const decisionsReturnHref = decisionPass ? askInboxReturnHref(decisionProject, decisionPass) : decisionsHref(decisionProject)
@@ -1037,7 +1038,7 @@ export function TaskDetail({ id, revision, session, onChanged,
   )
   if (!human || !inboxPass?.at || !(requestId || decisionRequest)) return content
   const after = requestId ? { kind: 'request', id: requestId } : { kind: 'decision', id: decisionRequest }
-  return <QuestionInboxReads key={viewerId} project={decisionProject} revision={revision} pass={inboxPass} after={after}>
+  return <QuestionInboxReads key={viewerId} project={decisionProject} revision={questionRevision} pass={inboxPass} after={after}>
     {content}
   </QuestionInboxReads>
 }

@@ -44,6 +44,7 @@ before(async () => {
           }
           export * from '/src/data.js'
           export function useResource(path, ...args) {
+            globalThis[Symbol.for('tasks.layout.request')]?.(path)
             const read = globalThis[Symbol.for('tasks.layout.resources')]
             return read ? read(path === '/session?revision=true' ? '/session' : path) : useLiveResource(path, ...args)
           }
@@ -965,4 +966,31 @@ test('Ongoing uses snapshot time for ages and places current work above Now even
   assert.match(past, /data-ticket-key="T-2".*Reported .*just now/s)
   for (const id of [1, 3, 4]) assert.ok(future.includes('data-ticket-key="T-' + id + '"'))
   assert.match(future, /Waiting for 2 minutes/)
+})
+
+test('Question startup requests a viewer baseline and waits for identity before reading the queue', t => {
+  const key = Symbol.for('tasks.layout.request')
+  t.after(() => { delete globalThis[key] })
+  for (const [fragment, question] of [
+    ['#notifications?type=question', true], ['#notifications?type=fyi', false],
+    ['#task-26?attention-request=20&inbox-at=2026-12-29T17:22:00Z', true],
+    ['#task-26?decision-request=20&inbox-at=2026-12-29T17:22:00Z', true],
+    ['#task-26', false],
+  ]) {
+    const requests = []
+    globalThis[key] = path => { if (path) requests.push(path) }
+    render(fragment, {
+      readResource: path => ({ pending: path === '/session' }),
+      readPages(path) {
+        if (path) requests.push(path)
+        return {}
+      },
+    })
+    assert.ok(requests.includes(question ? '/session?revision=true' : '/session'), fragment)
+    assert.ok(!requests.some(path => path.startsWith('/notifications/')), fragment)
+    if (fragment.startsWith('#task-')) {
+      assert.ok(requests.includes('/tasks/26'))
+      assert.equal(requests.includes('/tasks/26/activity'), !question)
+    }
+  }
 })
