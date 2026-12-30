@@ -188,6 +188,16 @@ class Host:
             extensions = HourlyExtensions(board, self.clock)
         if self.ready:
             self._start_ready(board, locks)
+        directory = os.environ.get("TASKS_COMPLETED_RELEASE")
+        if directory and self.serving and schedule and self.scopes:
+            from taskboard_server.completed_release import consume
+
+            observer = Thread(target=consume, name="taskboard-completed-release", daemon=True,
+                              args=(directory, CHECKOUT or PACKAGE, self.status,
+                                    {scope.recipient for scope in self.scopes}, board, stop))
+            observer.start()
+            locks.callback(observer.join)
+            locks.callback(stop.set)
         self.active.set()
         locks.callback(self.active.clear)
         service.serve(self.status, CHECKOUT or PACKAGE, self.ledger, self.server, self.slug,

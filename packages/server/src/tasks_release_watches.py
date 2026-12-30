@@ -172,6 +172,18 @@ def _check_trial(db, trial, item):
         raise ValueError("The approved deployment registration changed.")
 
 
+def apply_completed(db, config, item, *, started_at):
+    """Consume a verified completed release within the caller's ledger transaction."""
+    deployed = _validate(item)
+    start = _time(started_at)
+    if (item["condition"] != "deployed" or item["ancestors"]
+            or item["main_tip"] != item["commit"] or start > deployed):
+        raise ValueError("Expected an exact completed deployment.")
+    # Ledger timestamps have whole-second precision. An event in the same
+    # second cannot prove it preceded the start of preparation.
+    return _apply(db, config, item, deployed, before=start.replace(microsecond=0))
+
+
 def apply(db, config, item):
     trial = None
     if isinstance(item, dict) and "trial" in item:
@@ -179,7 +191,10 @@ def apply(db, config, item):
         trial = item.pop("trial")
         if not isinstance(trial, dict):
             raise ValueError("Expected an exact deployment trial.")
-    at = _validate(item)
+    return _apply(db, config, item, _validate(item), trial=trial)
+
+
+def _apply(db, config, item, at, *, trial=None, before=None):
     require_release_schema(db)
     repo, condition, commit, attempt = (item[k] for k in ("repo", "condition", "commit", "attempt"))
     result = {"recorded": 0, "resumed": 0}
@@ -204,6 +219,10 @@ def apply(db, config, item):
                     and receipt["at"] == item["deployed_at"]):
                 return result
             raise ValueError("A different deployment has already been recorded.")
+    if before is not None:
+        rows = [row for row in rows if row["kind"] == "github_commit"
+                and row["action"] == "resume" and not row["contains_change"]
+                and row["created_at"] and _time(row["created_at"]) < before]
     proofs = _merge_receipts(db, rows)
     for row in rows:
         key = (row["project_prefix"], row["source_id"])
@@ -228,6 +247,8 @@ def apply(db, config, item):
                   and wait.get("github_release") == expected and at > _time(task["at"])
                   and watcher_identity.eligible(db, project, task["dri"])
                   and verifier.external_wait_proof(db, task, context))
+        if before is not None and (not resume or _time(task["at"]) >= before):
+            continue
         evidence = {**expected, "commit": commit, "main_tip": item["main_tip"], "attempt": attempt,
                     "at": item.get("deployed_at", item["observed_at"]), "ready_owner": task["dri"] if resume else None}
         if trial is not None:
