@@ -8507,6 +8507,7 @@ def create_app(
                                   task["waiting_on"], links, context, at=at)
             if review:
                 goal_review_receipts.record(connection, task, event, occurrence_key)
+            goal_outcomes.park_between_runs(connection, task, key, event, at, due_at=occurrence.get("due_at"))
             if recovery_at:
                 app_wake_activity.signed_recovery(connection, key, project, event, recovery_at)
             ledger.bump_revision(connection, project)
