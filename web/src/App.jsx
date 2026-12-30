@@ -2,7 +2,7 @@ import { activityTicketSelector, findActivityTicket, reportTicketSelector, repor
 import { InboxPreviewEnabled } from './InboxPreview.jsx'
 import './inbox-preview.css'
 import { usePersonalOption } from './usePersonalOption.js'
-import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BoardLink, useBoardLocation, useContentTitle } from './BoardNavigation.jsx'
 import { legacyLocation, routeAddress, teamOverviewAnchor } from './boardRoutes.js'
 import { ArrowUpRight, RefreshCw, X } from 'lucide-react'
@@ -853,6 +853,7 @@ function Board({ previewNotice, tourSteps, readSession, branding = defaultSiteBr
   }, [])
   const fastRefresh = view === 'reports' && !namedReports && !reportPage
   const refreshInterval = revisionInterval(reportPage ? activeChild : null, fastRefresh)
+  const currentInterval = useEffectEvent(() => refreshInterval)
   useEffect(() => watchFrontendBuild(setUpdateAvailable, { interval: fastRefresh ? 5_000 : 60_000 }), [fastRefresh])
   useEffect(() => {
     if ((!hasSession && !sessionUnavailable) || preview) return
@@ -863,7 +864,7 @@ function Board({ previewNotice, tourSteps, readSession, branding = defaultSiteBr
       refresh()
     }, updateConnection, {
       sessionRevision: sessionResource.data?.viewer_revision,
-      interval: refreshInterval,
+      interval: currentInterval(),
       websocket: fastRefresh && websocket,
     })
     revisionWatcher.current = watcher
@@ -871,7 +872,10 @@ function Board({ previewNotice, tourSteps, readSession, branding = defaultSiteBr
       revisionWatcher.current = null
       watcher.stop()
     }
-  }, [hasSession, sessionUnavailable, sessionResource.data?.viewer_revision, preview, refresh, updateConnection, websocket, fastRefresh, refreshInterval])
+  }, [hasSession, sessionUnavailable, sessionResource.data?.viewer_revision, preview, refresh, updateConnection, websocket, fastRefresh])
+  useEffect(() => {
+    revisionWatcher.current?.setInterval(refreshInterval)
+  }, [refreshInterval])
   function retryBoard() {
     if (sessionUnavailable) sessionResource.retry()
     revisionWatcher.current?.retry()

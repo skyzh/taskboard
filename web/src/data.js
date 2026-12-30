@@ -277,6 +277,18 @@ export function watchBoardRevision(onChange, onStatus, { websocket = false, inte
   window.addEventListener('blur', foregroundChanged)
   foregroundChanged()
   return {
+    // Navigating between Team and Activity changes the polling cadence.
+    // Check immediately, keeping the last revision for comparison on Back.
+    setInterval(next) {
+      if (next === interval) return
+      interval = next
+      if (!foreground) return
+      window.clearInterval(timer)
+      active?.abort()
+      active = null
+      check()
+      timer = window.setInterval(check, interval)
+    },
     retry: () => poll({ probe: true, refresh: true }),
     stop() {
       boardReads.removeEventListener('backend-error', probeBackend)
