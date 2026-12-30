@@ -1064,6 +1064,7 @@ def arguments(argv=None):
     cue_pause = commands.add_parser("cue-pause", help="Pause or clear a watcher cue on your ticket.")
     cue_pause.add_argument("id", type=task_id)
     cue_pause.add_argument("kind", choices=("stalled", "goal", "explore"))
+    cue_pause.add_argument("--event", type=nonblank, help="Current event from show for Still working until or early resume.")
     cue_expiry = cue_pause.add_mutually_exclusive_group(required=True)
     cue_expiry.add_argument("--until", type=nonblank, help="Expiry in UTC, such as 2026-11-27T10:45:00Z.")
     cue_expiry.add_argument("--minutes", type=nonblank, help="Pause for this many minutes.")

@@ -140,6 +140,8 @@ def inbox_event_summary(items: tuple[InboxWakeItem, ...], *, project: str | None
     preview_items = items[:PREVIEW_LIMIT]
     remainder = ", and more" if count > PREVIEW_LIMIT else ""
     tail = "Full queue in signed Inbox. "
+    if not stalled_context and any(item.kind == "in_progress" for item in items):
+        tail += "Use Still working until on the current step for up to 10 minutes. Park between runs. "
     if any(item.kind == "wait-review" and item.due_at for item in items):
         tail += "Review what still blocks the Waiting ticket and record the outcome in signed Inbox. "
     elif items[0].kind == "wait-review":

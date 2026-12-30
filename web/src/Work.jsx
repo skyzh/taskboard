@@ -1,5 +1,6 @@
 import { useReportingLines } from './ReportingLines.jsx'
 import { groupChoices, groupValue } from './driGroups.js'
+import StillWorking from './StillWorking.jsx'
 import TicketAttachments from './TicketAttachments.jsx'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BackLink, BoardLink, NavigationLabel, NavigationLink, useBoardLocation, useContentTitle } from './BoardNavigation.jsx'
@@ -920,6 +921,10 @@ export function TaskDetail({ id, revision, questionRevision = revision, session,
               <div>Peer result acknowledged{returned.reference && <> in <TaskLink reference={returned.reference} /></>}.</div>
               {task.dri && <div><Assignee task={task} compact /> will decide the next step.</div>}
             </> : <Markdown text={task.note} relatedTasks={inlineRelatedTasks} />}
+            {!preview && actorKind === 'agent' && viewerId === task.dri && state === 'in_progress'
+              && record.stalled_pause !== undefined &&
+              <StillWorking key={JSON.stringify([viewerId, task.event_id, record.stalled_pause])}
+                ticket={task.key} event={task.event_id} pause={record.stalled_pause} onChanged={onChanged} />}
             {record.goal?.parked_note && <>
               <h3>Owner’s note</h3>
               <Markdown text={record.goal.parked_note} relatedTasks={inlineRelatedTasks} />

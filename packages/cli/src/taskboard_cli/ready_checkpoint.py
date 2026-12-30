@@ -1138,14 +1138,20 @@ def raft_stalled_work(offer, channel, message_id, can_wake, *, record_wake=None)
         controls = ""
         if offer.get("requires_disposition"):
             controls = f" Acknowledge: ./tasks --shared cue-ack {ticket} {event}, or park."
-        controls += f" Pause: ./tasks --shared cue-pause {ticket} stalled --minutes N --reason REASON."
-        action = f"{identity}Check {inbox} {outcome}{controls}"
-        title = f"{action} Open {url}."
-        if len(title) > RAFT_REMINDER_TITLE_LIMIT:
-            # Keep equal ticket and event numbers on distinct boards separate when omitting the URL.
+
+        def reminder(pause):
+            action = f"{identity}Check {inbox} {outcome}{controls} {pause}"
+            title = f"{action} Open {url}."
+            if len(title) <= RAFT_REMINDER_TITLE_LIMIT:
+                return title
             board = sha256(offer["board"].encode()).hexdigest()[:12]
-            title = f"{action} Board {board}."
-        return wake_with_title(title, channel, message_id, can_wake, record_wake=record_wake,
+            return f"{action} Board {board}."
+
+        # Each wording makes its own length decision before the document URL is shortened.
+        command = f"./tasks --shared cue-pause {ticket} stalled"
+        previous = reminder(f"Pause: {command} --minutes N --reason REASON.")
+        title = reminder(f"Still working until: {command} --event {event} --minutes 5 --reason REASON.")
+        return wake_with_title(title, channel, message_id, can_wake, record_wake=record_wake, previous_title=previous,
                                title_prefix=f"{identity}Open {url} ",
                                retry_outstanding=offer.get("requires_disposition", False), cue="stalled",
                                cue_identity=f"{ticket}:{event}", document_url=url, stalled_context=offer.get("stalled_context"))
@@ -1172,10 +1178,27 @@ def without_stalled_context(text):
     disposition = "|".join(map(re.escape, (
         STALLED_WORK_DISPOSITION,
         STALLED_WORK_COMPACT_DISPOSITION,
+        "Check the owner and next runnable step. Resume or route runnable work, wait on a named prerequisite with "
+        "clearing evidence, or Park with a reason and revisit time.",
         "Resume actionable work or Park it with a reason and revisit time.",
         "Resume or Park with a reason and revisit.",
     )))
     return re.sub(rf" Stalled In progress: [^.]+\. (?:{disposition})", "", text)
+
+
+def _wake_title_options(body, document_url):
+    short_prompt = "Take the next actionable Inbox item and repeat until none remain."
+    options = [(body, INBOX_DRAIN), (body, short_prompt)]
+    if document_url:
+        board = sha256(document_url.encode()).hexdigest()[:12]
+        compact_body = body.replace(f"Open {document_url}.", f"Board {board}.")
+        compact_body = compact_body.replace(f", then open {document_url}", f" (board {board})")
+        options.append((compact_body, short_prompt))
+    text, prompt = options[-1]
+    compact_body = (text.replace(f" {_RECHECK_INBOX}", "")
+                    .replace("Check signed Inbox with ./tasks --shared next --wake.", "Use ./tasks --shared next --wake.")
+                    .replace(" Finish or record the blocker and next check.", ""))
+    return options, (compact_body, prompt)
 
 
 def wake_with_title(title, channel, message_id, can_wake, status="scheduled,fired", *, record_wake=None, ready_event=None,
@@ -1187,17 +1210,12 @@ def wake_with_title(title, channel, message_id, can_wake, status="scheduled,fire
     if cue is not None:
         # Keep the trailing receipt marker in place for Ready and goal deduplication.
         body, separator, marker = title.rpartition(" [") if title.endswith("]") else (title, "", "")
-        short_prompt = "Take the next actionable Inbox item and repeat until none remain."
-        options = [(body, INBOX_DRAIN), (body, short_prompt)]
-        if document_url:
-            board = sha256(document_url.encode()).hexdigest()[:12]
-            compact_body = body.replace(f"Open {document_url}.", f"Board {board}.")
-            compact_body = compact_body.replace(f", then open {document_url}", f" (board {board})")
-            options.append((compact_body, short_prompt))
-        text, prompt = options[-1]
-        compact_body = (text.replace(f" {_RECHECK_INBOX}", "")
-                        .replace("Check signed Inbox with ./tasks --shared next --wake.", "Use ./tasks --shared next --wake.")
-                        .replace(" Finish or record the blocker and next check.", ""))
+        options, (compact_body, prompt) = _wake_title_options(body, document_url)
+        if cue == "stalled":
+            if previous_title:
+                prior, compact_prior = _wake_title_options(previous_title, document_url)
+                matching_titles.update(f"{value} {suffix}" for value, suffix in (*prior, compact_prior))
+            compact_body = compact_body.replace(" Acknowledge: ", " ").replace(", or park.", ".")
         compact = (compact_body, prompt)
         matching_titles.update(f"{text} {prompt}{separator}{marker}" for text, prompt in (*options, compact))
         if stalled_context:

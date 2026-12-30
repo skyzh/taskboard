@@ -143,7 +143,7 @@ class RaftActionRoutesTest(unittest.TestCase):
             "set-goal-review-time": ("POST", "id time", ""),
             "my-cue-pauses": ("GET", "", ""),
             "acknowledge-stalled-cue": ("POST", "id event", ""),
-            "set-cue-pause": ("POST", "id kind", "until minutes reason"),
+            "set-cue-pause": ("POST", "id kind", "event until minutes reason"),
             "my-agent-delivery-choice": ("GET", "", ""),
             "confirm-agent-delivery-choice": ("POST", "mechanism revision", ""),
             "my-wake-subscriptions": ("GET", "", "project"),

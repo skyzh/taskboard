@@ -735,8 +735,8 @@ class ReadyCheckpointTest(test_tasks_service.BackendTestCase):
                      "Open https://example.test/tasks/#task-COURSE-3 to continue or record the blocker.")
         title = ("Taskboard idle follow-up for COURSE-3 (event 19). "
                  "Check signed Inbox with ./tasks --shared next --wake. Finish or record the blocker and next check. "
-                 "Pause: ./tasks --shared cue-pause COURSE-3 stalled --minutes N --reason REASON. "
-                 f"Open https://example.test/tasks/#task-COURSE-3. {INBOX_DRAIN}")
+                 "Still working until: ./tasks --shared cue-pause COURSE-3 stalled --event 19 --minutes 5 --reason REASON. "
+                 "Open https://example.test/tasks/#task-COURSE-3. Take the next actionable Inbox item and repeat until none remain.")
         with patch("taskboard_cli.ready_checkpoint.raft_cli", return_value=f'#12345678 [fired] "{old_title}" ref=#fixture\n') as cli:
             self.assertEqual(raft_stalled_work(offer, "#fixture", "anchor", self.fail), "already-queued")
             cli.assert_called_once_with("reminder", "list", "--status", "scheduled,fired")
@@ -748,6 +748,11 @@ class ReadyCheckpointTest(test_tasks_service.BackendTestCase):
             cli.assert_called_with("reminder", "schedule", "--title", title, "--delay-seconds", "1",
                                    "--channel", "#fixture", "--message-id", "anchor")
             self.assertEqual(receipt, ["#12345678"])
+
+        previous = title.replace("Still working until:", "Pause:").replace("--event 19 --minutes 5", "--minutes N")
+        previous = previous.replace("Take the next actionable Inbox item and repeat until none remain.", INBOX_DRAIN)
+        with patch("taskboard_cli.ready_checkpoint.raft_cli", return_value=f'#12345678 [scheduled] "{previous}" ref='):
+            self.assertEqual(raft_stalled_work(offer, "#fixture", "anchor", self.fail), "already-queued")
 
         modern = {**offer, "requires_disposition": True}
         scheduled = f'#12345678 [scheduled] "{old_title}" ref=\n'
@@ -764,6 +769,18 @@ class ReadyCheckpointTest(test_tasks_service.BackendTestCase):
             self.assertEqual(raft_stalled_work(modern, "#fixture", "anchor", lambda: True), "wake-requested")
             self.assertIn("cue-ack COURSE-3 19", cli.call_args.args[3])
 
+    def test_stalled_wake_recognizes_prior_document_hash_when_new_controls_require_board_hash(self):
+        offer = {"kind": "in_progress", "task": "COURSE-3", "task_id": 6, "event_id": 19,
+                 "board": "https://example.test/" + "a" * 150 + "/", "requires_disposition": True}
+        previous = ("Taskboard idle follow-up for COURSE-3 (event 19). "
+                    "Check signed Inbox with ./tasks --shared next --wake. Finish or record the blocker and next check. "
+                    "Acknowledge: ./tasks --shared cue-ack COURSE-3 19, or park. "
+                    "Pause: ./tasks --shared cue-pause COURSE-3 stalled --minutes N --reason REASON. "
+                    "Board 8434a6122bbc. Take the next actionable Inbox item and repeat until none remain.")
+        scheduled = f'#12345678 [scheduled] "{previous}" ref=#fixture'
+        with patch("taskboard_cli.ready_checkpoint.raft_cli", return_value=scheduled):
+            self.assertEqual(raft_stalled_work(offer, "#fixture", "anchor", self.fail), "pending-stalled-wake")
+
     def test_stalled_wake_keeps_exact_controls_with_a_long_ticket_and_board_url(self):
         maximum = 9223372036854775807
         ticket = f"PROJECT8-{maximum}"
@@ -777,7 +794,7 @@ class ReadyCheckpointTest(test_tasks_service.BackendTestCase):
         self.assertIn(f"{ticket} (event {maximum})", title)
         self.assertIn("./tasks --shared next --wake", title)
         self.assertIn(f"cue-ack {ticket} {maximum}", title)
-        self.assertIn(f"cue-pause {ticket} stalled --minutes N --reason REASON", title)
+        self.assertIn(f"cue-pause {ticket} stalled --event {maximum} --minutes 5 --reason REASON", title)
         self.assertIn("Take the next actionable Inbox item", title)
         self.assertIn("Stalled In progress: see signed Inbox. Resume, wait, or park for a revisit.", title)
 

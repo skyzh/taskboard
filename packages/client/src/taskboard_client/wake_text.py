@@ -57,7 +57,8 @@ APP_DELIVERY_GUIDANCE = (
 APP_DELIVERY_PROMPT_LIMIT = 1200
 STALLED_WORK_DISPOSITION = (
     "Check the owner and next runnable step. Resume or route runnable work, wait on a named prerequisite with "
-    "clearing evidence, or Park with a reason and revisit time."
+    "clearing evidence, or Park with a reason and revisit time. "
+    "For active work, use Still working until on the current step for up to 10 minutes. Park between runs."
 )
 STALLED_WORK_COMPACT_DISPOSITION = "Resume, wait, or park for a revisit."
 STALLED_WORK_SUMMARY = f"Stalled In progress: see signed Inbox. {STALLED_WORK_COMPACT_DISPOSITION}"

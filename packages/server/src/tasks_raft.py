@@ -391,7 +391,8 @@ _ACTIONS = {
     }),
     "set-cue-pause": _Action("POST", "Pause or clear one owned Taskboard watcher cue.", {
         **_TASK, "kind": "Choose explore to pause discretionary Goal work, goal for automatic Goal notices, or stalled.",
-    }, {"until": "Future UTC time with whole seconds.",
+    }, {"event": "Current event from task. Send it for stalled pauses and early resume.",
+        "until": "Future UTC time with whole seconds.",
         "minutes": "Positive duration in minutes, instead of until. Omit both expiry fields to clear.",
         "reason": "Required when setting a pause."}),
     "my-agent-delivery-choice": _Action("GET", "Read your effective board-wide delivery mechanism and revision."),
