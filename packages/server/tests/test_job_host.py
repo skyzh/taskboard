@@ -73,6 +73,7 @@ class JobHostTest(fixture.BackendTestCase):
                 self.assertEqual(args[2:5], (self.board, SERVER, "test"))
                 self.assertEqual(args[5][0].recipient, SERVER)
                 self.assertIs(options["stats"].func, jobs.sender_stats.run)
+                self.assertEqual(options["stats"].keywords["serving"], host == "server")
                 self.assertIs(options["state_factory"], jobs.sender_journal.state_factory)
                 self.assertIs(options["initialize_state"], jobs.sender_journal.initialize_state)
                 self.assertEqual(options["scheduled_work"].ledger, self.board)

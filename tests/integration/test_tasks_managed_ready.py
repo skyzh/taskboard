@@ -490,6 +490,41 @@ class ManagedSenderTest(unittest.TestCase):
 
         return owners, subjects, stock, pilot, settings, at, assignment, lock
 
+    def test_integrated_stats_collects_only_ordinary_pairs(self):
+        from taskboard_server import runtime_directory as directory
+
+        owners, subjects, stock, extra, settings, at, assignment, lock = self.directory_fixture()
+        pairs = stock + extra
+        server = self.identity.server_id
+        path = self.ledger.parent / ".taskboard-stats" / f"{server}.json"
+        path.parent.mkdir(mode=0o700, exist_ok=True)
+        path.write_text(json.dumps(dict(ordinary=pairs, installation=settings[directory.INSTALLATION_SETTING],
+                                        assignment=str(assignment), release_lock=str(lock))))
+        path.chmod(0o600)
+        serving = pairs + [{"project": PROJECT, "agent_subject": self.identity.subject}]
+        roster = json.loads(settings["TASKS_PROJECT_ROSTER"])
+        roster[self.identity.subject] = self.owner
+        env = {**settings, "TASKS_RUNTIME_ENROLLMENTS": json.dumps(serving),
+               "TASKS_PROJECT_ROSTER": json.dumps(roster)}
+        rows = [{"id": subject, "status": "active", "activity": "idle"}
+                for subject in [*subjects, self.identity.subject]]
+        sample = partial(sender_stats.sample, self.target, server, clock=lambda: at, environ=env,
+                         transfer=(assignment, lock))
+        with patch.object(directory, "_read_directory", return_value=rows) as scan:
+            with self.assertRaises(directory.DirectoryError):
+                sample()
+            # The missing T pair cannot be replaced by a different serving pair.
+            with self.assertRaises(directory.DirectoryError):
+                sample(serving=True, environ={**env, "TASKS_RUNTIME_ENROLLMENTS": json.dumps(serving[:-2] + serving[-1:])})
+            scan.assert_not_called()
+            self.assertEqual(sample(serving=True)["counts"]["recorded"], 16)
+            self.assertEqual(sample(serving=True)["status"], "already_claimed")
+            scan.assert_called_once()
+        self.assertEqual(json.loads(env["TASKS_RUNTIME_ENROLLMENTS"]), serving)
+        with closing(self.service.connect()) as db:
+            saved = db.execute("SELECT project, owner FROM runtime_observations").fetchall()
+        self.assertEqual({tuple(row) for row in saved}, {(p["project"], owner) for p, owner in zip(pairs, owners)})
+
     def test_ordinary_scan_hands_the_full_roster_between_hosts(self):
         from taskboard_server import runtime_directory as directory
 

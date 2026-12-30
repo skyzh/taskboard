@@ -11,7 +11,7 @@ from tasks_storage import check_job_binding, open_job_ledger, read
 
 
 def sample(ledger, server, *, transfer=None, environ=None, clock=directory._now,
-           transport=directory._send, runtime=None):
+           transport=directory._send, runtime=None, serving=False):
     """Read one directory snapshot for all enrolled projects using one connection."""
     from tasks_core import live_board_url
 
@@ -34,7 +34,8 @@ def sample(ledger, server, *, transfer=None, environ=None, clock=directory._now,
                 raise directory.DirectoryError("Stats requires a live board binding")
         try:
             counts = directory.collect(db, settings, transport=transport, clock=clock,
-                                       window=(slot, deadline), run_id=run_id, sender=True, transfer=transfer)
+                                       window=(slot, deadline), run_id=run_id, sender=True, transfer=transfer,
+                                       serving=serving)
         except directory.ScanAlreadyClaimed:
             return {**receipt, "status": "already_claimed"}
     if counts is None:
@@ -45,8 +46,10 @@ def sample(ledger, server, *, transfer=None, environ=None, clock=directory._now,
     return {**receipt, "status": status, "counts": counts}
 
 
-def run(ledger, server, stop, report, *, transfer=None, collect=sample, clock=directory._now, runtime=None):
+def run(ledger, server, stop, report, *, transfer=None, collect=sample, clock=directory._now, runtime=None, serving=False):
     """Attempt each UTC minute once. Failed or missed minutes are never backfilled."""
+    if serving:
+        collect = partial(collect, serving=True)
     if transfer:
         collect = partial(collect, transfer=transfer)
     if runtime is not None:

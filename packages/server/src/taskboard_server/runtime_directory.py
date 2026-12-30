@@ -195,7 +195,7 @@ class _OrdinaryPlanError(DirectoryError):
     """Neither host may consume a minute under a mismatched ordinary plan."""
 
 
-def _plan(root, server, enrolled, sender, transfer, slot, installation):
+def _plan(root, server, enrolled, sender, transfer, slot, installation, *, serving=False):
     # Only an explicit operator plan can delegate the ordinary feeds to the sender.
     with os.fdopen(_private_file(root / f"{server}.json"), encoding="utf-8") as source:
         plan = json.load(source)
@@ -205,7 +205,12 @@ def _plan(root, server, enrolled, sender, transfer, slot, installation):
                 raise ValueError
             stock = runtime.configuration({"TASKS_RUNTIME_ENROLLMENTS": json.dumps(plan["ordinary"])})
             paths = tuple(Path(plan[key]) for key in ("assignment", "release_lock"))
-            if (not stock or stock != enrolled or sum(map(len, stock.values())) != len(plan["ordinary"])
+            # The web process also serves pairs outside the approved scan.
+            # Only the private plan selects observations, never the serving roster.
+            covered = stock == enrolled
+            if sender and serving:
+                covered = all(subjects <= enrolled.get(project, frozenset()) for project, subjects in stock.items())
+            if (not stock or not covered or sum(map(len, stock.values())) != len(plan["ordinary"])
                     or plan["installation"] != installation or not all(path.is_absolute() for path in paths)
                     or paths[0] == paths[1] or (sender and tuple(transfer or ()) != paths)):
                 raise ValueError
@@ -229,7 +234,8 @@ def _plan(root, server, enrolled, sender, transfer, slot, installation):
     return stock, pilot, admission
 
 
-def collect(db, environ, *, transport=_send, clock=_now, window=None, run_id=None, sender=False, transfer=None):
+def collect(db, environ, *, transport=_send, clock=_now, window=None, run_id=None, sender=False, transfer=None,
+            serving=False):
     """Poll once outside the ledger transaction. Return only coverage counts."""
     installation = environ.get(INSTALLATION_SETTING)
     if not installation:
@@ -250,7 +256,8 @@ def collect(db, environ, *, transport=_send, clock=_now, window=None, run_id=Non
         raise DirectoryError("Sender requires persistent scan state")
     if root is not None:
         try:
-            stock, pilot, admission = _plan(root, server, enrollments, sender, transfer, slot, installation)
+            stock, pilot, admission = _plan(root, server, enrollments, sender, transfer, slot, installation,
+                                            serving=serving)
         except _OrdinaryPlanError:
             raise
         except (OSError, TypeError, ValueError):
