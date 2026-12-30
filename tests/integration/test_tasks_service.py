@@ -6896,6 +6896,20 @@ class TasksServiceTest(BackendTestCase):
                     separator = "&" if "?" in url else "?"
                     self.assertEqual(result[name], self.call(client, f"/api/v1/{url}{separator}{scope}").json, name)
 
+    def test_ongoing_reuses_event_columns_only_within_one_snapshot(self):
+        import tasks_storage
+
+        reader = self.app(portal_reader=True).test_client()
+        self.seed_ticket("Check the report", dri="Avery", step="Review.")
+        path = "/api/v1/reports/ongoing?project="
+        with patch.object(tasks_storage, "_columns", wraps=tasks_storage._columns) as columns:
+            for project, status in (("T", 200), ("MISSING", 404), ("T", 200)):
+                columns.reset_mock()
+                self.call(reader, path + project, status=status)
+                self.assertIsNone(tasks_storage._schema.get())
+                if status == 200:
+                    self.assertEqual(sum(call.args[1] == "events" for call in columns.call_args_list), 1)
+
     def test_ongoing_reads_all_pages_and_outcomes_before_concurrent_completion(self):
         reader = self.app(portal_reader=True).test_client()
         if not self.postgres_dsn:
