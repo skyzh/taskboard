@@ -415,7 +415,7 @@ export function EventRow({ event, permalink = false, showTask = permalink, ticke
     )
   }
   return (
-    <li className="event-row" id={id} tabIndex={permalink ? -1 : undefined}>
+    <li className="event-row" data-event-id={event.id} id={id} tabIndex={permalink ? -1 : undefined}>
       <p className="activity-result"><ActivityMark event={event} inline /> <MarkdownInline text={result} relatedTasks={event.related_tasks} /></p>
       <p className="event-meta">
         {(milestoneLabel || activityType) && <span>{milestoneLabel || activityType}</span>}
