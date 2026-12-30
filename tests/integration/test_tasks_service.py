@@ -6079,8 +6079,9 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(paused["runtime"]["state"], "running")
         self.assertEqual(paused["delivery"]["state"], "paused")
         self.assertEqual(paused["project_scopes"], ["T"])
-        self.assertIn("across projects after three counted notifications", paused["delivery"]["reason"])
-        self.assertIn("logging a checkpoint won’t restart delivery", paused["delivery"]["reason"])
+        self.assertIn("after three unanswered wakes", paused["delivery"]["reason"])
+        self.assertIn("New Ready items and reviews remain eligible", paused["delivery"]["reason"])
+        self.assertIn("Signed work can clear the pause", paused["delivery"]["reason"])
         self.assertNotIn("LAB", paused["delivery"]["reason"])
         public, = self.call(visitor, endpoint).json["items"]
         self.assertEqual(public["delivery"], paused["delivery"])
@@ -6090,9 +6091,10 @@ class TasksServiceTest(BackendTestCase):
             return row
 
         self.assertEqual(project_record()["app_pause"]["accepted_count"], 0)
-        self.assertEqual({(row["state"], row["reason"]) for row in paused["cues"]}, {
-            ("disabled", paused["delivery"]["reason"]),
-        })
+        self.assertEqual({row["kind"] for row in paused["cues"] if row["state"] == "enabled"}, {"ready", "review"})
+        for row in paused["cues"]:
+            if row["kind"] not in {"ready", "review"}:
+                self.assertEqual((row["state"], row["reason"]), ("disabled", paused["delivery"]["reason"]))
         with closing(self.connect()) as connection, transaction(connection):
             signed_recovery(connection, owner, "T", 1, "2026-11-28T17:29:03Z")
         recovered, = self.call(quinn, endpoint).json["items"]
