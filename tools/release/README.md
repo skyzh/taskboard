@@ -690,6 +690,16 @@ manifest and its `proof.base` identifies the CI predecessor. The
 and the actual active `base`. The legacy exact-tip flag
 `--reuse-public-proof` remains accepted for existing invocations.
 
+A failed-jobs-only retry can copy a successful qualification job without
+copying its notice. The checked-main selector keeps the latest successful
+run and required checks. Only an empty annotation list with zero reported
+annotations permits tracing the copied job through up to three previous
+attempts of that same push. Each link must preserve the suite, workflow,
+runner, execution times and steps. The original execution must have ended
+before the retry began. The receipt keeps the latest job and attempt and
+adds the original job and attempt under `notice_source`. A fresh job with
+missing proof, conflicting evidence or an incomplete chain stays ineligible.
+
 ### Retry a saved rejection on the same protected tip
 
 The standard timer replays the original recorded outcome for a commit. For a
