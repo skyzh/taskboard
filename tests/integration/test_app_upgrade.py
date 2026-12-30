@@ -28,7 +28,7 @@ class ApplicationUpgradeTest(fixture.BackendTestCase):
     def upgrade(self, revision):
         return self.app(schema_operation="upgrade", app_from=revision)
 
-    def source(self, revision):
+    def source(self, revision, *, seed_ticket=True):
         with closing(self.board.connect()) as db, write(db):
             db.execute("DROP TABLE ticket_create_receipts")
             if revision < migrate.SECONDARY_STORES:
@@ -38,8 +38,9 @@ class ApplicationUpgradeTest(fixture.BackendTestCase):
                 db.execute("DROP TABLE requester_reviews")
             if revision < migrate.SUMMARY_OWNER and not self.postgres_dsn:
                 db.execute("DROP INDEX events_summary_owner")
-            db.execute("INSERT INTO tasks (id, title, dri, brief) VALUES (1, 'Keep', 'Avery', '')")
-            db.execute("UPDATE tasks SET project_number = id")
+            if seed_ticket:
+                db.execute("INSERT INTO tasks (id, title, dri, brief) VALUES (1, 'Keep', 'Avery', '')")
+                db.execute("UPDATE tasks SET project_number = id")
             if migrate.TICKET_CREATES <= revision < migrate.DROP_CREATE_RECEIPTS:
                 db.execute(legacy_creates.TABLE)
                 db.execute("INSERT INTO ticket_create_receipts VALUES ('a','k','p',1,'T-1','original')")

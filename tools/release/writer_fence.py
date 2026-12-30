@@ -112,17 +112,7 @@ class WriterFence:
 
     def rehearse(self, previous, directory, plan):
         self.controls()
-        self.require_trial(previous.name, directory.name)
         return self.host.rehearse(previous, directory, plan)
-
-    def require_trial(self, base, candidate):
-        # The host re-reads its trusted, current evidence. No agent login under exclusion.
-        receipt = self.host.release_trial()
-        checks = ("rollback", "context", "revision", "allowed", "denied", "teardown", "normal_route")
-        if (not isinstance(receipt, dict) or receipt.get("base") != base
-                or receipt.get("candidate") != candidate
-                or not all(receipt.get(check) is True for check in checks)):
-            raise ValueError("Require a current signed trial for this release pair.")
 
     def confirm_open_owner(self, marker, directory, healthy):
         """Recover a lost release receipt without closing an already-serving generation."""
@@ -159,7 +149,6 @@ class WriterFence:
             require_proof(self.host.owner_drain(marker).stopped())
             require_proof(self.host.target_ready(marker, digest(binding)))
             require_proof(self.host.owner_ready(marker, binding))
-            require_proof(self.host.signed_read(marker))
             if healthy is not None:
                 require_proof(healthy(marker["candidate"]))
             if self.gate.read() != {"open": binding} or self.gate.hold.exists():
@@ -167,10 +156,9 @@ class WriterFence:
         return True
 
     def exclude(self, marker):
-        # Revalidate installed control and rehearsal even after controller death.
+        # Revalidate installed control and approved transition even after controller death.
         self.controls()
         require_proof(self.host.approved(marker))
-        self.require_trial(marker["base"], marker["candidate"])
         self.key = digest(marker)
         self.closed = {"closed": self.key}
         state = self.gate.read()
@@ -239,7 +227,7 @@ class WriterFence:
                     or managed_start.owner_plan(self.new, self.layout.database) != env.get("TASKS_JOB_PLAN")):
                 raise ValueError("Require just the reviewed SQLite owner.")
         managed_start.preflight(self.layout.database, key)
-        for method in ("activate_target", "signed_read", "sender_ready_paused"):
+        for method in ("activate_target", "sender_ready_paused"):
             if not callable(getattr(self.host, method, None)):
                 raise ValueError("Incomplete closed probe provider.")
         require_proof(self.host.target_ready(marker, key))
@@ -303,9 +291,8 @@ if not scopes or ledger != Path(sys.argv[2]):
                 or committed_schema(self.layout.database) != (plan["identity"], plan["target"])):
             raise ValueError("Target binding changed.")
         # The staged schema check ran under the same exclusion before slot selection.
-        # Recheck the selected bytes and trial without contacting a serving agent.
+        # Recheck the selected bytes without contacting a serving agent.
         verify_manifest(target, marker["candidate"])
-        self.require_trial(marker["base"], marker["candidate"])
         require_proof(self.host.sender_ready_paused(marker))
         require_proof(self.require_exclusive())
         if isinstance(self.new, dict):

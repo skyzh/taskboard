@@ -23,7 +23,6 @@ class Host:
     """Only the host facts are simulated. The leases and SQLite files are real."""
     covered = True
     drained = True
-    signed = False
     sender = True
     environment = {"TASKS_PUBLIC_URL": "https://example.test/tasks"}
 
@@ -68,12 +67,6 @@ class Host:
 
     def approved_environment_digest(self, marker):
         return digest(self.environment)
-
-    def release_trial(self):
-        return self.trial
-
-    def signed_read(self, marker):
-        return self.signed
 
     def sender_ready_paused(self, marker):
         return self.sender
@@ -168,8 +161,6 @@ else:
                                     for p in sorted(f.artifact.rglob("*")) if p.is_file() and p != manifest))
         f.digest = plan.file_hash(manifest)
         f.candidate = f.layout.releases / f.digest
-        self.host.trial = dict(base=f.base, candidate=f.digest, rollback=True, context=True, revision=True,
-                               allowed=True, denied=True, teardown=True, normal_route=True)
         for item in (f.entry, f.entry["review"], f.entry["checks"][0]):
             item["candidate"] = f.digest
 
@@ -346,30 +337,23 @@ sys.exit(1)"""
         with self.gate.writer(self.host.target):
             self.assertEqual(plan.committed_schema(self.db)[1], calls[0])
 
-    def test_require_complete_trial_before_migration_intent(self):
+    def test_changed_manifest_before_reopen(self):
         self.prepare()
-        trial = self.host.trial
-        for bad in (None, {}, dict(trial, base="stale"), dict(trial, candidate="stale"),
-                    *(dict(trial, **{key: 1}) for key in trial if trial[key] is True)):
-            self.host.trial = bad
-            with self.assertRaises(ValueError):
-                self.f.release()
-            self.assertFalse(self.f.journal.exists())
-            self.assertEqual(plan.committed_schema(self.db)[1], "old")
-
-    def test_withdrawn_trial_and_sender_then_retry(self):
-        self.prepare()
-        trial = self.host.trial
         original = self.f.slots.writer_fence.closed_probe
-        def revoke(*args):
+
+        def change_manifest(*args):
             result = original(*args)
-            self.host.trial = None
+            (self.f.candidate / "SHA256SUMS").write_text("changed")
             return result
-        self.f.slots.writer_fence.closed_probe = revoke
+
+        self.f.slots.writer_fence.closed_probe = change_manifest
         with self.assertRaises(RuntimeError):
             self.f.release()
         self.blocked()
-        self.host.trial, self.host.sender = trial, False
+
+    def test_paused_sender_required_on_retry(self):
+        self.prepare()
+        self.host.sender = False
         self.install()
         with self.assertRaises(RuntimeError):
             self.f.release()

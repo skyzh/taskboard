@@ -199,6 +199,13 @@ jobs:
       - *portable-node
       - *portable-python-setup
       - *portable-install
+      - name: Verify private ticket permissions across SQLite and PostgreSQL upgrades
+        env:
+          PYTHONPATH: tools/release
+          TASKBOARD_TEST_POSTGRES_DSN: postgresql://taskboard_test:taskboard_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/taskboard_test
+        run: |
+          uv run --no-sync python -B tools/test_python.py --backend sqlite --require-no-skips test_upgrade_permissions
+          uv run --no-sync python -B tools/test_python.py --backend postgres --require-no-skips test_upgrade_permissions
       - run: web/node_modules/.bin/playwright install --with-deps --only-shell chromium
       - name: Exercise both CLI directions and the predecessor browser
         id: pair
