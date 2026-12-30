@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 from uuid import UUID
 
+import tasks_activity_deletions as deletions
 import tasks_core as ledger
 import tasks_goal_outcomes as outcomes
 import tasks_goals as goals
@@ -431,6 +432,46 @@ class ReportsSummaryTest(unittest.TestCase):
 
     def ids(self, items):
         return [item["id"] for item in items]
+
+    def test_all_summary_batches_presence_and_activity_per_visible_project(self):
+        with closing(self.board.connect()) as db, write(db):
+            for index in range(21):
+                for project in ("T", "OPS"):
+                    self.create(db, "Shared", "in_progress", project=project, owner=f"raft:agent:shared-{index}")
+            traced = Mock(spec=type(db), wraps=db)
+            queries = BoardQueries(traced, "https://board.example/", principal=self.viewer)
+            queries.report_outcome_presence = True
+            for project in ("T", None):
+                for limit in (2, 20):
+                    with self.subTest(project=project, limit=limit):
+                        traced.execute.reset_mock()
+                        page = queries.reports(view="all", before=None, limit=limit, project=project, summary=True)
+                        owners = {row["owner"] for row in page["items"]}
+                        self.assertEqual(len(owners), limit)
+                        self.assertIsNotNone(page["next_cursor"])
+                        calls = traced.execute.call_args_list
+                        for marker in ("AS latest JOIN events", "SELECT DISTINCT tasks.dri FROM tasks"):
+                            batches = [call.args[1] for call in calls if marker in call.args[0]]
+                            self.assertEqual(len(batches), 1 if project else 2)
+                            for args in batches:
+                                self.assertTrue(set(args[1:1 + limit]) <= owners)
+
+    def test_signed_all_presence_matches_filtered_previews_and_activity(self):
+        with closing(self.board.connect()) as db, write(db):
+            removed = ledger.record(db, self.done, "done", self.owner, "done", "Removed.", None, [])
+            deletions.delete(db, removed, self.owner, ledger.timestamp())
+            latest = ledger.record(db, self.peer, "decide", self.owner, "done", "Peer.", None, [])
+            imported = ledger.record(db, self.high, "log", self.owner, "in_progress", "Imported.", None, [])
+            db.execute("UPDATE events SET backfill = TRUE WHERE id = ?", (imported,))
+        for scope in ({"project": "OPS"}, {"scope": "all"}):
+            for hide in ("true", "false"):
+                args = dict(view="all", hide_requests=hide, **scope)
+                full = self.summary(**args)
+                compact = self.summary(outcome_presence="true", **args)
+                self.assertEqual(compact["last_activity"]["id"], latest)
+                self.assertEqual(compact["has_recent_outcomes"], hide == "false")
+                self.assertEqual(compact.pop("has_recent_outcomes"), bool(full.pop("recent_outcomes")))
+                self.assertEqual(compact, full)
 
     def test_active_last_activity_finds_later_logs_on_completed_work(self):
         with closing(self.board.connect()) as db, write(db):
