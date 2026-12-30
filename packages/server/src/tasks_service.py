@@ -1684,6 +1684,11 @@ def create_app(
 
         number = task_number(data["id"])
         kind = text(data, "kind", maximum=8)
+        # Earlier clients pause without a source event. Bind new ticket controls on both save and clear.
+        event = data.get("event")
+        if "event" in data and (kind != "stalled" or not isinstance(event, str)
+                                or not re.fullmatch(r"[1-9][0-9]{0,18}", event)):
+            raise RequestError("Use the current event number for a stalled reminder.")
         if kind not in {"goal", "stalled", "explore"}:
             raise RequestError("Choose explore, goal or stalled.")
         until, minutes = data.get("until"), data.get("minutes")
@@ -1703,6 +1708,8 @@ def create_app(
             task = ledger.find_task(connection, number)
             if task is None or task["dri"] != owner:
                 raise RequestError("Choose a ticket you own.", 403)
+            if event is not None and (task["state"] != "in_progress" or task["event_id"] != int(event)):
+                raise RequestError("This step changed. Reopen the ticket before changing its reminders.", 409)
             now = ledger.timestamp()
             if minutes is not None:
                 until = tasks_recurring.utc_text(datetime.fromisoformat(now) + timedelta(minutes=int(minutes)))
@@ -2393,6 +2400,15 @@ def create_app(
         if (not is_note and actor and actor["kind"] == "agent" and task["state"] == "in_progress"
                 and workflow_settings.effective(db(), project)["wait_evidence_required"]):
             task["wait_prompt"] = agent_guidance.project_prompt(db(), project, tasks_guidance.WAIT)["prompt"]
+        if (not is_note and raft_config and not local_readonly and not marketplace and actor
+                and actor["kind"] == "agent" and key == stored["dri"] and task["state"] == "in_progress"
+                and not g.get("personal_agent_api") and not g.get("local_dri") and not g.get("external_agent")):
+            pause = db().execute(
+                """SELECT until_at, reason FROM cue_pauses
+                   WHERE task_id = ? AND owner = ? AND kind = 'stalled' AND until_at > ?""",
+                (number, key, ledger.timestamp()),
+            ).fetchone()
+            result["stalled_pause"] = {"until": pause["until_at"], "reason": pause["reason"]} if pause else None
         if not is_note and not local_readonly and not marketplace:
             result["feedback"] = feedback_detail(db(), stored, actor)
             if actor_key() and actor_key() == stored["dri"]:

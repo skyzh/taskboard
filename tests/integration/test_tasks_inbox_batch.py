@@ -2203,6 +2203,7 @@ class InboxBatchTest(service.BackendTestCase):
         ])
         summary = fixture.provider.accepted[key]["summary"]
         self.assertTrue(summary.startswith("Taskboard notification · T · 3 items."))
+        self.assertIn("Still working until", summary)
         self.assertIn(f"{review} — Review fixture result", summary)
         self.assertNotIn("Read restricted fixture notes.", summary)
         self.assertEqual([row["source_event_id"] for row in fixture.receipts() if row["acceptance"] == "accepted"],

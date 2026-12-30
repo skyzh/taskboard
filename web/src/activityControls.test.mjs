@@ -4262,6 +4262,28 @@ test('ticket reading shows the saved brief without mounting editor guidance', ()
   }
 })
 
+test('Still working until belongs to the active owner step and shows early resume', () => {
+  const task = { id: 1, key: 'T-1', title: 'Read sample', state: 'in_progress', dri: 'Avery', event_id: 23 }
+  const record = { task, checklist: [], sources: [], workers: [] }
+  fixture.resources = { '/tasks/1': { data: record } }
+  fixture.pages = {}
+  function render(kind = 'agent') {
+    fixture.state = []
+    return renderToStaticMarkup(React.createElement(TaskDetail, { id: 1, session: { data: { actor: { kind, id: 'Avery' } } } }))
+  }
+  assert.doesNotMatch(render(), /Still working until/)
+  record.stalled_pause = null
+  assert.match(render(), /Still working until.*Park the ticket between runs.*Reason.*required.*Pause reminders/s)
+  record.stalled_pause = { until: '2030-04-01T19:05:00Z', reason: 'Reviewing results' }
+  assert.match(render(), /Still working until.*19:05:00Z.*Reviewing results.*Resume reminders now/s)
+  for (const kind of ['portal', 'human']) assert.doesNotMatch(render(kind), /Reviewing results/)
+  task.dri = 'Sam'
+  assert.doesNotMatch(render(), /Reviewing results/)
+  task.dri = 'Avery'
+  task.state = 'ready'
+  assert.doesNotMatch(render(), /Still working until/)
+})
+
 test('ticket readers see checklists and fields even when the API marks them editable', () => {
   const record = {
     task: { id: 1, key: 'T-1', title: 'Check the CSV', state: 'in_progress', dri: 'Morgan',

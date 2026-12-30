@@ -5264,6 +5264,40 @@ class TasksServiceTest(BackendTestCase):
             self.assertEqual(self.action(avery, "my-cue-pauses")["items"], [])
             self.assertEqual(self.action(avery, "my-goal-cues")["cues"], baseline["cues"])
 
+    def test_still_working_binds_owner_and_current_step_without_hiding_ready(self):
+        app = self.app(portal_reader=True)
+        owner, _ = self.login(app, "Avery")
+        other, _ = self.login(app, "Blake")
+        with patch("tasks_core.timestamp", return_value="2030-04-01T19:00:00Z"):
+            for title in ("Sample", "Other work"):
+                self.action(owner, "create-task", {"title": title, "step": "Check this."})
+            self.action(owner, "advance-task", {"id": "T-1", "transition": "start", "note": "Check sample."})
+            event = str(self.task_event(owner, "T-1")["event"])
+            command = ("cue-pause", "T-1", "stalled", "--event", event)
+            self.assertIn(" ".join(command), self.shared_cli(owner, "show", "T-1")[1])
+            reason = "Waiting for local checks."
+            status, output, error = self.shared_cli(owner, *command, "--minutes", "5", "--reason", reason)
+            self.assertEqual(status, 0, error)
+            self.assertIn("2030-04-01T19:05:00Z", output)
+            shown = self.shared_cli(owner, "show", "T-1")[1]
+            self.assertIn("Still working until 2030-04-01T19:05:00Z", shown)
+            self.assertIn(" ".join(command) + " --clear", shown)
+            self.assertIn("T-2", self.shared_cli(owner, "next")[1])
+            self.assertNotIn("stalled_pause", self.action(other, "task", query_string={"id": "T-1"}))
+            self.assertNotIn("stalled_pause", self.call(app.test_client(), "/api/v1/tasks/1").get_json())
+            clear = {"id": "T-1", "kind": "stalled", "event": event}
+            self.action(other, "set-cue-pause", clear, status=403)
+            self.assertEqual(self.shared_cli(owner, *command, "--clear")[0], 0)
+            self.assertIsNone(self.action(owner, "task", query_string={"id": "T-1"})["stalled_pause"])
+            save = {**clear, "minutes": "5", "reason": reason}
+            self.action(owner, "set-cue-pause", save)
+            self.action(owner, "advance-task", {"id": "T-1", "transition": "update", "note": "Check again."})
+            for payload in (clear, save):
+                self.action(owner, "set-cue-pause", payload, status=409)
+            self.assertEqual(self.action(owner, "my-cue-pauses")["items"][0]["reason"], reason)
+        with patch("tasks_core.timestamp", return_value="2030-04-01T19:05:00Z"):
+            self.assertIsNone(self.action(owner, "task", query_string={"id": "T-1"})["stalled_pause"])
+
     def test_owned_stalled_pause_limit_preserves_the_last_valid_expiry(self):
         app = self.app(portal_reader=True)
         owner, _ = self.login(app, "Avery")

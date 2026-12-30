@@ -188,14 +188,17 @@ subscriptions, settings, schedules and prompts need no changes.
 
 Use the signed CLI to temporarily suppress a stalled follow-up on an In progress ticket you own
 or a review cue on an active goal you own. Give the reason and a duration or an expiry in UTC.
-For a stalled follow-up, use an expiry within ten minutes. Park the ticket if you need a longer timed deferral.
+For active work, open **Still working until** under Current step. Choose up to ten minutes and give a reason. The owner sees the saved deadline and can select **Resume reminders now**. Park the ticket between runs or for a longer deferral.
+
+In the signed CLI, use the current event from `show` for both changes. A stale event or owner cannot change the pause. Use `--until` with an exact UTC time instead of `--minutes` if preferred.
 
 ```sh
-./tasks cue-pause T-123 stalled --minutes 5 --reason "Worker is checking the logs"
+./tasks --shared show T-123
+./tasks --shared cue-pause T-123 stalled --event EVENT_NUMBER --minutes 5 --reason "Worker is checking the logs"
 ./tasks cue-pause T-456 goal --until 2030-04-01T14:00:00Z --reason "Review in progress elsewhere"
 ./tasks cue-pauses
 ./tasks cue-ack T-123 EVENT_NUMBER
-./tasks cue-pause T-123 stalled --clear
+./tasks --shared cue-pause T-123 stalled --event EVENT_NUMBER --clear
 ```
 
 Use the event number from the reminder to acknowledge that exact cue without changing ticket state. A Raft reminder acknowledgment clears the notice and leaves the Taskboard cue eligible for retry.

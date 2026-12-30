@@ -218,6 +218,14 @@ def task_details(board, url, number, *, workers_only=False, guidance=None, conte
     text.append(task_url(url, task))
     if not workers_only and (event := task.get("event_id")):
         text.append(f"Current event · {event}")
+        if "stalled_pause" in detail:
+            command = f"./tasks --shared cue-pause {task['key']} stalled --event {event}"
+            if pause := detail["stalled_pause"]:
+                text.extend([f"Still working until {pause['until']} · {pause['reason']}",
+                             f"Resume reminders now with {command} --clear"])
+            else:
+                text.append(f'Still working until · Pause reminders for up to 10 minutes with {command} '
+                            '--minutes 5 --reason "Running checks". Park between runs.')
     if not workers_only:
         for entry in detail.get("fyi_suggestions", ()):
             author = (entry.get("author_profile") or {}).get("name") or entry["author"]
@@ -1699,6 +1707,8 @@ def run_shared_action(board, args, context, *, local_dri=None):
         return f"Committed · {result['receipt']}"
     if command == "cue-pause":
         data = {"id": task_ref(args.id), "kind": args.kind}
+        if args.event:
+            data["event"] = args.event
         if args.reason:
             data["reason"] = args.reason
             if args.minutes:
