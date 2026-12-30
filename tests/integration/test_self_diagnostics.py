@@ -510,3 +510,153 @@ class DeliveryDiagnosticsTest(DiagnosticsFixture):
             self.assertTrue(lookups)
             for row in lookups:
                 self.assertNotIn("CORRELATED", parents.get(row[1], ""))
+
+
+class PickupAlertTest(DiagnosticsFixture):
+    def test_ready_deadline_groups_arrivals_across_restarts_and_rearms(self):
+        self.save(ready_minutes=90, in_progress_minutes=90, open_limit=5)
+        tickets = [self.create() for _ in range(23)]
+        self.assertEqual(self.scan(29), [])
+        self.assertEqual(self.scan(30), ["DEV-1"])
+        with closing(self.f.connect()) as db:
+            case = ledger.get_task(db, projects.resolve(db, "DEV-1"))
+            self.assertEqual(case["dri"], self.other)
+            self.assertIn("23 affected", case["brief"])
+            self.assertNotIn("Stalled work", case["brief"])
+        tickets.append(self.create())
+        self.assertEqual(self.scan(31), [])
+        self.assertEqual(self.scan(32), [])
+        for key in tickets:
+            self.f.action(self.writer, "advance-task", {"id": key, "transition": "start", "note": "Picked up."})
+        self.assertEqual(self.scan(33), [])
+        self.create()
+        self.assertEqual(self.scan(34), ["DEV-2"])
+
+    def test_earlier_diagnostic_covers_the_same_ready_alert(self):
+        self.save(open_limit=5)
+        self.create()
+        self.assertEqual(self.scan(10), ["DEV-1"])
+        self.create()
+        self.assertEqual(self.scan(30), [])
+        self.assertEqual(self.scan(31), [])
+
+    def test_no_new_alert_for_investigator_off_selection_or_private_boundary(self):
+        self.create()
+        self.save(ready_minutes=60, investigator=self.agent)
+        self.assertEqual(self.scan(30), [])
+        self.save(ready_minutes=60, agent_scope="selected", selected_agents=[])
+        self.assertEqual(self.scan(31), [])
+        self.save(ready_minutes=60)
+        with closing(self.f.connect()) as db, write(db):
+            delivery.save(db, self.agent, "off", 0)
+        self.assertEqual(self.scan(32), [])
+        with closing(self.f.connect()) as db, write(db):
+            delivery.save(db, self.agent, "raft_app", 1)
+            ring1.mark_private(db, "T", [self.key, self.agent])
+        self.assertEqual(self.scan(33), [])
+
+    def accept(self, ticket, kind, minute, *, idle=False, quiet=False, review=None, suffix=""):
+        import tasks_app_wake_activity as activity
+        import tasks_wake_members as wakes
+
+        with closing(self.f.connect()) as db, write(db):
+            task = ledger.get_task(db, projects.resolve(db, ticket))
+            event = task["event_id"] if review is None else None
+            cue = f"{kind}:{event if review is None else review}{suffix}"
+            ref = f"receipt-{ticket}-{cue}-{minute}"
+            member = SimpleNamespace(task_id=task["id"], ticket=ticket, kind=kind, key=cue, source_event=event)
+            mode = "inbox" if quiet else "wake"
+            wakes.record(db, recipient=self.agent, envelope=ref, members=[member], acceptance="accepted",
+                         delivery=(mode, mode, "[]"), at=self.time(minute))
+            if idle:
+                activity.record_idle_recovery(db, self.agent, ref, self.time(minute))
+            else:
+                activity.record_acceptance(db, self.agent, None, ref, self.time(minute))
+
+    def test_quiet_and_unrelated_receipts_do_not_exhaust_the_current_ready_item(self):
+        self.save(ready_minutes=60, open_limit=4)
+        ticket = self.create()
+        for minute in (1, 2, 3):
+            self.accept(ticket, "ready", minute, quiet=True)
+        for minute in (4, 5):
+            self.accept(ticket, "ready", minute)
+        other = self.create()
+        self.accept(other, "ready", 6)
+        self.assertEqual(self.scan(7), [])
+        self.accept(ticket, "ready", 8)
+        self.assertEqual(self.scan(8), ["DEV-1"])
+        self.assertEqual(self.scan(9), [])
+        with closing(self.f.connect()) as db:
+            self.assertIn("Reminder limit", ledger.get_task(db, projects.resolve(db, "DEV-1"))["title"])
+
+    def test_idle_reminder_limit_and_ready_deadline_share_one_case(self):
+        self.save(ready_minutes=60, open_limit=4)
+        self.create()
+        ticket = self.create()
+        self.f.action(self.writer, "advance-task", {"id": ticket, "transition": "start", "note": "Check."})
+        for minute in (22, 25, 28):
+            self.accept(ticket, "in_progress", minute, idle=True)
+        self.assertEqual(self.scan(30), ["DEV-1"])
+        self.assertEqual(self.scan(33), [])
+        with closing(self.f.connect()) as db:
+            case = ledger.get_task(db, projects.resolve(db, "DEV-1"))
+            self.assertIn("Reminder limit", case["title"])
+            self.assertIn("2 affected", case["brief"])
+
+    def test_only_outstanding_review_can_exhaust(self):
+        self.save(ready_minutes=90)
+        ticket = self.f.action(self.reader, "create-task", {
+            "title": "Review sample", "step": "Read.", "project": "T",
+        })["receipt"].split()[0]
+        for number in (1, 2):
+            self.f.action(self.reader, "delegate", {
+                "id": ticket, "worker": self.agent, "role": "review", "brief": "Check output.",
+            })
+            for minute in (1, 4, 7):
+                self.accept(ticket, "review", minute, idle=True, review=number)
+            if number == 1:
+                self.f.action(self.reader, "worker-handoff", {
+                    "run": "W-1", "transition": "stop", "note": "Withdraw request.",
+                })
+                self.assertEqual(self.scan(8), [])
+        self.assertEqual(self.scan(10), ["DEV-1"])
+        self.assertEqual(self.scan(11), [])
+
+    def test_reset_history_and_overlapping_counts_are_not_new_alerts(self):
+        import tasks_app_wake_activity as activity
+
+        self.save(ready_minutes=60)
+        ticket = self.create()
+        for minute in (1, 4):
+            self.accept(ticket, "ready", minute, idle=True)
+        self.assertEqual(self.scan(5), [])
+        self.accept(ticket, "ready", 7, idle=True)
+        with closing(self.f.connect()) as db, write(db):
+            event = ledger.get_task(db, projects.resolve(db, ticket))["event_id"]
+            activity.signed_recovery(db, self.agent, "T", event, self.time(8))
+            status = activity.idle_recovery_status(db, self.agent, now=datetime.fromisoformat(self.time(9)),
+                                                   visible=lambda project: project == "T")
+            self.assertIn("last_exhausted", status)
+        self.assertEqual(self.scan(9), [])
+
+    def test_dependency_completion_cue_uses_the_current_blocker_event(self):
+        self.save(ready_minutes=90)
+        ticket = self.create()
+        blocker = self.f.action(self.reader, "create-task", {
+            "title": "Finish review", "step": "Check.", "project": "T",
+        })["receipt"].split()[0]
+
+        def advance(client, key, transition, **fields):
+            self.f.action(client, "advance-task", {
+                "id": key, "transition": transition, "note": "Check.", **fields,
+            })
+            with closing(self.f.connect()) as db:
+                return ledger.get_task(db, projects.resolve(db, key))["event_id"]
+
+        advance(self.reader, blocker, "start")
+        advance(self.writer, ticket, "start")
+        wait = advance(self.writer, ticket, "wait", blocked_by=blocker)
+        done = advance(self.reader, blocker, "done")
+        for minute in (1, 4, 7):
+            self.accept(ticket, "ready", minute, suffix=f":{wait}:{done}")
+        self.assertEqual(self.scan(8), ["DEV-1"])
