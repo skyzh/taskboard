@@ -2,7 +2,6 @@
 
 from contextlib import closing, redirect_stdout
 from email.message import Message
-from hashlib import sha256
 from io import BytesIO, StringIO
 import json
 import os
@@ -16,11 +15,12 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
+import deploy_hosted
 import operator_deploy
 import test_ci_watch
 from test_hosted_compatibility import qualify_run
 from test_release_plan import release_board
-from deploy_hosted import deploy_once, git_main_tip, main as deploy_hosted_main, matching_public_runtime
+from deploy_hosted import deploy_once, git_main_tip, main as deploy_hosted_main
 from deploy_main import run_main
 from github_main import GitHubRateLimited, read_github, respect_rate_limit
 from operator_deploy import (
@@ -29,7 +29,6 @@ from operator_deploy import (
 from release_plan import ReleaseLayout, ReleaseRejected, copy_release, file_hash, release_lock, verify_manifest
 from tasks_github_auth import GitHubRequestBudgetDeferred, read_github_token, shared_github_rest_budget
 from tasks_release_info import METADATA_NAME, release_info
-from verify_pi_browser_archives import CHROMIUM_VERSION
 from watch_main_ci import ACTIONS, API, REPO, WORKFLOW, main as main_ci, poll, public_github_read
 
 
@@ -322,7 +321,8 @@ class MainReleaseTest(unittest.TestCase):
 
     def check_qualified_timer(self, *, fail_at_start):
         layout, base = self.prepare_target()
-        before = self.ci.check()["commit"]
+        self.ci.write("web/src/title.txt", "Skipped release")
+        before = self.ci.commit("CI predecessor ahead of active release")
         self.ci.write("web/src/title.txt", "Compatible successor")
         commit = self.ci.commit("Ship a compatible successor")
         responses = self.github_responses(commit)
@@ -367,12 +367,24 @@ class MainReleaseTest(unittest.TestCase):
             with self.subTest(field=field, value=value), patch.dict(record, {field: value}):
                 self.assertEqual(tick()["status"], "awaiting-main-ci")
 
-        def matrix(*args, **kwargs):
+        candidate = self.ci.check()["candidate"]
+        self.assertNotEqual(candidate, "c" * 64)
+        with self.assertRaisesRegex(ReleaseRejected, "qualified main artifact"):
+            tick()
+        self.assertFalse(checked_main_receipt(self.config, commit).exists())
+        notice["message"] = original.replace("c" * 64, candidate)
+        self.assertNotEqual(base, json.loads(notice["message"])["proof"]["base"])
+        Path(self.config["compatibility_policy"]).unlink()
+        transfer = deploy_hosted.stage_transfer
+
+        def stage_archive(*args):
+            transfer(*args)
             if stage == "handoff":
                 job["conclusion"] = "failure"
-            return {"status": "pass"}
 
-        with patch("deploy_hosted.run_matrix", side_effect=matrix), patch("deploy_hosted.verify_policy_receipt"):
+        with patch("deploy_hosted.stage_transfer", side_effect=stage_archive), (
+            patch("release_compatibility.run_matrix", side_effect=AssertionError("CI already tested this build"))
+        ):
             stage = "handoff"
             with self.assertRaisesRegex(ReleaseRejected, "qualification changed"):
                 tick()
@@ -387,7 +399,11 @@ class MainReleaseTest(unittest.TestCase):
                 stage = "success"
                 result = tick()
                 self.assertEqual(result["status"], "released")
-                self.assertEqual(result["evidence"]["github"]["public_qualification"]["after"], commit)
+                qualification = result["evidence"]["github"]["public_qualification"]
+                self.assertEqual(qualification["after"], commit)
+                self.assertEqual(qualification["proof"]["base"], "d" * 64)
+                self.assertEqual(result["evidence"]["compatibility"],
+                                 {"source": "ci", "candidate": candidate, "base": base})
                 self.assertEqual(restarts, [True])
 
     def test_checked_main_poll_reads_private_token_and_limits_it_to_fixed_rest_origin(self):
@@ -420,58 +436,15 @@ class MainReleaseTest(unittest.TestCase):
         responses = self.github_responses(commit)
         branch, rules, checks = responses
         moved = {**responses[branch], "commit": {"sha": "f" * 40}}
-        proof = {"fictional": "verified by the separately tested anonymous reader"}
-
-        for enabled, policy, reported_base, expected_proof in (
-            (False, {}, base, None),
-            (True, {}, base, proof),
-            (True, {"unavailable_action": {}}, base, None),
-            (True, {}, "0" * 64, None),
-        ):
-            with self.subTest(enabled=enabled, policy=policy, reported_base=reported_base):
-                Path(self.config["compatibility_policy"]).write_text(json.dumps(policy))
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
                 read = Mock(side_effect=[responses[checks], responses[branch], responses[rules], moved])
-                operate = Mock(return_value={"outcome": None, "active": reported_base})
-                with (patch("deploy_hosted.predecessor_for", return_value=layout.current),
-                      patch("deploy_hosted.matching_public_runtime", return_value=True),
-                      patch("deploy_hosted.public_compatibility_proof", return_value=proof) as lookup,
-                      patch("deploy_hosted.run_matrix", return_value={"status": "pass"}) as matrix,
-                      patch("deploy_hosted.verify_policy_receipt") as verify,
-                      self.assertRaisesRegex(ReleaseRejected, "exact protected GitHub main tip")):
+                operate = Mock(return_value={"outcome": None, "active": base})
+                with self.assertRaisesRegex(ReleaseRejected, "exact protected GitHub main tip"):
                     deploy_once(self.config, tip=lambda _: commit, read=read, fetch=Mock(),
                                 operate=operate, reuse_public_proof=enabled)
-                self.assertEqual(matrix.call_args.kwargs, {} if expected_proof is None else {
-                    "public_proof": expected_proof, "browser_version": CHROMIUM_VERSION,
-                })
-                if expected_proof is None:
-                    lookup.assert_not_called()
-                else:
-                    self.assertEqual(lookup.call_args.kwargs, {"predecessor_commit": base_commit})
-                verify.assert_called_once()
                 operate.assert_called_once()
                 self.assertEqual([call.args[0] for call in read.call_args_list], [checks, branch, rules, branch])
-
-    def test_public_runtime_checks_the_selected_module_binary_and_interpreters(self):
-        module = self.root / "index.mjs"
-        module.touch()
-        module.with_name("package.json").write_text('{"name":"playwright-core","version":"1.65.1"}')
-        browser = self.root / "chromium"
-        browser.write_bytes(b"fictional browser binary")
-        policy = {"playwright_module": str(module), "browser_executable": str(browser), "node": "fixture-node"}
-        pin = sha256(browser.read_bytes()).hexdigest()
-        with (patch("deploy_hosted.CHROMIUM_BINARY_SHA256", pin),
-              patch("deploy_hosted.subprocess.check_output", side_effect=["Python 3.13.5\n", "v24.22.3\n"]) as probe):
-            self.assertTrue(matching_public_runtime(policy, "fixture-python"))
-            self.assertEqual([call.args[0] for call in probe.call_args_list],
-                             [["fixture-python", "--version"], ["fixture-node", "--version"]])
-        with patch("deploy_hosted.CHROMIUM_BINARY_SHA256", pin), (
-            patch("deploy_hosted.subprocess.check_output", side_effect=["Python 3.13.5\n", "v25.8.0\n"])
-        ):
-            self.assertFalse(matching_public_runtime(policy, "fixture-python"))
-        with patch("deploy_hosted.subprocess.check_output") as probe:
-            self.assertFalse(matching_public_runtime(policy, "fixture-python"))
-            self.assertFalse(matching_public_runtime({"browser_executable": str(browser)}, "fixture-python"))
-            probe.assert_not_called()
 
     def test_hosted_cli_passes_an_explicit_public_proof_opt_in(self):
         config = self.root / "deploy.json"
@@ -523,8 +496,7 @@ class MainReleaseTest(unittest.TestCase):
             return deploy_once(self.config, tip=tip, read=read, fetch=fetch, operate=operate,
                                trust_protected_merge=True)
 
-        with (patch("deploy_hosted.run_matrix", return_value={"status": "pass"}) as matrix,
-              patch("deploy_hosted.verify_policy_receipt") as verify):
+        with patch("release_compatibility.run_matrix", side_effect=AssertionError("unexpected local tests")):
             with self.assertRaisesRegex(ReleaseRejected, "main advanced"):
                 tick()
             self.assertEqual(file_hash(layout.current / "SHA256SUMS"), before)
@@ -540,13 +512,11 @@ class MainReleaseTest(unittest.TestCase):
             self.assertEqual(tick(), {"commit": commit, "status": "unchanged"})
         self.assertEqual(transfers, [(commit, before)])
         self.assertEqual(fetch.call_count, 2)
-        self.assertEqual(matrix.call_count, 2)
-        self.assertEqual(verify.call_count, 2)
         read.assert_not_called()
 
     def test_git_only_deploy_rejects_rest_dependent_modes(self):
         for options in ({"reuse_public_proof": True}, {"retry_commit": "a" * 40, "attempt": "b" * 32}):
-            with self.subTest(options=options), self.assertRaisesRegex(ValueError, "full local compatibility"):
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, "without REST options"):
                 deploy_once({**self.config, "operator_uid": os.getuid()}, trust_protected_merge=True, **options)
 
     def test_public_git_lookup_requires_the_exact_main_ref(self):
@@ -672,10 +642,7 @@ class MainReleaseTest(unittest.TestCase):
             )
 
         fetch = Mock()
-        with (
-            patch("deploy_hosted.run_matrix", return_value={"status": "pass"}),
-            patch("deploy_hosted.verify_policy_receipt"),
-        ):
+        with patch("release_compatibility.run_matrix", side_effect=AssertionError("unexpected local tests")):
             self.assertEqual(release_info(layout.current), dict.fromkeys(("commit", "built_at", "deployed_at")))
             read = Mock(side_effect=GitHubRateLimited(1600))
             tip = Mock(side_effect=[commit, "a" * 40, commit, commit])
@@ -786,9 +753,7 @@ class MainReleaseTest(unittest.TestCase):
             return deploy_once(self.config, tip=lambda _: commit, read=responses.__getitem__,
                                fetch=fetching, operate=operate, **options)
 
-        with patch("deploy_hosted.run_matrix", return_value={"status": "pass"}) as matrix, (
-            patch("deploy_hosted.verify_policy_receipt")
-        ):
+        with patch("release_compatibility.run_matrix", side_effect=AssertionError("unexpected local tests")):
             original = deploy()
             self.assertEqual(original["status"], "rejected")
             original_path = checked_main_receipt(self.config, commit)
@@ -796,7 +761,6 @@ class MainReleaseTest(unittest.TestCase):
             checked = self.ci.state / "hosted-deployments" / f"{commit}.json"
             checked_bytes = checked.read_bytes()
             self.assertEqual(deploy(), original)
-            self.assertEqual(matrix.call_count, 1)
             fetching.assert_called_once()
             self.assertEqual(restarts, [])
 
@@ -827,10 +791,7 @@ class MainReleaseTest(unittest.TestCase):
                 deploy_once(self.config, tip=lambda _: "f" * 40, read=Mock(), operate=Mock(),
                             retry_commit=commit, attempt=retry)
 
-            with patch("deploy_hosted.public_compatibility_proof") as lookup:
-                result = deploy(retry_commit=commit, attempt=retry, reuse_public_proof=True)
-                lookup.assert_not_called()
-            self.assertEqual(matrix.call_args.kwargs, {})
+            result = deploy(retry_commit=commit, attempt=retry, reuse_public_proof=True)
             self.assertEqual((result["status"], result["candidate"], result["retry_of"]),
                              ("released", original["candidate"], original["release_id"]))
             retry_path = checked_main_receipt(self.config, commit, retry)
@@ -839,7 +800,6 @@ class MainReleaseTest(unittest.TestCase):
             self.assertEqual(retry_path.read_bytes(), retry_bytes)
             self.assertEqual(original_path.read_bytes(), original_bytes)
             self.assertEqual(checked.read_bytes(), checked_bytes)
-            self.assertEqual(matrix.call_count, 3)
             self.assertEqual(restarts, [True])
             self.assertEqual(deploy(), {"commit": commit, "status": "unchanged"})
             fetching.assert_called_once()
@@ -858,7 +818,7 @@ class MainReleaseTest(unittest.TestCase):
         operate = Mock(return_value=target)
         path = self.ci.state / "hosted-deployments/last-staged-failure.json"
         with patch.dict(os.environ, {"INVOCATION_ID": invocation}), (
-            patch("deploy_hosted.run_matrix", side_effect=error)
+            patch("deploy_hosted.stage_transfer", side_effect=error)
         ), self.assertRaises(subprocess.CalledProcessError):
             deploy_once(self.config, tip=lambda _: commit, read=read, fetch=fetch, operate=operate)
         operate.assert_called_once_with(self.config, unittest.mock.ANY, checked_main=commit, read_state=True)
@@ -869,7 +829,7 @@ class MainReleaseTest(unittest.TestCase):
         })
         self.assertEqual(
             (result["attempt"], result["commit"], result["status"], result["stage"], result["reason_code"]),
-            (invocation, commit, "unconfirmed", "compatibility", "command_failed"),
+            (invocation, commit, "unconfirmed", "transfer", "command_failed"),
         )
         self.assertNotIn("fixture-private-output", raw)
         self.assertNotIn("/private/example", raw)
@@ -877,8 +837,6 @@ class MainReleaseTest(unittest.TestCase):
         operate = Mock(side_effect=[target, OSError("private operator path")])
         with (
             patch.dict(os.environ, {"INVOCATION_ID": "unexpected private value"}),
-            patch("deploy_hosted.run_matrix", return_value={"status": "pass"}),
-            patch("deploy_hosted.verify_policy_receipt"),
             self.assertRaisesRegex(OSError, "private operator path"),
         ):
             deploy_once(self.config, tip=lambda _: commit, read=read, fetch=fetch, operate=operate)

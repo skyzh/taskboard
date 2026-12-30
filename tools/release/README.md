@@ -556,13 +556,12 @@ on the same successful main push. The selector verifies the exact commit,
 workflow attempt, qualification job, pairing step and compatibility notice.
 A merge preview cannot qualify a release. The launcher reads the evidence
 again before operator handoff and under the release lock before activation.
-The push predecessor may differ from the mounted release, so the operator
-still checks the local compatibility matrix against the mounted release.
+The staged manifest digest must match the candidate in the CI proof.
+The proof records the push predecessor. The operator checks the actual
+active digest independently, even when the timer skipped a revision.
 Pending, failed and unobserved candidates leave the current release serving
 until a suitable commit exists. The checked receipt records the selected
-commit, main tip, Actions run, check suite and required check IDs. The local
-compatibility matrix, final protection check, backups, smoke checks and
-rollback still apply.
+commit, main tip, Actions run, check suite and required check IDs.
 
 The separate attended launcher can still use `--trust-protected-merge` where
 its exact authorization requires it. Explicit retries and hosted proof reuse
@@ -678,39 +677,15 @@ reader. The deploy runner retains the current release and reports the local
 budget reason. Keep the marker in place and restore access to the existing
 ledger so earlier attempts remain in the rolling window.
 
-### Opt in to hosted public compatibility proof
+### Hosted compatibility evidence
 
-The service ships with the full local compatibility matrix. After approval
-for the reviewed launcher, an operator can add `--reuse-public-proof` to a
-manual fresh-release invocation with the same interpreter, Node `PATH` and
-private `~/.config/taskboard/deploy.json` used by the service.
-
-```sh
-"$operator_python" -E -B "$HOME/.local/share/taskboard/operator/tools/release/deploy_hosted.py" \
-  --config "$HOME/.config/taskboard/deploy.json" --reuse-public-proof
-```
-
-For the timer, add the option in a user service drop-in after checking the
-installed unit's `ExecStart`. For the packaged command, the drop-in is
-`~/.config/systemd/user/taskboard-deploy.service.d/20-public-qualification.conf`.
-
-```ini
-[Service]
-ExecStart=
-ExecStart=/usr/bin/python3 -B %h/.local/share/taskboard/operator/tools/release/deploy_hosted.py --config %h/.config/taskboard/deploy.json --reuse-public-proof
-```
-
-Reload the user service manager after changing the drop-in. To return the timer
-to the full local matrix and Git-only reads, remove this drop-in and reload.
-REST-based runs share the private configuration's GitHub request backoff.
-
-Reuse requires a successful notice for the exact protected-main run and
-commit pair, matching fresh candidate and mounted predecessor manifests, and
-matching policy and browser runtime. A missing notice, skipped predecessor
-or mismatch runs the full matrix. Retained clients, final protected-tip
-verification, backup, mounted smoke and rollback still use their usual local
-checks. A checked retry of a saved rejection always runs the full matrix,
-including when the option is present.
+Hosted deployments and retries never repeat the CLI and browser matrix.
+The checked-main receipt keeps the complete proof in
+`github.public_qualification`. Its `proof.candidate` matches the staged
+manifest and its `proof.base` identifies the CI predecessor. The
+`compatibility` entry records `source` as `ci`, the staged `candidate`
+and the actual active `base`. The legacy exact-tip flag
+`--reuse-public-proof` remains accepted for existing invocations.
 
 ### Retry a saved rejection on the same protected tip
 
