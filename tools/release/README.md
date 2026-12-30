@@ -1395,27 +1395,15 @@ may have no public identity until its metadata is published. A worker that drift
 its independent pin requires reconciliation even when routing succeeded.
 Do not infer restoration or retry from a nonzero exit.
 
-### Separate the signed release trial from the offline SQLite upgrade
+### Upgrade permissions and SQLite startup
 
-Before migration, rehearse removal of the test instance and recovery of the
-prior version with its data intact. Use an isolated disposable ledger and
-sessions. Keep scheduled work and deliveries disabled. Only after the
-rehearsal passes, use existing non-admin agents from their ordinary clients
-to verify the registered board, signed principal, exact candidate revision,
-permitted fixture ticket and denied read. Remove the test binding, verify
-that it no longer serves the fixture and confirm the normal route. A local
-identity fixture alone cannot satisfy this deployed trial.
+Run test_upgrade_permissions on SQLite and PostgreSQL in required pre-merge
+CI. Seed a private project before upgrade and verify that only its member
+can read the ticket through the signed action after upgrade.
 
-The trusted host's `release_trial()` must reread the current evidence on
-each call. Verify the tested revision against the reviewed artifact and the
-approved deployment attempt. Return None for unavailable, revoked, expired
-or superseded evidence. Otherwise return a dictionary with `base` and
-`candidate` set to the previous and proposed manifest SHA-256 digests and
-literal True for each of `rollback`, `context`, `revision`, `allowed`,
-`denied`, `teardown` and `normal_route`. Keep private evidence on the host.
-
-The operator checks this receipt before migration intent, on entry or retry
-and before reopening. Under exclusion it checks the staged schema, actual
-ledger identity and revision, selected manifest and paused sender offline.
-Never issue an agent login on the host. Recovery of an already open owner
-still requires its normal mounted `signed_read(marker)`.
+The operator needs no trial receipt or agent login, including on recovery.
+Keep host rehearsal offline. Bind the approved transition to the installed
+stores, environment and exact releases. Exclude writers during migration,
+verify the staged schema and ledger identity, and check the selected
+manifest and paused sender before reopening. Recover an open generation
+only after verifying its owner, binding and startup health.
