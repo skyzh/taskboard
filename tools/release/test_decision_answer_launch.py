@@ -589,18 +589,14 @@ class DecisionAnswerHostedTest(unittest.TestCase):
             return {"status": "released", "commit": commit, "candidate": candidate, "active": candidate,
                     "at": PAST}
 
-        with (
-            patch("deploy_hosted.run_matrix", return_value={"status": "pass"}) as matrix,
-            patch("deploy_hosted.verify_policy_receipt") as verify,
-        ):
+        with patch("release_compatibility.run_matrix", side_effect=AssertionError("unexpected local tests")):
             result = deploy_once(fixture.config, tip=lambda _: commit, fetch=Mock(), trust_protected_merge=True,
                                  operate=operate, decision_answer=decision)
         candidate, = transfer
         self.assertEqual((result["status"], result["active"]), ("released", candidate))
         self.assertEqual((result["evidence"]["build"]["commit"], result["evidence"]["build"]["candidate"]),
                          (commit, candidate))
-        matrix.assert_called_once()
-        verify.assert_called_once()
+        self.assertEqual(result["evidence"]["compatibility"]["base"], base)
 
     def test_attended_path_rejects_wrong_tip_or_git_pair_before_build_and_wrong_manifest_before_fetch(self):
         fixture = launcher_fixture.MainReleaseTest()
@@ -859,10 +855,12 @@ class ReportStageTest(unittest.TestCase):
         commit = fixture.ci.commit("Checked Reports fixture")
         tree = git(repo, "rev-parse", "HEAD^{tree}").decode().strip()
         fixture.config.update(github={"repo": "fixture/taskboard"}, slots={})
-        gate = {"commit": commit, "check_suite_id": 42}
+        digest = fixture.ci.check()["candidate"]
+        gate = {"commit": commit, "check_suite_id": 42,
+                "public_qualification": {"after": commit, "proof": {"candidate": digest}}}
         for key, value in (("protected_tip", commit), ("newest_checked_commit", gate),
                            ("verify_branch_policy", None),
-                           ("require_protected_tip", None), ("run_matrix", {}), ("verify_policy_receipt", None)):
+                           ("require_protected_tip", None)):
             self.enterContext(patch("deploy_hosted." + key, return_value=value))
         operate = Mock()
         options = dict(read=Mock(), fetch=Mock(), operate=operate, newest_checked_main=True)

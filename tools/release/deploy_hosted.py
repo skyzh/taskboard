@@ -3,7 +3,6 @@
 import argparse
 from datetime import datetime, timezone
 from functools import partial
-from hashlib import file_digest
 import json
 import os
 from pathlib import Path
@@ -16,17 +15,13 @@ from uuid import uuid4
 
 from ci_watch import build_checked_commit, git, resolve_commit
 from decision_answer_launch import DecisionAnswerLaunch
-from deploy_main import predecessor_for
 from github_main import (
     GitHubRateLimited, newest_checked_commit, protected_tip, read_github, repository_path,
     require_protected_tip, respect_rate_limit, verify_branch_policy, verify_required_checks,
 )
-from hosted_compatibility import public_compatibility_proof
 from local_queue import queue_lock, write_json
 from operator_deploy import RETRY_ATTEMPT, deployment_layout, read_operator_config, require_operator, run_config
-from qualify_public_ci import NODE_VERSION
 from queue_provenance import GIT_COMMIT, SHA256
-from release_compatibility import run_matrix, verify_policy_receipt
 from release_plan import check_activation, ReleaseRejected, file_hash, verify_manifest
 from release_observation import observe_deployment, observe_selection, save_pending, try_observation
 from report_launch import ReportLaunch
@@ -34,7 +29,6 @@ from deployment_trial import observe_trial
 from stage_transfer import stage_transfer
 from tasks_github_auth import GitHubRequestBudgetDeferred, read_github_token
 from tasks_release_info import METADATA_NAME, release_info
-from verify_pi_browser_archives import CHROMIUM_BINARY_SHA256, CHROMIUM_VERSION
 
 
 MAIN_REF = "refs/heads/main"
@@ -101,11 +95,11 @@ def deploy_once(config, *, tip=git_main_tip, read=read_github, fetch=fetch_commi
     )):
         raise ValueError("A retry requires the full protected commit and a 32-character hexadecimal attempt ID.")
     if trust_protected_merge and (attempt is not None or reuse_public_proof):
-        raise ValueError("Trusting the merge gate requires a fresh deploy with the full local compatibility matrix.")
+        raise ValueError("Trusting the merge gate requires a fresh deploy without REST options.")
     if decision_answer is not None and (not trust_protected_merge or "slots" not in config):
         raise ValueError("Use the attended Edit answer grant only with a fresh protected-merge two-slot deployment.")
     if newest_checked_main and (trust_protected_merge or attempt is not None or reuse_public_proof):
-        raise ValueError("The checked-main timer uses its own fresh release selection and full local matrix.")
+        raise ValueError("The checked-main timer uses its own fresh release selection.")
     if stage_report or report is not None:
         if not newest_checked_main or "slots" not in config or decision_answer or (stage_report and report):
             raise ValueError("Use one Reports operation with checked main and two slots.")
@@ -157,6 +151,7 @@ def deploy_once(config, *, tip=git_main_tip, read=read_github, fetch=fetch_commi
                         raise ReleaseRejected("Reports requires the exact checked protected tip.")
                     if stage_report:
                         build = build_checked_commit(config["repo"], state, main, config.get("python", sys.executable))
+                        ci_compatibility(build, active, main, gate)
                         verify_manifest(state / "artifacts" / build["candidate"], build["candidate"])
                         write_json(records / f"reports-{main}.json", build)
                         return {"status": "staged", "build": build, "base": file_hash(layout.current / "SHA256SUMS")}
@@ -221,40 +216,18 @@ def record_staged_failure(records, commit, candidate, stage, error):
         print("Could not save the private staged deployment failure receipt.", file=sys.stderr)
 
 
-def matching_public_runtime(policy, python):
-    try:
-        module = Path(policy["playwright_module"]).resolve(strict=True)
-        package = json.loads(module.with_name("package.json").read_text(encoding="utf-8"))
-        if (not module.is_file() or module.name != "index.mjs"
-                or (package["name"], package["version"]) != ("playwright-core", "1.65.1")):
-            return False
-        binary = Path(policy["browser_executable"]).resolve(strict=True)
-        if not binary.is_file():
-            return False
-        with binary.open("rb") as source:
-            if file_digest(source, "sha256").hexdigest() != CHROMIUM_BINARY_SHA256:
-                return False
-        for command, expected in ((python, "Python 3.13.5"), (policy.get("node", "node"), f"v{NODE_VERSION}")):
-            if subprocess.check_output([command, "--version"], text=True, timeout=5).strip() != expected:
-                return False
-    except (KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError):
-        return False
-    return True
-
-
-def proof_for_active_release(settings, gate, read, current, base, policy, python):
-    if policy.get("unavailable_action") is not None:
-        return None
-    try:
-        active = current.resolve(strict=True)
-        if file_hash(active / "SHA256SUMS") != base:
-            return None
-    except OSError:
-        return None
-    predecessor = release_info(active)["commit"]
-    if predecessor is None or not matching_public_runtime(policy, python):
-        return None
-    return public_compatibility_proof(settings, gate, read, predecessor_commit=predecessor)
+def ci_compatibility(build, base, commit, gate):
+    """Bind the build to CI while preserving the actual activation base."""
+    if build["commit"] != commit:
+        raise ReleaseRejected("The staged build is for a different commit.")
+    if gate is not None:
+        # newest_checked_commit already authenticated the push, suite and pairings.
+        # Its predecessor need not be the release currently serving traffic.
+        qualification = gate["public_qualification"]
+        if (gate["commit"] != commit or qualification["after"] != commit
+                or qualification["proof"]["candidate"] != build["candidate"]):
+            raise ReleaseRejected("The staged build differs from the qualified main artifact.")
+    return {"source": "ci", "candidate": build["candidate"], "base": base}
 
 
 def deploy_changed(config, layout, records, commit, *, tip, read, fetch, operate, attempt=None,
@@ -315,20 +288,9 @@ def deploy_changed(config, layout, records, commit, *, tip, read, fetch, operate
         stage = "compatibility"
         try:
             base = target["active"]
-            predecessor = predecessor_for(config, state, base)
-            policy = json.loads(Path(config["compatibility_policy"]).read_text(encoding="utf-8"))
-            matrix_inputs = {}
-            if reuse_public_proof and attempt is None:
-                proof = proof_for_active_release(settings, gate, read, layout.current, base, policy, python)
-                if proof is not None:
-                    matrix_inputs = {"public_proof": proof, "browser_version": CHROMIUM_VERSION}
-            scope = {}
-            if config.get("slots", {}).get("development_fix_forward") is True:
-                scope["development_fix_forward"] = True
-            matrix = run_matrix(artifact, candidate, predecessor, base, policy, python, **matrix_inputs, **scope)
-            verify_policy_receipt(matrix, candidate, base, policy, predecessor, **scope)
+            compatibility = ci_compatibility(build, base, commit, checked_main_gate)
             finish_stage("compatibility")
-            evidence = {"build": build, "compatibility": matrix,
+            evidence = {"build": build, "compatibility": compatibility,
                         "preparation_started_at": preparation_started_at, "timings_ms": timings}
             if read is None:
                 evidence["git"] = {"repo": settings["repo"], "ref": MAIN_REF, "commit": commit}
@@ -337,7 +299,6 @@ def deploy_changed(config, layout, records, commit, *, tip, read, fetch, operate
 
             def retry_preflight():
                 require_protected_tip(settings, commit, read)
-                verify_policy_receipt(matrix, candidate, base, policy, predecessor, **scope)
 
             def main_preflight():
                 require_protected_tip(settings, protected_main, read)
@@ -399,9 +360,9 @@ def main(argv=None):
     parser.add_argument("--retry-commit", help="Exact still-protected main commit with a saved rejection.")
     parser.add_argument("--attempt-id", help="Explicit attempt ID for this checked retry.")
     parser.add_argument("--reuse-public-proof", action="store_true",
-                        help="Use an exact hosted proof for a fresh release. Checked retries use the full matrix.")
+                        help="Legacy exact-tip option. Hosted deployment always relies on CI.")
     parser.add_argument("--trust-protected-merge", action="store_true",
-                        help="Trust the GitHub PR merge gate and use Git and the full local compatibility matrix.")
+                        help="Trust the GitHub PR merge gate and use Git.")
     parser.add_argument("--newest-checked-main", action="store_true",
                         help="Poll authenticated GitHub checks and deploy the newest eligible main-push commit.")
     parser.add_argument("--decision-answer-launch-grant", type=Path,
