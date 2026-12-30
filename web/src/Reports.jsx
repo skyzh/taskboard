@@ -9,7 +9,7 @@ import Dropdown from './Dropdown.jsx'
 import SectionIndex from './SectionIndex.jsx'
 import { orderReports } from './reportOrder.js'
 import { ChevronRight } from 'lucide-react'
-import { BoardLink, NavigationLabel, NavigationLink } from './BoardNavigation.jsx'
+import { BoardLink, NavigationLabel, NavigationLink, useBoardLocation } from './BoardNavigation.jsx'
 import { queryPath, request, useLoadedPages, useResource } from './data.js'
 import { attentionTicketHref, inboxItemHref } from './InboxReceiptActions.jsx'
 import {
@@ -763,17 +763,24 @@ function ProjectReports({ rosterPages, showAskPreview, previewLimit = defaultPre
   }
   const [order, setOrder] = useState('')
   const [agent, setAgent] = useState('')
-  const [expanded, expand] = useState(false)
-  const complete = Boolean(order || agent || (team && !watching && expanded))
+  const roster = team && !watching
+  const navigationKey = useBoardLocation()?.location.key
+  const [expanded, setExpanded] = useState(false)
+  const complete = Boolean(order || agent || (roster && expanded))
   const lines = useReportingLines(project, revision)
   const page = useLoadedPages('/reports', {
     ...filters, summary: true, ...(team && view === 'all' && { outcome_presence: true }),
     ...(previewLimit !== defaultPreviewLimit && { preview_limit: previewLimit }),
   }, revision, {
-    // Keep the first page stable so changing the order preserves keyboard focus.
-    loadAll: complete, rememberedNavigation: team && !watching ? rosterPages : undefined,
+    // Both controls extend the same cursor chain, retaining already loaded rows.
+    loadAll: complete, navigationKey, rememberedNavigation: roster ? rosterPages : undefined,
     keepErrorWhilePending: showNeedsYou, cacheScope: accessAttempt,
   })
+  const needRoster = roster && page.data?.next_cursor != null
+  const requestRoster = needRoster ? () => setExpanded(true) : undefined
+  const optionStatus = needRoster && (page.error || page.moreError)
+    ? 'Unable to load the team. Retry in Reports.'
+    : needRoster || (roster && lines.pending && !lines.data) ? 'Loading team…' : null
   const reportQuery = queryPath('/reports', filters)
   const summaryDenied = [401, 403, 404].includes(page.error?.status)
   const needsYouDenied = [401, 404].includes(needsYou.error?.status)
@@ -874,14 +881,15 @@ function ProjectReports({ rosterPages, showAskPreview, previewLimit = defaultPre
         {page.data?.items.length === 0 && <p className="section-message" role="status">{empty}</p>}
         {entries.length > 0 && <div className="report-order">
           <AgentFilter lines={lines.data?.items} options={options} agent={agent} onChange={setAgent}
-            onOpen={() => expand(true)} pending={complete && page.data?.next_cursor != null && !page.error} />
-          <div className="report-sort">Sort <Dropdown label="Sort reports" options={[['', 'Default order'], ['name', 'Agent name'],
+            onOpen={requestRoster} optionStatus={optionStatus} />
+          <div className="report-sort">Sort <Dropdown label="Sort reports" onOpen={requestRoster} optionStatus={optionStatus}
+            options={[['', 'Default order'], ['name', 'Agent name'],
             ['human', 'Human then agent'], ['latest', 'Latest activity']]} value={order} onChange={setOrder} /></div>
         </div>}
         {(lines.error || groupValue(agent)) && <ResourceStatus resource={lines} label="reporting lines" />}
         {agent && entries.length > 0 && !visibleEntries.length && !page.pending && !page.error && (!groupValue(agent) || lines.data) && <p role="status">No matching reports.</p>}
         <AssigneeReportList previewLimit={previewLimit} navigation={navigation} trimmed={team}
-          entries={orderReports(visibleEntries, page.data?.next_cursor ? '' : order, lines.data?.items || [], profileName)} label={label} revision={revision} project={project}
+          entries={orderReports(visibleEntries, order, lines.data?.items || [], profileName)} label={label} revision={revision} project={project}
           projectNames={projectNames} reportFilters={filters} onWatchChanged={watching && viewer ? onWatchChanged : undefined} />
         <LoadMore page={page} label="assignees" />
       </ReportsLayout>
@@ -896,8 +904,8 @@ const assigneeViews = [
 
 const signedAssigneeViews = [...assigneeViews, { value: 'watching', label: 'Watching' }]
 
-export default function Reports({ rosterPages,
-  showAskPreview, previewLimit, navigation, revision, viewer, project, projects, assigneeView = 'active',
+export default function Reports({
+  rosterPages, showAskPreview, previewLimit, navigation, revision, viewer, project, projects, assigneeView = 'active',
   onAssigneeViewChange, presenceScope, hideRequests, onClearHiddenRequests, teamAsks, team, sharedRequests, onAccessBlocked, onOtherRequests,
 }) {
   const view = assigneeView === 'watching' && !viewer ? 'active' : assigneeView

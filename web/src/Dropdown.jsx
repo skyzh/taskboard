@@ -54,7 +54,12 @@ export function useDropdownPosition() {
   return { popupId, trigger, popup, positionPopup }
 }
 
-export default function Dropdown({ label, summary, children, options, value, onChange, describedBy, placeholder, onOpen, pending }) {
+function nextIndex(key, index, count) {
+  return key === 'Home' ? 0 : key === 'End' ? count - 1
+    : key === 'ArrowDown' ? (index + 1) % count : index <= 0 ? count - 1 : index - 1
+}
+
+export default function Dropdown({ label, summary, children, options, value, onChange, describedBy, placeholder, onOpen, optionStatus }) {
   const { popupId, trigger, popup, positionPopup } = useDropdownPosition()
 
   const search = useRef(null)
@@ -68,26 +73,47 @@ export default function Dropdown({ label, summary, children, options, value, onC
     if (id !== value) onChange(id)
   }
 
+  // A key can open the menu before the last page of choices arrives.
+  const deferred = useRef([])
+  useEffect(() => {
+    if (optionStatus || !deferred.current.length) return
+    const keys = deferred.current.splice(0)
+    const panel = popup.current
+    if (!panel.matches(':popover-open') || document.activeElement !== trigger.current) return
+    let index = -1
+    for (const { key, at } of keys) {
+      if (key.length === 1) {
+        search.current = dropdownSearch(options, search.current, key, at)
+        index = search.current?.index ?? -1
+      } else {
+        search.current = null
+        index = nextIndex(key, index, options.length)
+      }
+    }
+    panel.querySelectorAll('button:enabled')[index]?.focus()
+  }, [optionStatus, options, popup, trigger])
+
   function navigate(event) {
     const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End']
     const typing = options && event.key.length === 1 &&
       !event.ctrlKey && !event.metaKey && !event.altKey
     if (!typing && !keys.includes(event.key)) return
+    const panel = popup.current
+    if (optionStatus) {
+      if (event.key === ' ' && !deferred.current.length) return
+      event.preventDefault()
+      if (!panel.matches(':popover-open')) panel.showPopover()
+      deferred.current.push({ key: event.key, at: Date.now() })
+      return
+    }
     const nextSearch = typing ? dropdownSearch(options, search.current, event.key, Date.now()) : null
     search.current = nextSearch
     if (typing && !nextSearch) return
     event.preventDefault()
-    const panel = popup.current
     if (!panel.matches(':popover-open')) panel.showPopover()
     const choices = [...panel.querySelectorAll('button:enabled, input:enabled')]
-    if (nextSearch) {
-      choices[nextSearch.index]?.focus()
-      return
-    }
     const index = choices.indexOf(event.target)
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? choices.length - 1
-      : event.key === 'ArrowDown' ? (index + 1) % choices.length : index <= 0 ? choices.length - 1 : index - 1
-    choices[next]?.focus()
+    choices[nextSearch?.index ?? nextIndex(event.key, index, choices.length)]?.focus()
   }
 
   return <>
@@ -101,11 +127,14 @@ export default function Dropdown({ label, summary, children, options, value, onC
         if (event.newState === 'open') {
           positionPopup()
           onOpen?.()
-        } else search.current = null
+        } else {
+          search.current = null
+          deferred.current = []
+        }
       }}
       onKeyDown={navigate}>
       <legend className="visually-hidden">{label}</legend>
-      {pending ? <span role="status">Loading agents…</span> : options ? options.map(([id, name, content]) => (
+      {optionStatus ? <span role="status">{optionStatus}</span> : options ? options.map(([id, name, content]) => (
         <button type="button" key={id} aria-pressed={id === value} onClick={() => choose(id)}>{content ?? name}</button>
       )) : children}
     </fieldset>
