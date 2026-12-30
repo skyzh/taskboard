@@ -14315,6 +14315,23 @@ class TasksServiceTest(BackendTestCase):
                              (identifier,)).fetchone()
             self.assertEqual(tuple(row), (None, canceled_at))
 
+    def assert_empty_draft_requests(self, response):
+        self.assertEqual(response, {
+            "items": [], "next_cursor": None, "ask_count": 0,
+            "ask_policy": {"ticket": {"count": 0, "days": 7, "threshold": 3, "warning": None}},
+            "before_asking": {
+                "ticket": "T-1", "title": "Review the draft", "state": "ready",
+                "url": f"{ORIGIN}{BASE}/#task-1", "knowledge": [],
+                "guidance": (
+                    "Before asking a human, read the current handoff, latest corrections and prior answers. "
+                    "Check linked Knowledge and search for relevant standing approvals. Confirm the failure "
+                    "with the owner and try a safe alternative within existing authority. If still blocked, "
+                    "cite the rule, observed failure, alternative tried and smallest remaining human decision. "
+                    "Do not delay urgent requests or ask for secrets."
+                ),
+            },
+        })
+
     def test_attention_sender_cancels_deferred_request_and_keeps_recipient_history(self):
         app = self.app(portal_reader=True)
         sender, _ = self.login(app, "Avery")
@@ -14341,10 +14358,7 @@ class TasksServiceTest(BackendTestCase):
                 "raised_at": canceled["raised_at"],
             })
             self.assertEqual(item["recipient_profile"]["name"], "Sam")
-            self.assertEqual(self.call(peer, sent).json, {
-                "items": [], "next_cursor": None, "ask_count": 0,
-                "ask_policy": {"ticket": {"count": 0, "days": 7, "threshold": 3, "warning": None}},
-            })
+            self.assert_empty_draft_requests(self.call(peer, sent).json)
             self.call(app.test_client(), sent, status=401)
 
             cancel = {"id": "T-1", "request_id": identifier}
@@ -14513,10 +14527,7 @@ class TasksServiceTest(BackendTestCase):
         with closing(self.connect()) as db, transaction(db):
             mark_private(db, "LAB", [worker_id, recipient_id])
         route = "/api/v1/tasks/T-1/sent-requests"
-        self.assertEqual(self.call(sender, route).json, {
-            "items": [], "next_cursor": None, "ask_count": 0,
-            "ask_policy": {"ticket": {"count": 0, "days": 7, "threshold": 3, "warning": None}},
-        })
+        self.assert_empty_draft_requests(self.call(sender, route).json)
         payload = {"id": "T-1", "request_id": identifier}
         self.action(sender, "cancel-attention", payload, status=404)
         with closing(self.connect()) as db, transaction(db):
