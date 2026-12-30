@@ -498,7 +498,7 @@ def _read_slot_credential(scopes, credential):
 
 
 def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, transport=http_json,
-          stats=None, scheduled_work=None, planned=False, runtime=None, state_factory=None, initialize_state=None):
+          stats=None, scheduled_work=None, extensions=None, planned=False, runtime=None, state_factory=None, initialize_state=None):
     timing_recipient = os.environ.get("TASKBOARD_SENDER_TIMING_RECIPIENT")
     timed_scope = None
     if timing_recipient and scopes:
@@ -547,6 +547,7 @@ def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, tra
             "pid": os.getpid(), "manifest": manifest, "commit": read_build(),
             "enrolled": len(rows), "active": sum(row["status"] not in _NON_RUNNING for row in rows),
             "scopes": rows,
+            **({"extensions": extensions.status} if extensions else {}),
             **({"scheduled_work": scheduled_work.snapshot()} if scheduled_work else {}),
             **({"stats": latest_stats} if latest_stats else {}),
             **({"scheduler_counts": counts.snapshot()} if counts else {}),
@@ -554,9 +555,11 @@ def serve(path, release, ledger, server, slug, scopes, stop, slot_secret, *, tra
 
     with closing(_Publisher()) as publisher:
         snapshot()
-        workers = len(scopes) + int(stats is not None) + int(scheduled_work is not None)
+        workers = len(scopes) + int(stats is not None) + int(scheduled_work is not None) + int(extensions is not None)
         with ThreadPoolExecutor(max_workers=workers) as pool, ExitStack() as cleanup:
             cleanup.callback(stop.set)
+            if extensions:
+                pool.submit(extensions.run, stop)
             if scheduled_work:
                 pool.submit(scheduled_work.run, stop)
             # Every scope uses this service's Raft context. Verify it once while
