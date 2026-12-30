@@ -99,15 +99,16 @@ def load(path, host, *, database=None, postgres_dsn=None, raft=None, credential=
         _uuid(os.environ[runtime_directory.INSTALLATION_SETTING])
         require_scan_directory(ledger)
     return Host(path.with_name(path.name + "." + host + ".status"), ledger, server, slug,
-                scopes, secret, selected, transfer)
+                scopes, secret, selected, transfer, serving=host == "server")
 
 
 class Host:
-    def __init__(self, status, ledger, server, slug, scopes, secret, selected, transfer):
+    def __init__(self, status, ledger, server, slug, scopes, secret, selected, transfer, *, serving=False):
         self.status, self.ledger = status, ledger
         self.server, self.slug = server, slug
         self.scopes, self.secret = scopes, secret
         self.selected, self.transfer = selected, transfer
+        self.serving = serving
         self.stop = Event()
         self.runtime = None
         self.clock = time
@@ -177,7 +178,9 @@ class Host:
         schedule = None
         if "schedule" in self.selected:
             schedule = ScheduledWork(self.ledger, server=self.server, clock=self.clock, issue=partial(tick, runtime=board))
-        stats = partial(sender_stats.run, transfer=self.transfer, runtime=board) if "stats" in self.selected else None
+        stats = None
+        if "stats" in self.selected:
+            stats = partial(sender_stats.run, transfer=self.transfer, runtime=board, serving=self.serving)
         if self.ready:
             self._start_ready(board, locks)
         self.active.set()
