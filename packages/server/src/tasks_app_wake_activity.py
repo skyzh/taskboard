@@ -8,8 +8,6 @@ from tasks_wake_subscriptions import MANAGED_READY_PROJECTS
 
 
 LIMIT = 3
-QUIET_INBOX_LIMIT = 6
-QUIET_INBOX_GRACE = timedelta(minutes=5)
 PAUSED_REASON = "three_accepted_without_signed_activity"
 IDLE_RECOVERY_INTERVAL = timedelta(minutes=3)
 IDLE_RECOVERY_PAUSED_REASON = "three_idle_recovery_attempts_without_signed_activity"
@@ -63,83 +61,108 @@ def _latest_recovery(db, owner, record_type):
 def status(db, owner, project, *, now=None, quiet_inbox=False):
     record_type = f"app-wake:{project}" if project is not None else "app-wake:%"
     recovery = _latest_recovery(db, owner, record_type)
-    # Older project-scoped senders may run before the board has opened the
-    # Inbox receipt schema. Their acceptances retain immediate counting.
-    delivery = quiet_inbox and has_table(db, "inbox_wake_delivery")
-    mode = "receipt.effective_delivery" if delivery else "NULL"
-    receipt_join = """LEFT JOIN inbox_wake_delivery AS receipt
-        ON receipt.recipient = accepted.actor AND receipt.receipt_ref = accepted.record_id""" if delivery else ""
-    observations = db.execute(
-        f"""SELECT accepted.at, {mode} AS delivery FROM audit_events AS accepted
-            {receipt_join}
-            WHERE accepted.actor = ? AND accepted.record_type LIKE ? AND accepted.operation = ?""",
-        (owner, record_type, _ACCEPTED),
-    )
-    now = datetime.now(timezone.utc) if now is None else now
-    eligible_at = []
-    accepted_count = 0
-    quiet_count = 0
-    for row in observations:
-        observed = datetime.fromisoformat(row["at"])
-        if after_recovery(observed, row["at"], recovery["at"] if recovery else None):
-            accepted_count += 1
-            if row["delivery"] == "inbox":
-                observed += QUIET_INBOX_GRACE
-                quiet_count += 1
-                if observed > now:
-                    continue
-            eligible_at.append(observed)
-    eligible_at.sort()
+    episodes = _episodes(db, owner, None, operation=_ACCEPTED, record_type=record_type)
+    series = _since_reset(episodes, recovery)
+    eligible_at = max(series.values(), default=[], key=lambda group: (len(group), group))
     paused = len(eligible_at) >= LIMIT
-    result = {
+    return {
         "paused": paused,
         "reason": PAUSED_REASON if paused else None,
-        "accepted_count": accepted_count,
+        "accepted_count": len(eligible_at),
         "paused_at": whole_second(eligible_at[LIMIT - 1].isoformat()) if paused else None,
         "latest_recovery_at": whole_second(recovery["at"]) if recovery else None,
         "recovery_kind": ({_SIGNED: "signed_work", _OPERATOR: "operator_resume"}[recovery["operation"]]
                           if recovery else None),
     }
-    if not paused and quiet_count >= QUIET_INBOX_LIMIT:
-        result["quiet_inbox_deferred"] = True
+
+
+def _episodes(db, owner, now, *, operation=_IDLE_RECOVERY_ACCEPTED, record_type="app-wake:board"):
+    """Group confirmed envelopes by member. Keep unkeyed legacy receipts separate."""
+    fields = "NULL AS cue_kind, NULL AS cue_key, NULL AS project, NULL AS ticket"
+    joins = ""
+    if has_table(db, "inbox_wake_members"):
+        fields = "m.cue_kind, m.cue_key, t.project_prefix AS project, m.ticket"
+        joins = """LEFT JOIN inbox_wake_members m
+                   ON m.recipient = a.actor AND m.receipt_ref = a.record_id AND m.acceptance = 'accepted'
+                   LEFT JOIN tasks t ON t.id = m.task_id AND t.project_prefix = m.project"""
+    fallback = "0"
+    if operation == _ACCEPTED and has_table(db, "inbox_wake_delivery"):
+        joins += """ LEFT JOIN inbox_wake_delivery d
+                     ON d.recipient = a.actor AND d.receipt_ref = a.record_id"""
+        fallback = "CASE WHEN d.requested_delivery = 'inbox' AND d.effective_delivery = 'wake' THEN 1 ELSE 0 END"
+        condition = "AND (d.effective_delivery IS NULL OR d.effective_delivery <> 'inbox')"
+    else:
+        condition = ""
+    rows = db.execute(f"""
+        SELECT a.record_id, a.at, {fields}, {fallback} AS fallback FROM audit_events a {joins}
+        WHERE a.actor = ? AND a.record_type LIKE ? AND a.operation = ? {condition}
+    """, (owner, record_type, operation))
+    episodes = {}
+    for row in rows:
+        at = datetime.fromisoformat(row["at"])
+        if now is None or at <= now:
+            key = row["cue_kind"], row["cue_key"]
+            attempt = (at, row["at"], row["project"], row["ticket"], row["fallback"])
+            episodes.setdefault(key, {}).setdefault(row["record_id"], attempt)
+    return {key: sorted(values.values()) for key, values in episodes.items()}
+
+
+def _since_reset(episodes, reset):
+    result = {}
+    for key, rows in episodes.items():
+        times = [at for at, stamp, *_ in rows if not reset or after_recovery(at, stamp, reset["at"])]
+        if times:
+            result[key] = times
     return result
 
 
-def recovered_ready_keys(db, owner):
-    """A breaker reset restores capacity, but cannot re-arm an already notified Ready episode."""
+def wake_attempts(db, owner, *, now):
+    """General counter, including fallback and unknown delivery, excluding known quiet Inbox."""
+    episodes = _episodes(db, owner, now, operation=_ACCEPTED, record_type="app-wake:%")
+    current = _since_reset(episodes, _latest_recovery(db, owner, "app-wake:%"))
+    current.pop((None, None), None)
+    return current
+
+
+def recovery_attempts(db, owner, *, now):
+    """Confirmed Idle wake times since reset, grouped by exact work identity."""
+    current = _since_reset(_episodes(db, owner, now), _latest_recovery(db, owner, "app-wake:%"))
+    current.pop((None, None), None)
+    return current
+
+
+def recovery_holds(db, owner, now):
+    """A signed reset must not make a previously notified source new again."""
     reset = _latest_recovery(db, owner, "app-wake:%")
-    if not reset or not has_table(db, "inbox_wake_members"):
-        return set()
-    rows = db.execute("""
-        SELECT member.cue_key, accepted.at
-        FROM audit_events AS accepted
-        JOIN inbox_wake_members AS member
-          ON member.recipient = accepted.actor AND member.receipt_ref = accepted.record_id
-        WHERE accepted.actor = ? AND accepted.record_type = 'app-wake:board' AND accepted.operation = ?
-          AND member.cue_kind = 'ready' AND member.acceptance = 'accepted'
-    """, (owner, _IDLE_RECOVERY_ACCEPTED))
-    return {key for key, at in rows if not after_recovery(datetime.fromisoformat(at), at, reset["at"])}
+    # Every accepted recovery also enters the general counter. Count the two
+    # limits independently so an acceptance without Idle evidence still caps
+    # sends, without treating it as a confirmed Idle wake or double counting.
+    general = _episodes(db, owner, now, operation=_ACCEPTED, record_type="app-wake:%")
+    idle = _episodes(db, owner, now)
+    held = {key for episodes in (general, idle) for key, rows in episodes.items()
+            if len(rows) >= LIMIT or (reset and not after_recovery(*rows[0][:2], reset["at"]))}
+    held.update(key for key, rows in idle.items() if now < rows[-1][0] + IDLE_RECOVERY_INTERVAL)
+    # A quiet request can become a real wake before the first Idle poll.
+    held.update(key for key, rows in general.items()
+                if any(fallback and now < at + IDLE_RECOVERY_INTERVAL for at, _, _, _, fallback in rows))
+    return held
 
 
-def idle_recovery_status(db, owner, *, now):
-    """Report the breaker for confirmed board-wide Idle recovery attempts."""
+def idle_recovery_status(db, owner, *, now, visible=None):
+    """Report the most advanced series, never the sum of unrelated reminders."""
     recovery = _latest_recovery(db, owner, "app-wake:%")
     recovery_at = recovery["at"] if recovery else None
-    rows = db.execute(
-        """SELECT record_id, at FROM audit_events
-           WHERE actor = ? AND record_type = 'app-wake:board' AND operation = ?
-           ORDER BY id""",
-        (owner, _IDLE_RECOVERY_ACCEPTED),
-    )
-    by_key = {}
-    for row in rows:
-        by_key.setdefault(row["record_id"], row["at"])
-    attempts = []
-    for at in by_key.values():
-        observed = datetime.fromisoformat(at)
-        if observed <= now and after_recovery(observed, at, recovery_at):
-            attempts.append((observed, at))
-    attempts.sort()
+    episodes = _episodes(db, owner, now)
+    series = [[(at, stamp) for at, stamp, *_ in rows if after_recovery(at, stamp, recovery_at)]
+              for rows in episodes.values()]
+    attempts = max(series, default=[], key=lambda group: (len(group), group))
+    history = {}
+    if visible:
+        exhausted = [rows[LIMIT - 1] for rows in episodes.values()
+                     if len(rows) >= LIMIT and rows[LIMIT - 1][2] and visible(rows[LIMIT - 1][2])]
+        if exhausted:
+            _, at, project, ticket, _ = max(exhausted)
+            history["last_exhausted"] = {"project": project, "ticket": ticket, "at": at}
     paused_at = deadline = None
     if len(attempts) >= LIMIT:
         opens = max(attempts[0][0] + LIMIT * IDLE_RECOVERY_INTERVAL,
@@ -148,6 +171,7 @@ def idle_recovery_status(db, owner, *, now):
         if now >= opens:
             paused_at = deadline
     return {
+        **history,
         "attempts": len(attempts),
         "remaining": max(0, LIMIT - len(attempts)),
         "pause_deadline": deadline,

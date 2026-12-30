@@ -3537,6 +3537,7 @@ class BoardQueries:
             f"""
             WITH current AS ({ledger.current_tasks_sql(self.db)})
             SELECT worker_runs.id, worker_runs.status, worker_runs.brief,
+                   {"worker_runs.assigned_at," if for_wake else ""}
                    tasks.id AS task_id, tasks.title AS task_title, {TASK_REFERENCE} AS task_key
             FROM worker_runs JOIN tasks ON tasks.id = worker_runs.task_id
             JOIN current ON current.id = tasks.id
@@ -6223,6 +6224,8 @@ class BoardQueries:
                     work["source_event"] = item.get("event_id") or item.get("id")
                 if kind == "ready" and (feedback := item.get("context", {}).get("ticket_feedback")):
                     work.update(tasks_feedback.ready_cue(self.db, item, feedback))
+                if delivery and kind == "review":
+                    work["assigned_at"] = item["assigned_at"]
                 if all_ordinary:
                     if kind in ("review", "request"):
                         work.update(wake_key=f"{kind}:{item['id']}", source_event=None)

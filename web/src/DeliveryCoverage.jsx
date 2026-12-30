@@ -23,7 +23,7 @@ const deliveryLabels = {
   enabled: 'Board delivery enabled',
   off: 'Board delivery off',
   stopped: 'Board delivery stopped',
-  paused: 'Board delivery paused',
+  paused: 'Repeat alerts paused',
   unknown: 'Board delivery status unknown',
 }
 
@@ -89,7 +89,7 @@ export default function DeliveryCoverage({ agentName, data }) {
           {reasons.map((reason, index) => (
             <p className="event-meta" key={reason} id={`${reasonPrefix}-${index}`}>
               {data.delivery?.state === 'paused' && reason === data.delivery.reason
-                ? 'App delivery is paused across projects.' : reason}
+                ? 'Repeat alerts are paused. New Ready items and reviews remain eligible.' : reason}
             </p>
           ))}
         </section>

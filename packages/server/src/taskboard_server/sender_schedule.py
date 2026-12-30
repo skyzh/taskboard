@@ -128,12 +128,16 @@ def _signals(db, now, agents=None, task_cache=None):
             deadline(owner, at, 120)
 
     for row in db.execute(f"""
-        SELECT worker_runs.id, worker, tasks.dri, status, wake.id, json_extract(wake.context, '$.audit.at')
+        SELECT worker_runs.id, worker, tasks.dri, status, wake.id, json_extract(wake.context, '$.audit.at'),
+               worker_runs.role, worker_runs.assigned_at
         FROM worker_runs JOIN tasks ON tasks.id = worker_runs.task_id
         LEFT JOIN events wake ON wake.id = ({LATEST_WAKE_CHECK})
         WHERE status IN ('planned', 'running', 'reported') ORDER BY worker_runs.id
     """):
-        _, worker, owner, _, _, at = row
+        _, worker, owner, _, _, at, role, assigned = row
+        if role == "review":
+            for age in IDLE_RECOVERY_PROFILES.values():
+                deadline(worker, assigned, age)
         owners[worker].append(tuple(row))
         owners[owner].append(tuple(row))
         deadline(worker, at)

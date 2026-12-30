@@ -574,6 +574,143 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertEqual(member["source_event"], fresh["event"])
         self.assertEqual(json.loads(self.wire[-1])["delivery"], "wake")
 
+    def test_overdue_inbox_fallback_paces_only_the_member_it_woke(self):
+        fixture = self.fixture
+        self.origin = int(self.origin)
+        fixture.scope = replace(fixture.scope, board_wide=True)
+
+        def poll(offset):
+            self.gate.read_status = lambda: "idle"
+            with patch("tasks_app_wake_activity.observation_at", return_value=self.stamp(offset)):
+                return self.poll(offset, enrollment_revision=0, app_delivery="inbox", recovery_profile="balanced")
+
+        with patch("tasks_core.timestamp", return_value=self.stamp(0)):
+            ready = fixture.create()
+        fixture.provider.on_event = lambda event: (202, {"status": "queued", "delivery": "wake"}, {})
+        self.assertEqual(poll(400)[0], "accepted")
+        self.assertEqual(json.loads(self.wire[-1])["delivery"], "inbox")
+        self.restart()
+        self.assertEqual(poll(401), ("idle", None))
+        self.assertEqual(poll(579), ("idle", None))
+        for offset in (580, 760):
+            result, key = poll(offset)
+            self.assertEqual(result, "accepted")
+            member, = json.loads(self.history(key)["members"])
+            self.assertEqual(member["source_event"], ready["event"])
+        self.assertEqual(poll(940), ("idle", None))
+
+    def test_general_acceptance_caps_unconfirmed_idle_series_without_blocking_new_work(self):
+        fixture = self.fixture
+        self.origin = int(self.origin)
+        fixture.scope = replace(fixture.scope, board_wide=True)
+        fixture.provider.on_event = lambda event: (202, {"status": "queued"}, {})
+
+        def poll(offset):
+            self.gate.read_status = lambda: "idle"
+            with patch("tasks_app_wake_activity.observation_at", return_value=self.stamp(offset)):
+                return self.poll(offset, enrollment_revision=0, app_delivery="inbox", recovery_profile="balanced")
+
+        with patch("tasks_core.timestamp", return_value=self.stamp(0)):
+            stalled = fixture.create()["task"]
+            fixture.board.invoke("advance-task", {"id": stalled, "transition": "start", "note": "Check."}, write=True)
+        for offset in (120, 300, 480):
+            self.assertEqual(poll(offset)[0], "accepted")
+            self.restart()
+        with closing(fixture.service.connect()) as db:
+            now = datetime.fromisoformat(self.stamp(660))
+            self.assertEqual(app_wake_activity.recovery_attempts(db, fixture.owner, now=now), {})
+            times, = app_wake_activity.wake_attempts(db, fixture.owner, now=now).values()
+            self.assertEqual(len(times), 3)
+        self.assertEqual(poll(660), ("idle", None))
+        with patch("tasks_core.timestamp", return_value=self.stamp(661)):
+            fresh = fixture.create()
+        fixture.provider.on_event = lambda event: (202, {"status": "queued", "delivery": event["delivery"]}, {})
+        for offset in (661, 961):
+            result, key = poll(offset)
+            self.assertEqual(result, "accepted")
+            member, = json.loads(self.history(key)["members"])
+            self.assertEqual(member["source_event"], fresh["event"])
+
+    def test_exhausted_stalled_reminders_leave_one_paced_batch_for_23_new_ready_tickets(self):
+        fixture = self.fixture
+        self.origin = int(self.origin)
+        fixture.scope = replace(fixture.scope, board_wide=True)
+        fixture.provider.on_event = lambda event: (202, {"status": "queued", "delivery": event["delivery"]}, {})
+
+        def poll(offset, presence="idle"):
+            self.gate.read_status = lambda: presence
+            with patch("tasks_app_wake_activity.observation_at", return_value=self.stamp(offset)):
+                return self.poll(offset, enrollment_revision=0, app_delivery="inbox", recovery_profile="balanced")
+
+        def accepted(offset, delivery, presence="idle"):
+            status, key = poll(offset, presence)
+            self.assertEqual(status, "accepted")
+            self.assertEqual(json.loads(self.wire[-1])["delivery"], delivery)
+            with closing(fixture.service.connect()) as db:
+                return db.execute(
+                    """SELECT id, ticket, source_event_id FROM inbox_wake_members
+                       WHERE receipt_ref = ? AND acceptance = 'accepted'""", (key,),
+                ).fetchall()
+
+        with patch("tasks_core.timestamp", return_value=self.stamp(0)):
+            stalled = fixture.create()["task"]
+            fixture.board.invoke("advance-task", {"id": stalled, "transition": "start", "note": "Check."}, write=True)
+        for offset in (120, 300, 480):
+            member, = accepted(offset, "wake")
+            self.assertEqual(member["ticket"], stalled)
+        self.assertEqual(poll(660), ("idle", None))
+        self.restart()
+
+        with patch("tasks_core.timestamp", return_value=self.stamp(700)):
+            ready = [fixture.create() for _ in range(23)]
+        events = [item["event"] for item in ready]
+        quiet = accepted(700, "inbox", "working")
+        self.assertCountEqual([m["source_event_id"] for m in quiet], events)
+        self.assertEqual(poll(999), ("idle", None))
+        self.assertEqual(poll(1000, "working")[0], "awaiting_idle")
+        self.assertEqual(poll(1010, None)[0], "awaiting_idle")
+        for offset in (1020, 1200, 1380):
+            members = accepted(offset, "wake")
+            self.assertCountEqual([m["source_event_id"] for m in members], events)
+            self.restart()
+            self.assertEqual(poll(offset + 179), ("idle", None))
+        self.assertEqual(poll(1560), ("idle", None))
+        self.assertEqual(len(self.wire), 7)
+        self.assertTrue(all(row["start_event_id"] is None for row in fixture.receipts()))
+
+        with closing(fixture.service.connect()) as db:
+            now = datetime.fromisoformat(self.stamp(1560))
+            for helper in (app_wake_activity.wake_attempts, app_wake_activity.recovery_attempts):
+                counts = helper(db, fixture.owner, now=now)
+                self.assertEqual(len(counts), 24)
+                self.assertEqual({len(times) for times in counts.values()}, {3})
+
+        # A signed Start answers one member. Returning it to Ready creates a new episode.
+        reference, ticket, source = members[0]
+        with patch("tasks_core.timestamp", return_value=self.stamp(1600)):
+            fixture.board.invoke("open-ready-wake", {"wake_member": reference}, write=True)
+            for transition, fields in (("start", {"wake_member": reference}),
+                                       ("park", {"defer_until": self.stamp(2400)}), ("unpark", {})):
+                fixture.board.invoke("advance-task", {
+                    "id": ticket, "transition": transition, "note": "Recheck.", **fields,
+                }, write=True)
+        with closing(fixture.service.connect()) as db:
+            self.assertIsNotNone(wake_members.ready_member(db, reference, fixture.owner)["start_event_id"])
+            now = datetime.fromisoformat(self.stamp(1601))
+            for helper in (app_wake_activity.wake_attempts, app_wake_activity.recovery_attempts):
+                self.assertEqual(helper(db, fixture.owner, now=now), {})
+            visible = app_wake_activity.idle_recovery_status(db, fixture.owner, now=now, visible=lambda project: project == "T")
+            self.assertIn(visible["last_exhausted"]["ticket"], [item["task"] for item in ready])
+            self.assertEqual(datetime.fromisoformat(visible["last_exhausted"]["at"]), datetime.fromisoformat(self.stamp(1380)))
+            hidden = app_wake_activity.idle_recovery_status(db, fixture.owner, now=now, visible=lambda project: False)
+            self.assertNotIn("last_exhausted", hidden)
+        fresh, = accepted(1601, "inbox")
+        self.assertEqual(fresh["ticket"], ticket)
+        self.assertNotEqual(fresh["source_event_id"], source)
+        self.restart()
+        wake, = accepted(1900, "wake")
+        self.assertEqual(wake["source_event_id"], fresh["source_event_id"])
+
     def test_split_recovery_starts_on_first_idle_and_leaves_quiet_ready_available(self):
         fixture = self.fixture
         self.origin = int(self.origin)

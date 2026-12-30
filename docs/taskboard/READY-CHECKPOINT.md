@@ -172,10 +172,16 @@ Run `./tasks --shared cue-pauses` for your own delivery state. In Agent manageme
 choose a project to see its latest backlog wake alongside the board-wide recovery
 status. A ticket can still reach quiet Inbox while recovery is exhausted.
 
-After the third unanswered Idle wake, Ready and In progress share zero remaining
-attempts. The pause begins only after both nine minutes from the first wake and
-three minutes from the last. Signed work or an authorized operator resume resets
-recovery. Clearing a ticket pause does not reset it.
+Each Ready transition, review assignment and stalled In progress step has its
+own limit of three wakes. Quiet Inbox receipts use no attempts. At verified
+Idle, the sender groups due items into one wake. A new item can receive its
+first wake even when an older item has exhausted its reminders.
+
+The count describes the series with the most wakes since reset. Its pause begins
+after both nine minutes from the first wake and three minutes from the last.
+Signed work or an authorized operator resume clears the count. Neither a reset
+nor a sender restart makes an old notification new. The last visible third wake
+remains available after reset. Clearing a ticket pause does not reset the count.
 
 A pending backlog wake has no confirmed acceptance. The sender records the time
 it receives confirmation for new backlog wakes. Older receipts can have an

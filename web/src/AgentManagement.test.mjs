@@ -119,13 +119,17 @@ test('distinguishes the final response window, pause and reset without exposing 
   }
   const render = () => renderToStaticMarkup(React.createElement(RecoveryStatus, { row, project: 'T' }))
   const before = render()
-  assert.match(before, /0 attempts remaining.*Ready and In progress.*final response window/)
+  assert.match(before, /0 attempts remaining.*series with the most wakes.*final response window/)
   assert.match(before, /Quiet Inbox delivery continues/)
   assert.match(before, /T backlog wake #12.*Pending/)
   assert.doesNotMatch(before, /OTHER|Paused since/)
   row.recovery = { remaining: 0, paused: true, paused_at: at }
   assert.match(render(), /Paused since/)
   row.recovery = { remaining: 3, latest_recovery_at: at, reset_kind: 'signed_work' }
+  row.recovery.last_exhausted = { project: 'OTHER', ticket: 'OTHER-8', at }
+  assert.doesNotMatch(render(), /OTHER-8/)
+  row.recovery.last_exhausted = { project: 'T', ticket: 'T-9', at }
+  assert.match(render(), /Most recent limit reached by T-9/)
   row.backlog[0].accepted = true
   assert.match(render(), /3 attempts remaining.*Signed work reset recovery.*Accepted \(time unknown\)/)
   row.backlog[0].accepted_at = '2030-04-01T15:58:00Z'

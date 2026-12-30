@@ -516,7 +516,7 @@ class BareOnlineReplay(service.BackendTestCase):
         self.assertNotIn(stale["event"], events)
         self.assertEqual(len(self.harness.wire), 1)
 
-    def test_pause_blocks_bare_lane_after_three_accepted_envelopes(self):
+    def test_prior_pause_requires_idle_for_new_ready(self):
         self.enable_bare_lane()
         ready = self.fixture.create()
         returned = self.returned_peer_result()
@@ -524,26 +524,27 @@ class BareOnlineReplay(service.BackendTestCase):
             for tick in (-3, -2, -1):
                 activity.record_acceptance(db, self.fixture.owner, None, f"fixture-prior:{tick}", self.harness.stamp(tick + 10))
             self.assertTrue(activity.status(db, self.fixture.owner, None)["paused"])
-        for offset in (10, 20, 30, 40, 50):
-            self.assertEqual(self.poll(offset), ("delivery_paused", None))
+        outcomes = [self.poll(offset) for offset in (10, 20, 30, 40, 50)]
+        self.assertIn(("delivery_paused", None), outcomes)
+        self.assertTrue(set(outcomes) <= {("awaiting_idle", None), ("delivery_paused", None)})
         self.assertEqual(self.harness.wire, [])
         self.assertIsNone(self.harness.journal())
         self.assertGreaterEqual({row["key"] for row in self.signed_ranked()}, {ready["task"], returned["task"]})
 
-    def test_inbox_still_respects_board_wide_pause_and_signed_off(self):
+    def test_quiet_inbox_survives_prior_pause_and_respects_signed_off(self):
         self.fixture.create()
         with closing(self.fixture.service.connect()) as db, write(db):
             for tick in (0, 1, 2):
                 activity.record_acceptance(db, self.fixture.owner, None, f"fixture-prior:{tick}", self.harness.stamp(tick))
         options = {"app_delivery": "inbox", "enrollment_revision": self.enrollment_revision}
-        self.assertEqual(self.harness.poll(10, **options), ("delivery_paused", None))
+        self.assertEqual(self.harness.poll(10, **options)[0], "accepted")
         self.fixture.service.call(self.fixture.board.client, f"/api/v1/agent-delivery/{self.fixture.owner}",
                                   method="PUT", json={"mechanism": "off", "revision": self.enrollment_revision})
         self.assertEqual(self.harness.poll(20, **options), ("enrollment_changed", None))
-        self.assertEqual(self.harness.wire, [])
+        self.assertEqual(len(self.harness.wire), 1)
         self.assertEqual(self.observations, [])
 
-    def test_quiet_inbox_defers_at_six_then_pauses_at_third_grace_boundary(self):
+    def test_quiet_inbox_burst_never_consumes_wake_attempts(self):
         self.status = WORKING
         candidates = [self.fixture.create() for _ in range(7)]
         self.fixture.provider.on_event = lambda _: (202, {"status": "queued", "delivery": "inbox"}, {})
@@ -553,29 +554,17 @@ class BareOnlineReplay(service.BackendTestCase):
             self.assertEqual(result, "accepted")
             member, = self.members(key)
             self.assertEqual(member["source_event"], source["event"])
-        self.assertEqual(self.harness.poll(51, **options), ("quiet_inbox_deferred", None))
-        with closing(self.fixture.service.connect()) as db:
-            now = datetime.fromtimestamp(self.harness.origin + 51, timezone.utc)
-            status = activity.status(db, self.fixture.owner, None, now=now, quiet_inbox=True)
-            self.assertFalse(status["paused"])
-            self.assertIsNone(status["paused_at"])
-            self.assertEqual(status["accepted_count"], 6)
-        self.assertEqual(self.harness.poll(323.689, **options), ("quiet_inbox_deferred", None))
-        self.assertEqual(len(self.harness.wire), 6)
-        self.assertIsNone(self.harness.journal())
-        pending = candidates[0]
-        self.assertEqual(self.signed("task", {"id": pending["task"]})["task"]["state"], "ready")
-        self.assertEqual(self.harness.poll(323.69, **options), ("delivery_paused", None))
-        with patch("tasks_core.timestamp", return_value=self.harness.stamp(340)):
-            self.fixture.now = self.harness.origin + 340
-            self.start(candidates[-1]["task"])
-        outcome, key = self.harness.poll(341, **options)
+        outcome, key = self.harness.poll(51, **options)
         self.assertEqual(outcome, "accepted")
-        member, = self.members(key)
-        self.assertEqual(member["source_event"], pending["event"])
+        self.assertEqual(self.members(key)[0]["source_event"], candidates[0]["event"])
+        with closing(self.fixture.service.connect()) as db:
+            now = datetime.fromtimestamp(self.harness.origin + 351, timezone.utc)
+            self.assertEqual(activity.status(db, self.fixture.owner, None, now=now)["accepted_count"], 0)
+            self.assertEqual(activity.wake_attempts(db, self.fixture.owner, now=now), {})
+        self.assertEqual(len(self.harness.wire), 7)
         self.assertEqual(self.observations, [])
 
-    def test_wake_fallback_and_unknown_count_immediately_with_quiet_grace(self):
+    def test_wake_fallback_and_unknown_count_only_for_their_own_episode(self):
         for _ in range(4):
             self.fixture.create()
         responses = iter((
@@ -593,10 +582,10 @@ class BareOnlineReplay(service.BackendTestCase):
             before = datetime.fromtimestamp(self.harness.origin + 299.999, timezone.utc)
             at = datetime.fromtimestamp(self.harness.origin + 300, timezone.utc)
             status = activity.status(db, self.fixture.owner, None, now=before, quiet_inbox=True)
-            self.assertEqual(status["accepted_count"], 3)
+            self.assertEqual(status["accepted_count"], 1)
             self.assertFalse(status["paused"])
-            self.assertTrue(activity.status(db, self.fixture.owner, None, now=at, quiet_inbox=True)["paused"])
-        self.assertEqual(self.harness.poll(300, **options), ("delivery_paused", None))
+            attempts = activity.wake_attempts(db, self.fixture.owner, now=at)
+            self.assertEqual([len(times) for times in attempts.values()], [1, 1])
         self.assertEqual(len(self.harness.wire), 3)
 
     def test_removing_default_inbox_setting_restores_idle_on_same_journal(self):
@@ -638,8 +627,8 @@ class BareOnlineReplay(service.BackendTestCase):
         del config["app_delivery"]
         self.restart_gate()
         self.fixture.provider.on_event = lambda _: (202, {"status": "queued", "delivery": "wake"}, {})
-        self.assertEqual(configured_poll(30), ("delivery_paused", None))
-        self.assertEqual(board_delivery(30), "paused")
+        self.assertEqual(configured_poll(30), ("awaiting_idle", None))
+        self.assertEqual(board_delivery(30), "enabled")
         self.assertEqual(len(self.harness.wire), 3)
         with patch("tasks_core.timestamp", return_value=self.harness.stamp(31)):
             self.fixture.now = self.harness.origin + 31
