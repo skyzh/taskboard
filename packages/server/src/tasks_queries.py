@@ -3985,6 +3985,26 @@ class BoardQueries:
                 ))
         return outcomes
 
+    def report_outcome_owners(self, owners, project, exclude_requests, watcher):
+        """Read presence for the selected page without fetching any event bodies."""
+        if not owners:
+            return set()
+        marks = ", ".join("?" for _ in owners)
+        exclude_watched = f"AND NOT {self.ticket_watch_sql('tasks')}" if watcher else ""
+        watch_args = (watcher,) if watcher else ()
+        rows = self.db.execute(
+            f"""
+            SELECT DISTINCT tasks.dri FROM tasks
+            WHERE tasks.project_prefix = ? AND tasks.dri IN ({marks})
+              AND {ledger.work_records_sql(self.db)} {exclude_requests} {exclude_watched}
+              AND EXISTS (
+                  SELECT 1 FROM events WHERE events.task_id = tasks.id
+                    AND {OUTCOME_ACTIONS} AND {activity_deletions.visible_sql(self.db)}
+              )
+            """, (project, *owners, *watch_args),
+        )
+        return {row["dri"] for row in rows}
+
     def recent_report_outcomes(self, owner, project, *, exclude_requests="", watcher=None, combined_active=False,
                                before_id=None, limit=None):
         exclude_watched = f"AND NOT {self.ticket_watch_sql('tasks')}" if watcher else ""
@@ -3992,12 +4012,6 @@ class BoardQueries:
         scope = f"""tasks.dri = ? AND tasks.project_prefix = ?
             AND {ledger.work_records_sql(self.db)} {exclude_requests} {exclude_watched}
             AND {activity_deletions.visible_sql(self.db)}"""
-        if self.report_outcome_presence:
-            # Use the preview's visibility predicates without reading event bodies.
-            return self.db.execute(
-                "SELECT 1 FROM tasks JOIN events ON events.task_id = tasks.id "
-                f"WHERE {OUTCOME_ACTIONS} AND {scope} LIMIT 1", (owner, project, *watch_args),
-            ).fetchall()
         if combined_active and not tasks_storage.batch_combined_outcomes(self.db):
             # Keep SQLite's outer scan on this owner's tasks as the combined view traverses projects.
             return self.db.execute(
@@ -4739,7 +4753,11 @@ class BoardQueries:
                 if timing is not None:
                     timing.add("recent", started)
             activities = None
-            if summary_view == "active" and project:
+            if self.report_outcome_presence:
+                # Activity covers all work, while outcomes respect request and watch filters.
+                activities = self.report_last_activity(people, project)
+                outcome_owners = self.report_outcome_owners(people, project, exclude_requests, watcher)
+            elif summary_view == "active" and project:
                 eligible = [
                     row["dri"] for row in visible if human_cutoff is None or not row["summary_human"]
                 ]
@@ -4847,7 +4865,10 @@ class BoardQueries:
                     if timing is not None:
                         timing.add("last", started)
                 tasks = self.summary_preview(ranked, summary_view) if summary_view and not combining else owned
-                if outcomes_by_pair is None:
+                if self.report_outcome_presence:
+                    has_outcomes = person in outcome_owners
+                    outcomes = []
+                elif outcomes_by_pair is None:
                     if timing is not None:
                         started = timing.begin()
                     outcomes = self.recent_report_outcomes(
@@ -4858,10 +4879,7 @@ class BoardQueries:
                         timing.add("recent", started)
                 else:
                     outcomes = outcomes_by_pair[project, person]
-                if self.report_outcome_presence:
-                    has_outcomes = bool(outcomes)
-                    outcomes = []
-                elif not (summary_view and combining):
+                if not self.report_outcome_presence and not (summary_view and combining):
                     outcomes = self.event_rows(outcomes, answer_projection=answer_projection, disclose_answers=False)
                 if answer_projection is not None and not combining:
                     answer_projection.disclose_loaded(task["event_id"] for task in tasks)
