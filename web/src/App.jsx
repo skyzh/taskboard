@@ -99,12 +99,15 @@ function loadingBefore(target, loadingSections) {
     section?.contains(loading) || (loading.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING))
 }
 
-function anchorFits(target) {
+function canScrollBy(distance) {
   const root = document.scrollingElement
+  return distance <= root.scrollHeight - root.clientHeight - root.scrollTop + 1
+}
+
+function anchorFits(target) {
   const padding = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0
   const margin = parseFloat(getComputedStyle(target).scrollMarginTop) || 0
-  const distance = target.getBoundingClientRect().top - padding - margin
-  return distance <= root.scrollHeight - root.clientHeight - root.scrollTop + 1
+  return canScrollBy(target.getBoundingClientRect().top - padding - margin)
 }
 
 function useFragment(preview) {
@@ -174,13 +177,16 @@ function useFragment(preview) {
         if (active !== document.body && !(teamOverviewAnchor(explicitAnchor) && active?.id === explicitAnchor)) return true
         const section = document.getElementById(restore.section)?.closest('section')
         if (!section) return false
-        // Only earlier sections and this one can change the row's position.
-        if (loadingBefore(section, [...document.querySelectorAll('main [data-section-loading]')])) return false
+        const loadingSections = [...document.querySelectorAll('main [data-section-loading]')]
+        if (loadingBefore(section, loadingSections)) return false
         const link = [...section.querySelectorAll(teamTicketSelector)]
           .find(item => item.href === restore.href && item.getClientRects().length)
         if (link) {
+          const distance = link.getBoundingClientRect().top - restore.top
+          // Later sections can still extend the available scroll range.
+          if (loadingSections.length && !canScrollBy(distance)) return false
           link.focus({ preventScroll: true })
-          window.scrollBy(0, link.getBoundingClientRect().top - restore.top)
+          window.scrollBy(0, distance)
         }
         return true
       }
