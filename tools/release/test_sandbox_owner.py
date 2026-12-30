@@ -17,7 +17,7 @@ from uuid import uuid4
 COUNT = 18
 
 
-def child(launcher, assignment, state, database, generation, role, entry, *args):
+def child(launcher, assignment, state, status_inode, database, generation, role, entry, *args):
     """Replace the external context response and the long-running HTTP loop only."""
     def offline(event, arguments):
         if event in ("socket.connect", "socket.getaddrinfo"):
@@ -59,6 +59,8 @@ def child(launcher, assignment, state, database, generation, role, entry, *args)
                             and all(row["status"] == "idle" and not row["pending"] for row in report["scopes"])):
                         assert report["manifest"] == Path(entry).parent.name
                         assert report["pid"] == os.getpid()
+                        assert jobs.status == plan.with_name(plan.name + ".server.status")
+                        assert jobs.status.parent.stat().st_ino == int(status_inode)
                         print("delivery idle", flush=True)
                         return
                 time.sleep(.1)
@@ -109,16 +111,14 @@ class SandboxOwner(unittest.TestCase):
             self.fail("Requires the disposable unprivileged CI user manager")
         import tasks_storage
         import test_fixture_generation as fixtures
+        from launcher_mounts import launcher_mounts
         from release_plan import file_hash
         from writer_fence import digest, publish
 
         home = Path(self.enterContext(tempfile.TemporaryDirectory(dir=Path.home())))
-        operator, status, state = (home / name for name in ("operator", "status", "sender"))
-        for directory in (operator, status, state):
+        runtime, status, state = (home / name for name in ("runtime", "status", "sender"))
+        for directory in (runtime, status, state):
             directory.mkdir(mode=0o700)
-        for name in ("managed_start.py", "release_storage.py", "release_plan.py", "writer_fence.py", Path(__file__).name):
-            shutil.copyfile(Path(__file__).with_name(name), operator / name)
-        launcher = operator / "managed_start.py"
         f = fixtures.FixtureGeneration()
         self.addCleanup(f.doCleanups)
         with patch.object(tempfile, "tempdir", str(home)):
@@ -130,15 +130,7 @@ class SandboxOwner(unittest.TestCase):
                               agentId="fixture-agent", apiKey="sk_agent_synthetic", scopes=["read"]))
         publish(assignment, dict(owner="fixture"))
         publish(scopes, dict(ledger=str(f.db), board_wide=True, server=server, slug="fixture", scopes=rows))
-        plan = status / "jobs.json"
-        publish(plan, dict(default="server", ledger=str(f.db), scope_config=str(scopes), server=server,
-                           slug="fixture", jobs=dict(schedule="server", delivery="server")))
         binding = json.loads((f.directory / "binding.json").read_bytes())
-        self.assertEqual(file_hash(launcher), binding["launcher"])
-        binding.update(roles={f.port: str(f.release)}, scope=file_hash(scopes),
-                       job_plan=str(plan), job_plan_hash=file_hash(plan))
-        f.gate.drained()
-        publish(f.gate.state, {"open": binding})
         # A user manager can silently ignore mount restrictions on hosted Ubuntu.
         # Ask PID 1 to mount the sandbox, always dropping to the runner before exec.
         command = ["sudo", "-n", "systemd-run", f"--uid={os.getuid()}", f"--gid={os.getgid()}", "--collect", "--wait", "--pipe", "--quiet",
@@ -148,30 +140,65 @@ class SandboxOwner(unittest.TestCase):
             return subprocess.run([*command, "--unit=sre512-" + uuid4().hex, *args], capture_output=True,
                                   text=True, timeout=80)
 
-        denied = launch("--property=ProtectHome=yes", "/usr/bin/python3", "-IB", launcher)
-        self.assertNotEqual(denied.returncode, 0)
-        self.assertIn(str(launcher), denied.stderr)
-        self.assertIn("[Errno 13]", denied.stderr, denied.stderr)
-        readonly = [operator, plan, scopes, profile, assignment, f.release]
-        for runtime in (Path(sys.prefix), Path(sys.base_prefix)):
-            if runtime.is_relative_to(Path.home()):
-                readonly.append(runtime)
-        result = launch("--property=ProtectHome=tmpfs",
-                        *(f"--property=BindReadOnlyPaths={path}" for path in readonly),
-                        *(f"--property=BindPaths={path}" for path in (f.db.parent, status, state)),
-                        "/usr/bin/env", "-i", f"HOME={home}", "TASKS_REQUIRE_CURRENT_SCHEMA=1",
-                        "TASKS_PUBLIC_URL=https://example.test/tasks/", "TASKS_RAFT_CLIENT_ID=fixture",
-                        "TASKS_RAFT_CLIENT_SECRET=fixture", f"TASKS_RAFT_SERVER_ID={server}",
-                        f"TASKS_PORTAL_UPSTREAM_TOKEN={fixtures.test_tasks_service.PORTAL_FIXTURE}",
-                        f"TASKBOARD_RAFT_AGENT_CREDENTIAL_FILE={profile}",
-                        sys.executable, "-IB", operator / Path(__file__).name,
-                        launcher, assignment, state, f.db, digest(binding), f.port, f.release / "tasks",
-                        "--db", f.db, "serve", "--portal-reader", "--websocket-revisions",
-                        "--host", "127.0.0.1", "--port", f.port)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("delivery idle", result.stdout)
-        self.assertTrue((state / "started").exists())
-        self.assertTrue(f.gate.drained())
+        readonly = [scopes, profile, assignment, f.release]
+        for python in (Path(sys.prefix), Path(sys.base_prefix)):
+            if python.is_relative_to(Path.home()):
+                readonly.append(python)
+        fixed = ["--property=ProtectHome=tmpfs",
+                 *(f"--property=BindReadOnlyPaths={path}" for path in readonly),
+                 *(f"--property=BindPaths={path}" for path in (f.db.parent, state))]
+
+        previous = None
+        for slot, port in enumerate((f.port, "4398")):
+            operator = runtime / "continuous" / f"operator-{slot}"
+            release_tools = operator / "tools" / "release"
+            release_tools.mkdir(parents=True)
+            for name in ("managed_start.py", "release_storage.py", "release_plan.py", "writer_fence.py", Path(__file__).name):
+                shutil.copyfile(Path(__file__).with_name(name), release_tools / name)
+            launcher = release_tools / "managed_start.py"
+            plan = runtime / f"jobs-{slot}.json"
+            publish(plan, dict(default="server", ledger=str(f.db), scope_config=str(scopes), server=server,
+                               slug="fixture", jobs=dict(schedule="server", delivery="server")))
+            (status / operator.relative_to(runtime)).mkdir(parents=True)
+            (status / plan.name).touch()
+            self.assertEqual(file_hash(launcher), binding["launcher"])
+            binding.update(roles={port: str(f.release)}, scope=file_hash(scopes),
+                           job_plan=str(plan), job_plan_hash=file_hash(plan))
+            self.assertTrue(f.gate.drained())
+            publish(f.gate.state, {"open": binding})
+            mounts = [f"--property={line}" for line in launcher_mounts(operator, plan, status)]
+            if previous is None:
+                denied = launch("--property=ProtectHome=yes", "/usr/bin/python3", "-IB", launcher)
+                self.assertNotEqual(denied.returncode, 0)
+                self.assertIn(str(launcher), denied.stderr)
+                self.assertIn("[Errno 13]", denied.stderr)
+            else:
+                stale = launch(*fixed, *previous, "/usr/bin/python3", "-IB", launcher)
+                self.assertNotEqual(stale.returncode, 0)
+                self.assertIn(str(launcher), stale.stderr)
+                self.assertIn("[Errno 2]", stale.stderr)
+                # Updating only the operator still exposes an empty writable plan target.
+                partial = launch(*fixed, *mounts[:-1], previous[-1], "/usr/bin/python3", "-IB", "-c",
+                                 "import os, sys; p=sys.argv[1]; assert not os.stat(p).st_size; "
+                                 "assert not os.statvfs(p).f_flag & os.ST_RDONLY", plan)
+                self.assertEqual(partial.returncode, 0, partial.stderr)
+            previous = mounts
+            for attempt in range(2):
+                (state / "started").unlink(missing_ok=True)
+                result = launch(*fixed, *mounts,
+                                "/usr/bin/env", "-i", f"HOME={home}", "TASKS_REQUIRE_CURRENT_SCHEMA=1",
+                                "TASKS_PUBLIC_URL=https://example.test/tasks/", "TASKS_RAFT_CLIENT_ID=fixture",
+                                "TASKS_RAFT_CLIENT_SECRET=fixture", f"TASKS_RAFT_SERVER_ID={server}",
+                                f"TASKS_PORTAL_UPSTREAM_TOKEN={fixtures.test_tasks_service.PORTAL_FIXTURE}",
+                                f"TASKBOARD_RAFT_AGENT_CREDENTIAL_FILE={profile}",
+                                sys.executable, "-IB", release_tools / Path(__file__).name,
+                                launcher, assignment, state, str(status.stat().st_ino), f.db, digest(binding), port, f.release / "tasks",
+                                "--db", f.db, "serve", "--portal-reader", "--websocket-revisions",
+                                "--host", "127.0.0.1", "--port", port)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("delivery idle", result.stdout)
+                self.assertTrue((state / "started").exists())
+                self.assertTrue(f.gate.drained())
         with closing(tasks_storage.open_sqlite(f.db, write_existing=False)) as db:
             db.row_factory = None
             self.assertEqual(db.execute("SELECT count(*), sum(imported) FROM worker_imports").fetchone(), (COUNT, COUNT))
