@@ -173,8 +173,10 @@ class PreviewTest(unittest.TestCase):
                   {"candidate": x} for x in [MERGE] + pins]),
               patch.object(preview, "run_public_matrix", return_value={"browser": {"chromium": "123"}}),
               patch.object(preview, "applicable_public_proof", return_value=True),
+              patch.object(preview, "verify_rollback_ledger") as rollback,
               patch.object(preview, "verify_engines") as upgrade,
               patch.object(preview, "verify_week") as week):
             preview.check_pairings(ROOT, ROOT, MERGE, BASE)
             self.assertEqual([call.args[0].name for call in upgrade.call_args_list], pins)
+            rollback.assert_called_once_with(preview.sys.executable, ROOT / "artifacts" / BASE, ROOT / "artifacts" / MERGE)
             week.assert_called_once_with(ROOT, BASE, ROOT / "artifacts" / MERGE, MERGE, ROOT)

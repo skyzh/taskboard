@@ -379,22 +379,23 @@ Before using the launcher against the live app, require a successful exit and
 help output listing both `--read-state` and `--checked-main`. Point the Mac
 configuration's `operator` command at the launcher in this staging directory.
 
-Set `repo`, `ci_state`, `predecessor` (the starting active app snapshot),
-`compatibility_policy`, and `mount` in a private Mac configuration. Set
+Set `repo`, `ci_state` and `mount` in a private Mac configuration. Set
 `ssh` to the existing trusted Pi SSH argument list including the destination
 and `operator` to the remote Python, operator script and its `--config` path
 as an argument list. Use the same `mount` and optional `queue_ticket` as
-the Pi configuration. The optional `python` selects the Mac CI interpreter.
+the Pi configuration. Use the same private state directory as the local CI watcher.
 
 ```sh
 python -B tools/release/deploy_main.py --config "$build_operator_config" \
   --commit "$main_commit" --record-service "$signed_in_tasks_service"
 ```
 
-The Pi operator serializes deployments. The Mac tests the exact commit
-and reads the Pi’s active manifest before running the shared CLI and previous
-browser matrix. It uses the matching cached app from CI or the configured
-starting snapshot, then transfers the manifest-only app archive. If local main
+The Pi operator serializes deployments. The Mac reads the exact passing
+receipt from `ci_state/commits`, verifies the artifact during packaging
+and sends the active digest separately. Missing receipts can be retried
+after the watcher finishes. The PR preview exercises the previous build
+reading a candidate write. Deployment and recovery never rerun this fixture.
+If local main
 advances before transfer, the attempt stops and the operator can run the
 new tip. A failed check records the exact commit in Activity before transfer.
 The Pi verifies the archive, checks the active base and runs its pinned

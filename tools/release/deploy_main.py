@@ -1,4 +1,4 @@
-"""Test exact local main and release it through the existing Pi operator."""
+"""Read CI evidence for exact local main and release it through the existing Pi operator."""
 
 import argparse
 from datetime import datetime, timezone
@@ -11,11 +11,10 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from ci_watch import check_commit, resolve_commit
+from ci_watch import resolve_commit
 from local_queue import elapsed_ms, queue_lock, write_json
 from publish_receipt import HEADLINES, publish_outcome, signed_in_service
 from queue_provenance import GIT_COMMIT, ticket_number
-from release_compatibility import run_matrix, verify_policy_receipt
 from release_plan import ReleaseRejected, file_hash
 from stage_transfer import stage_transfer
 
@@ -59,33 +58,33 @@ def predecessor_for(config, state, base):
     return predecessor.resolve(strict=True)
 
 
-def check_and_transfer(config, commit, python, remote, scratch, checked_path):
+def check_and_transfer(config, commit, remote, scratch, checked_path):
     repo, state = Path(config["repo"]), Path(config["ci_state"])
     ticket = config.get("queue_ticket", "T-78")
     started = datetime.now(timezone.utc)
     step, candidate = "main_ref", None
-    evidence = {}
+    receipt = state / "commits" / f"{commit}.json"
+    # Missing CI is transient. Do not persist a rejection before the watcher publishes.
+    ci = json.loads(receipt.read_text(encoding="utf-8"))
+    evidence = {"ci": ci}
     try:
         require_main(repo, commit)
         step = "ci"
-        ci = check_commit(repo, state, commit, python)
-        evidence["ci"] = ci
         if (ci.get("commit"), ci.get("status")) != (commit, "pass"):
             failed = ", ".join(name for name, check in ci.get("checks", {}).items() if check["status"] == "fail")
             raise ReleaseRejected(f"CI failed for this commit ({failed or 'no passing receipt'}).")
         candidate = ci["candidate"]
+        if not isinstance(candidate, str) or not re.fullmatch("[0-9a-f]{64}", candidate):
+            raise ReleaseRejected("The CI receipt needs an exact candidate digest.")
         artifact = state / "artifacts" / candidate
         step = "read_active"
         live = remote(["--checked-main", commit, "--read-state"])
         if live["outcome"] is not None:
             raise ValueError("Use the original build operator state to reconcile this Pi outcome.")
-        step = "compatibility"
         base = live["active"]
-        predecessor = predecessor_for(config, state, base)
-        policy = json.loads(Path(config["compatibility_policy"]).read_text(encoding="utf-8"))
-        matrix = run_matrix(artifact, candidate, predecessor, base, policy, python)
-        verify_policy_receipt(matrix, candidate, base, policy, predecessor)
-        evidence["compatibility"] = matrix
+        if not isinstance(base, str) or not re.fullmatch("[0-9a-f]{64}", base):
+            raise ValueError("The Pi did not report a full active manifest digest.")
+        evidence["compatibility"] = {"source": "ci", "candidate": candidate, "base": base}
         step = "artifact"
         archive = scratch / "release.tar"
         stage_transfer(artifact, candidate, archive)
@@ -128,7 +127,7 @@ def run_main(config, commit, python, remote, invoke):
                 outcome = check_pi_outcome(config, commit, saved, checked)
             else:
                 with TemporaryDirectory(prefix=".package-", dir=state) as directory:
-                    outcome = check_and_transfer(config, commit, python, remote, Path(directory), checked_path)
+                    outcome = check_and_transfer(config, commit, remote, Path(directory), checked_path)
             write_json(receipt, outcome)
         event = publish_outcome(invoke, outcome, confirm=True)["event_id"]
         url = f"{board}/#event-{event}-log"
@@ -154,7 +153,7 @@ def main():
         outcome = run_main(config, args.commit, config.get("python", sys.executable),
                            ssh_operator(config["ssh"], config["operator"]), signed_in_service(args.record_service))
     except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
-        parser.exit(1, f"Test and deploy main: {error}\n")
+        parser.exit(1, f"Deploy checked main: {error}\n")
     print(json.dumps(outcome))
     return int(outcome["status"] != "released")
 
