@@ -395,12 +395,14 @@ receipt from `ci_state/commits`, verifies the artifact during packaging
 and sends the active digest separately. Missing receipts can be retried
 after the watcher finishes. The PR preview exercises the previous build
 reading a candidate write. Deployment and recovery never rerun this fixture.
-If local main
-advances before transfer, the attempt stops and the operator can run the
+If local main advances before transfer, the attempt stops and the operator can run the
 new tip. A failed check records the exact commit in Activity before transfer.
-The Pi verifies the archive, checks the active base and runs its pinned
-fixtures, then uses the existing backup, mounted smoke and rollback
-transaction.
+The checked-main operator trusts the build host’s CI selection. It verifies
+the archive against the supplied candidate, checks the active base and
+records the manifest check in the activation journal. Recovery reuses that
+record. The priority and restart fixtures run in the required Portable
+build job. Only the separate local queue uses `suites` on the operator.
+Keep the pinned checks package for mounted health checks.
 
 The Mac records and reads back the canonical Activity event. It then asks the
 same Pi operator to import the saved result with that permalink, so the active
