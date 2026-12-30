@@ -255,21 +255,55 @@ class IntakeTest(unittest.TestCase):
 
     def test_refresh_errors_and_rate_limit_preserve_the_cursor(self):
         tick = self.hourly()
+        self.now = 1000  # Match the fixture's scheduled budget clock.
         report = self.refresh.return_value
         report["errors"] = ["upstream"]
         self.assertEqual(tick(), {"status": "failed", "at": self.now, "stage": "refresh", **HEALTHY})
         report["errors"] = []
         report["deferred"] = {"reason": "github_rate_limited"}
         report["merge_coverage"]["stale"] = 1
-        self.assertEqual(tick(), {"status": "deferred", "at": self.now, "merge_discovery_warning": "stale",
+        self.assertEqual(tick(), {"status": "deferred", "at": self.now, "stage": "refresh",
+                                  "reason": "github_rate_limited", "merge_discovery_warning": "stale",
                                   "merge_coverage": {"stale": 1, "unknown_age": 0}})
         del report["deferred"]
         self.assertEqual(self.calls, [])
+        expected = {"status": "deferred", "at": self.now, "stage": "intake",
+                    "reason": "github_rate_limited", "retry_at": 1060, "merge_discovery_warning": "stale",
+                    "merge_coverage": {"stale": 1, "unknown_age": 0}}
         with patch.object(self, "transport", return_value=(429, {"Retry-After": "60"}, {})):
-            self.assertEqual(tick()["status"], "deferred")
-        self.assertEqual(tick()["status"], "deferred")
+            self.assertEqual(tick(), expected)
+        self.assertEqual(tick(), expected)
         self.assertEqual(self.calls, [])
         self.assertEqual(json.loads(self.cursor.read_text()), self.original)
+
+    def test_private_deferral_status_and_checkpoint_recovery(self):
+        self.hourly()
+        worker = extension_tick.HourlyExtensions(self.hourly_runtime, lambda: self.now)
+        report = self.refresh.return_value
+        with patch.object(job, "intake", return_value={}) as intake:
+            self.assertEqual(worker.tick()["status"], "completed")
+            previous = self.now
+            self.now += 3600
+            for detail in ({"payload": "private"}, "private", {"reason": ["private"], "retry_at": True},
+                           {"reason": "https://private.invalid", "retry_at": "private"},
+                           {"retry_at": self.now}, {"retry_at": 10**12}):
+                report["deferred"] = detail
+                self.assertEqual(worker.tick(), {"status": "deferred", "stage": "refresh", "at": self.now,
+                                                 **HEALTHY})
+            report["deferred"] = {"reason": "github_headroom_reserved", "retry_at": self.now + 60}
+            self.assertEqual(worker.tick(), {"status": "deferred", "stage": "refresh", "at": self.now,
+                                             "reason": "github_headroom_reserved", "retry_at": self.now + 60,
+                                             **HEALTHY})
+            intake.assert_called_once()
+            del report["deferred"]
+            intake.return_value = {"deferred": {"private": 1}, "retry_at": -1}
+            self.assertEqual(worker.tick(), {"status": "deferred", "stage": "intake", "at": self.now, **HEALTHY})
+            with self.hourly_runtime.connection() as db:
+                saved = db.execute("SELECT value FROM board_settings WHERE key = ?", (worker.key,)).fetchone()
+                self.assertEqual(int(saved[0]), previous)
+            intake.return_value = {}
+            self.assertEqual(worker.tick(), {"status": "completed", "at": self.now, **HEALTHY})
+            self.assertEqual(worker.tick(), {"status": "completed", "at": self.now})
 
     def test_refresh_only_without_main_ci_state(self):
         tick = self.hourly()
