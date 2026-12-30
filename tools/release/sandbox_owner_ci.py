@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -24,6 +23,7 @@ def child(launcher, assignment, state, database, generation, role, entry, *args)
         if event in ("socket.connect", "socket.getaddrinfo"):
             os._exit(81)
 
+    assert os.getuid() != 0
     sys.addaudithook(offline)
     sys.path[:0] = [str(Path(launcher).parent), str(Path(entry).parent)]
     import managed_start
@@ -90,7 +90,7 @@ class SandboxOwner(unittest.TestCase):
                 path = state / (name + ".sqlite3")
                 managed_ready.initialize(path, db, scope, sampled=True)
                 event = envelope(name)
-                with closing(sqlite3.connect(path)) as source, source:
+                with closing(tasks_storage.open_sqlite(path)) as source, tasks_storage.write(source):
                     source.execute(inbox_batch._HISTORY)
                     source.execute("INSERT INTO inbox_batch_history VALUES (?, ?, ?, 'accepted', 'at')",
                                    (name, event["document"], event["members"]))
@@ -104,6 +104,7 @@ class SandboxOwner(unittest.TestCase):
     def test_managed_start_and_imported_delivery(self):
         if os.environ.get("TASKS_DISPOSABLE_SYSTEMD") != "1" or os.getuid() == 0:
             self.fail("Requires the disposable unprivileged CI user manager")
+        import tasks_storage
         import test_fixture_generation as fixtures
         from release_plan import file_hash
         from writer_fence import digest, publish
@@ -135,7 +136,9 @@ class SandboxOwner(unittest.TestCase):
                        job_plan=str(plan), job_plan_hash=file_hash(plan))
         f.gate.drained()
         publish(f.gate.state, {"open": binding})
-        command = ["systemd-run", "--user", "--collect", "--wait", "--pipe", "--quiet",
+        # A user manager can silently ignore mount restrictions on hosted Ubuntu.
+        # Ask PID 1 to mount the sandbox, always dropping to the runner before exec.
+        command = ["sudo", "-n", "systemd-run", f"--uid={os.getuid()}", f"--gid={os.getgid()}", "--collect", "--wait", "--pipe", "--quiet",
                    "--property=RuntimeMaxSec=65", "--property=PrivateUsers=yes", "--property=PrivateTmp=yes",
                    "--property=ProtectSystem=strict", "--property=NoNewPrivileges=yes", "--working-directory=/"]
         def launch(*args):
@@ -145,7 +148,7 @@ class SandboxOwner(unittest.TestCase):
         denied = launch("--property=ProtectHome=yes", "/usr/bin/python3", "-IB", launcher)
         self.assertNotEqual(denied.returncode, 0)
         self.assertIn(str(launcher), denied.stderr)
-        self.assertIn("[Errno 13]", denied.stderr)
+        self.assertIn("[Errno 13]", denied.stderr, denied.stderr)
         readonly = [operator, plan, scopes, profile, assignment, f.release]
         for runtime in (Path(sys.prefix), Path(sys.base_prefix)):
             if runtime.is_relative_to(Path.home()):
@@ -166,7 +169,8 @@ class SandboxOwner(unittest.TestCase):
         self.assertIn("delivery idle", result.stdout)
         self.assertTrue((state / "started").exists())
         self.assertTrue(f.gate.drained())
-        with closing(sqlite3.connect(f.db)) as db:
+        with closing(tasks_storage.open_sqlite(f.db, write_existing=False)) as db:
+            db.row_factory = None
             self.assertEqual(db.execute("SELECT count(*), sum(imported) FROM worker_imports").fetchone(), (COUNT, COUNT))
             self.assertEqual(db.execute("SELECT count(*), count(slot) FROM sender_journal").fetchone(), (COUNT, 0))
 
