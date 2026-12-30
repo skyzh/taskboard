@@ -92,13 +92,13 @@ def _metadata_sources(db, configured, *, limit):
     return (priority + routine)[:limit]
 
 
-def _unresolved(db, configured):
+def _unresolved(db, configured, *, include_ci=False):
     from tasks_knowledge import active_sql
 
     filters, args = [], []
     for project, options in configured.items():
         rule = options.get(extensions.EVENTS)
-        if rule and rule.merge is not None:
+        if rule and (rule.merge is not None or (include_ci and rule.ci_jobs is not None)):
             prefix = f"https://github.com/{rule.repository}/pull/"
             filters.append("(tasks.project_prefix = ? AND SUBSTR(LOWER(s.target), 1, ?) = ?)")
             args.extend((project, len(prefix), prefix))
@@ -128,7 +128,9 @@ def _link_times(db, missing):
 
 
 def _coverage(db, configured):
-    rows = _unresolved(db, configured)
+    # CI-only pulls also need saved status for manual confirmation. Keep the
+    # extra metadata rotation restricted to projects with automatic merges.
+    rows = _unresolved(db, configured, include_ci=True)
     now = datetime.fromisoformat(ledger.timestamp())
     # Link audits predate provider status. Older imported links may have
     # no audit, so report unknown age separately instead of assuming freshness.
@@ -143,6 +145,18 @@ def _coverage(db, configured):
             "unresolved": len(rows), "never_checked": sum(not r["checked_at"] for r in rows),
             "unknown_age": len(rows) - len(ages), "oldest_seconds": max(ages, default=None),
             "stale": sum(age >= extensions.STALE_AFTER.total_seconds() for age in ages)}
+
+
+def _stale_ci_pull(db, configured, selected):
+    """Use one routine slot for a checked PR waiting behind resolved history."""
+    ci_only = {project: options for project, options in configured.items()
+               if (rule := options.get(extensions.EVENTS)) and rule.merge is None and rule.ci_jobs is not None}
+    cutoff = datetime.fromisoformat(ledger.timestamp()) - extensions.STALE_AFTER
+    overdue = (row for row in _unresolved(db, ci_only, include_ci=True)
+               if row["id"] not in selected and (checked := _time(row["checked_at"]))
+               and datetime.fromisoformat(checked) <= cutoff)
+    # A failed refresh advances attempted_at but not checked_at. Rotate past it.
+    return min(overdue, key=lambda row: (row["attempted_at"] or "", row["id"]), default=None)
 
 
 def _spare_pulls(db, configured, attempted, remaining):
@@ -382,6 +396,12 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
     light = [] if pending else _catch_up(db, configured, routine[len(priority):], priority)
     if light:
         candidates = candidates[:len(priority)] + [(row, None, ()) for row in light]
+    elif not pending and len(candidates) == _BATCH_SIZE:
+        # Leave priority waits and both FIFO heads in place. Webhook and
+        # merge catch-up passes keep their original selection and budgets.
+        stale = _stale_ci_pull(db, configured, routine_ids)
+        if stale is not None:
+            candidates[-1] = (stale, None, ())
     metadata_only = False
     while candidates:
         source, project, cues = candidates.pop(0)
