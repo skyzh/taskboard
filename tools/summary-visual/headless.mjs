@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { checkGoalAlignment } from './goal-alignment.mjs'
 import { checkLateContent } from './late-content.mjs'
+import { checkReportReturn } from './report-return.mjs'
 import { checkReadSlot } from './read-slot.mjs'
 
 const [module, url, evidence, ...layouts] = process.argv.slice(2)
@@ -345,6 +346,12 @@ for (const engine of [chromium, webkit]) {
         await page.close()
       }
       if (layout !== 'wide') {
+        const reports = await browser.newPage(viewports[layout])
+        try {
+          await checkReportReturn(reports, url)
+        } finally {
+          await reports.close()
+        }
         const delayed = await browser.newPage(viewports[layout])
         try {
           await checkLateContent(delayed, url, { preview: true })
