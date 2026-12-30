@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
 
-// Hold the last page so keyboard input arrives before the roster is complete.
+// Hold the second page so keyboard input arrives before the roster is complete.
 export async function checkReportRoster(page, board) {
-  const owners = Array.from({ length: 22 }, (_, i) => ({
+  const owners = Array.from({ length: 45 }, (_, i) => ({
     owner: 'owner-' + i, projects: ['T'],
-    profile: { name: i === 0 ? 'Amy' : i === 21 ? 'Zoe' : 'Member ' + i, kind: i ? 'agent' : 'human' },
+    profile: { name: i === 0 ? 'Amy' : i === 44 ? 'Zoe' : 'Member ' + i, kind: i ? 'agent' : 'human' },
   }))
   const lines = owners.map(({ owner, profile }, i) => ({
     key: owner, project: 'T', profile, kind: i ? 'team_dri' : 'human',
-    reports_to: i === 1 || i === 21 ? 'owner-0' : null,
+    reports_to: i === 1 || i === 44 ? 'owner-0' : null,
   }))
   const reports = url => url.pathname === '/tasks/api/v1/reports'
   const hierarchy = url => url.pathname === '/tasks/api/v1/reporting-lines'
@@ -21,24 +21,36 @@ export async function checkReportRoster(page, board) {
   const waitCount = count => page.waitForFunction(n => document.querySelectorAll('li.report-owner').length === n, count)
   await page.route(hierarchy, respondLines)
   try {
-    for (const scope of ['project=T', 'scope=all']) {
+    for (const [scope, overlap] of [['project=T', false], ['project=T', true], ['scope=all', true]]) {
       const cursors = []
-      let release
+      let release, started
+      const secondPage = new Promise(resolve => { started = resolve })
       const pending = new Promise(resolve => { release = resolve })
       const respond = async route => {
         const query = new URL(route.request().url()).searchParams
         const cursor = query.get('before')
         cursors.push(cursor)
-        if (cursor) await pending
-        await route.fulfill({ json: cursor ? { items: owners.slice(20), next_cursor: null }
-          : { items: owners.slice(0, 20), next_cursor: 'more' } })
+        if (cursor === '20') {
+          started()
+          await pending
+        }
+        const start = Number(cursor)
+        await route.fulfill({ json: {
+          items: owners.slice(start, start + 20),
+          next_cursor: start + 20 < owners.length ? String(start + 20) : null,
+        } })
       }
       await page.route(reports, respond)
       try {
         await page.goto(board + '/reports?' + scope)
         await waitCount(20)
-        await page.getByRole('button', { name: 'Load more assignees' }).waitFor()
+        const more = page.getByRole('button', { name: 'Load more assignees' })
+        await more.waitFor()
         assert.deepEqual(cursors, [null])
+        if (overlap) {
+          await more.click()
+          await secondPage
+        }
         if (scope === 'project=T') {
           await agent.press('End')
           await menu.getByRole('status').waitFor()
@@ -47,11 +59,11 @@ export async function checkReportRoster(page, board) {
           await page.waitForFunction(() => document.activeElement.textContent.includes('Zoe') && document.activeElement.matches('button'))
           await page.keyboard.press('Enter')
           await waitCount(1)
-          assert.deepEqual(await ids(), ['owner:owner-21'])
+          assert.deepEqual(await ids(), ['owner:owner-44'])
           await agent.click()
           await menu.getByRole('button', { name: 'Reports to Amy' }).click()
           await waitCount(3)
-          assert.deepEqual(await ids(), ['owner:owner-0', 'owner:owner-1', 'owner:owner-21'])
+          assert.deepEqual(await ids(), ['owner:owner-0', 'owner:owner-1', 'owner:owner-44'])
         } else {
           await agent.click()
           await menu.getByRole('status').waitFor()
@@ -61,12 +73,12 @@ export async function checkReportRoster(page, board) {
           release()
           await page.waitForFunction(() => document.activeElement.textContent === 'Human then agent')
           await page.keyboard.press('Enter')
-          await page.waitForFunction(() => document.querySelectorAll('li.report-owner')[2]?.dataset.reportRow === 'owner:owner-21')
+          await page.waitForFunction(() => document.querySelectorAll('li.report-owner')[2]?.dataset.reportRow === 'owner:owner-44')
           const sorted = await ids()
-          assert.equal(new Set(sorted).size, 22)
-          assert.deepEqual(sorted.slice(0, 3), ['owner:owner-0', 'owner:owner-1', 'owner:owner-21'])
+          assert.equal(new Set(sorted).size, 45)
+          assert.deepEqual(sorted.slice(0, 3), ['owner:owner-0', 'owner:owner-1', 'owner:owner-44'])
         }
-        assert.deepEqual(cursors, [null, 'more'])
+        assert.deepEqual(cursors, [null, '20', '40'])
       } finally {
         release()
         await page.unroute(reports, respond)

@@ -765,8 +765,8 @@ function ProjectReports({ rosterPages, showAskPreview, previewLimit = defaultPre
   const [agent, setAgent] = useState('')
   const roster = team && !watching
   const navigationKey = useBoardLocation()?.location.key
-  const [expanded, setExpanded] = useState(false)
-  const complete = Boolean(order || agent || (roster && expanded))
+  const [rosterIntent, setRosterIntent] = useState('idle')
+  const complete = Boolean(order || agent || (roster && rosterIntent === 'all'))
   const lines = useReportingLines(project, revision)
   const page = useLoadedPages('/reports', {
     ...filters, summary: true, ...(team && view === 'all' && { outcome_presence: true }),
@@ -777,7 +777,14 @@ function ProjectReports({ rosterPages, showAskPreview, previewLimit = defaultPre
     keepErrorWhilePending: showNeedsYou, cacheScope: accessAttempt,
   })
   const needRoster = roster && page.data?.next_cursor != null
-  const requestRoster = needRoster ? () => setExpanded(true) : undefined
+  // Changing loadAll restarts the read. Let an in-flight page commit its cursor first.
+  const requestRoster = needRoster && rosterIntent === 'idle'
+    ? () => setRosterIntent(page.pending ? 'queued' : 'all') : undefined
+  useLayoutEffect(() => {
+    if (rosterIntent === 'queued' && !page.pending && !page.error && !page.moreError) {
+      setRosterIntent('all')
+    }
+  }, [rosterIntent, page.pending, page.error, page.moreError])
   const optionStatus = needRoster && (page.error || page.moreError)
     ? 'Unable to load the team. Retry in Reports.'
     : needRoster || (roster && lines.pending && !lines.data) ? 'Loading team…' : null
