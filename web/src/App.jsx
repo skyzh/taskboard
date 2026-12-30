@@ -1,4 +1,4 @@
-import { reportTicketSelector, reportTicketRow, findReportTicket } from './reportReturn.js'
+import { activityTicketSelector, findActivityTicket, reportTicketSelector, reportTicketRow, findReportTicket } from './reportReturn.js'
 import { InboxPreviewEnabled } from './InboxPreview.jsx'
 import './inbox-preview.css'
 import { usePersonalOption } from './usePersonalOption.js'
@@ -120,20 +120,23 @@ function useFragment(preview) {
   const reportTab = board?.location.state?.reportTab
   const reportReturn = useRef(null)
   const onTeam = board?.route === 'team-overview'
+  const onActivity = board?.route === 'my-activity'
   useEffect(() => {
-    if (!navigationKey || (!onTeam && !/^reports(?:-all)?(?:\?|$)/.test(fragment))) return
+    if (!navigationKey || (!onTeam && !onActivity && !/^reports(?:-all)?(?:\?|$)/.test(fragment))) return
     function remember(event) {
-      const link = event.target.closest(onTeam ? `section.feed-section ${teamTicketSelector}` : reportTicketSelector)
+      const selector = onActivity ? activityTicketSelector
+        : onTeam ? `section.feed-section ${teamTicketSelector}` : reportTicketSelector
+      const link = event.target.closest(selector)
       if (link && !event.detail && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
-        reportReturn.current = onTeam
+        reportReturn.current = onTeam || onActivity
           ? { navigationKey, href: link.href, section: link.closest('section').getAttribute('aria-labelledby'),
-              top: link.getBoundingClientRect().top }
+              eventId: link.closest('[data-event-id]')?.dataset.eventId, top: link.getBoundingClientRect().top }
           : { navigationKey, href: link.href, row: reportTicketRow(link) }
       } else reportReturn.current = null
     }
     document.addEventListener('click', remember, true)
     return () => document.removeEventListener('click', remember, true)
-  }, [fragment, navigationKey, onTeam])
+  }, [fragment, navigationKey, onTeam, onActivity])
   const previousFragment = useRef(fragment)
   useEffect(() => {
     const previous = previousFragment.current
@@ -176,11 +179,12 @@ function useFragment(preview) {
         const active = document.activeElement
         if (active !== document.body && !(teamOverviewAnchor(explicitAnchor) && active?.id === explicitAnchor)) return true
         const section = document.getElementById(restore.section)?.closest('section')
-        if (!section) return false
+        if (!section) return onActivity
         const loadingSections = [...document.querySelectorAll('main [data-section-loading]')]
         if (loadingBefore(section, loadingSections)) return false
-        const link = [...section.querySelectorAll(teamTicketSelector)]
-          .find(item => item.href === restore.href && item.getClientRects().length)
+        const link = onActivity ? findActivityTicket(section, restore)
+          : [...section.querySelectorAll(teamTicketSelector)]
+            .find(item => item.href === restore.href && item.getClientRects().length)
         if (link) {
           const distance = link.getBoundingClientRect().top - restore.top
           // Later sections can still extend the available scroll range.
@@ -257,7 +261,7 @@ function useFragment(preview) {
       check()
     }
     return stop
-  }, [fragment, reveal, rawFragment, explicitAnchor, navigationKey, reportTab, onTeam])
+  }, [fragment, reveal, rawFragment, explicitAnchor, navigationKey, reportTab, onTeam, onActivity])
   return [fragment, rawFragment]
 }
 

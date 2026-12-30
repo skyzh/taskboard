@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { findReportTicket } from './reportReturn.js'
+import { findActivityTicket, findReportTicket } from './reportReturn.js'
 
 test('Back matches the original request or task even when a blocker occurs twice', () => {
   const href = '/tasks/tickets/2'
@@ -19,4 +19,17 @@ test('Back matches the original request or task even when a blocker occurs twice
   assert.equal(findReportTicket(root, { href, row: 'task:T-3' }), first)
   assert.equal(findReportTicket(root, { href, row: 'task:T-5' }), undefined)
   assert.equal(findReportTicket(root, { href: '/tasks/tickets/3', row: 'peer:7' }), undefined)
+})
+
+test('My activity returns only to the visible event that opened the ticket', () => {
+  const href = '/tasks/tickets/2'
+  const link = (eventId, visible = true) => ({
+    href, closest: () => ({ dataset: { eventId } }), getClientRects: () => visible ? [{}] : [],
+  })
+  const original = link('7')
+  const section = { querySelectorAll: () => [link('9'), link('8', false), original, link('6')] }
+  assert.equal(findActivityTicket(section, { href, eventId: '7' }), original)
+  assert.equal(findActivityTicket(section, { href, eventId: '8' }), undefined)
+  assert.equal(findActivityTicket(section, { href, eventId: '5' }), undefined)
+  assert.equal(findActivityTicket(section, { href: '/tasks/tickets/3', eventId: '7' }), undefined)
 })
