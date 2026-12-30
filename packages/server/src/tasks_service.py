@@ -8523,6 +8523,12 @@ def create_app(
                                   task["waiting_on"], links, context, at=at)
             if review:
                 goal_review_receipts.record(connection, task, event, occurrence_key)
+                due_at = occurrence["due_at"]
+            else:
+                # Explore is offered for a Pacific calendar day without a scheduled time.
+                day = date.fromisoformat(occurrence["day"])
+                due_at = tasks_recurring.utc_text(goals.review_slot(day, "00:00"))
+            goal_outcomes.park_between_runs(connection, task, key, event, at, due_at=due_at)
             if recovery_at:
                 app_wake_activity.signed_recovery(connection, key, project, event, recovery_at)
             ledger.bump_revision(connection, project)

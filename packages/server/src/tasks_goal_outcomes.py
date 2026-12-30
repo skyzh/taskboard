@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 import tasks_activity_deletions as activity_deletions
 from taskboard_server import goal_work, owner_progress
 import tasks_core as ledger
+import tasks_cue_pauses as cue_pauses
 import tasks_goal_cadence as cadence
 import tasks_goal_intervals as intervals
 import tasks_goal_review_import as review_import
@@ -21,6 +22,7 @@ import tasks_projects as projects
 import tasks_ring1 as ring1
 import tasks_rollouts as rollouts
 import tasks_storage
+import workers
 from tasks_recurring import clear_move, moved_slot, moved_slots, save_move, utc, utc_text
 
 
@@ -910,6 +912,47 @@ def record_assessment(db, goal, assessment, links, request_key, at):
     return goals.present_event_assessment(context, at, event), True
 
 
+def park_between_runs(db, anchor, owner, event, at, *, due_at):
+    """Keep the exact outcome receipt separate from the ticket transition."""
+    if (anchor["state"] != "in_progress" or anchor["current_action"] != "start"
+            or anchor["dri"] != owner):
+        return
+    number, project = anchor["id"], projects.row_project(anchor)
+    if not ledger.task_goal_kind(db, number) or goals.active_exploration_criterion(db, number) is not None:
+        return
+    # A Start before this slot belongs to earlier work unless this same
+    # session already settled another run that was due when it started.
+    if anchor["at"] < due_at and not db.execute("""
+        SELECT 1 FROM goal_outcome_runs AS run JOIN goal_outcomes AS goal ON goal.goal_id = run.goal_id
+        WHERE goal.legacy_task_id = ? AND run.due_at <= ? AND run.completed_event_id > ?
+    """, (number, anchor["at"], anchor["event_id"])).fetchone():
+        return
+    # A progress update, active step, delegated work or timed acknowledgment
+    # belongs to the owner, not to the schedule.
+    if (any(step["started_at"] and not step["checked"] and not step["outcome"]
+            for step in ledger.checklist_rows(db, number))
+            or any(run["status"] in ("planned", "running", "reported") for run in workers.task_runs(db, number))
+            or any(row["id"] == number for row in cue_pauses.active(db, owner, at, "stalled"))):
+        return
+    scheduled = db.execute("""
+        SELECT 1 FROM goal_outcome_schedules AS schedule
+        JOIN goal_outcomes AS goal ON goal.goal_id = schedule.goal_id
+        WHERE goal.legacy_task_id = ? AND goal.state = 'open' AND goal.owner = ?
+          AND schedule.state = 'active' AND schedule.legacy = 0
+    """, (number, owner)).fetchone()
+    if not scheduled and not goals.criterion_review_schedule(db, number):
+        return
+    if any(run["id"] == number for run in actionable_runs(db, owner, project=project, principal=owner, at=at)):
+        return
+    now = utc(at).astimezone(goals.PACIFIC)
+    if any(item["ticket"] == projects.row_reference(anchor) for item in cadence.occurrences(db, owner, project, now)):
+        return
+    # A Park following a Start normally counts as a legacy Review. Only the
+    # explicit receipt above should count, even when this was an Advance.
+    ledger.record(db, number, "park", owner, "parked", "Scheduled work complete. Resume at the next run.",
+                  None, [], {"goal_explore_only": True, "goal_completion_event": event}, at=at)
+
+
 def record_run_transition(db, goal, key, stage, at, note, details, links, *, assessment=None,
                           force_without_assessment=False):
     """Append signed evidence for one typed run within the caller's write transaction."""
@@ -964,6 +1007,8 @@ def record_run_transition(db, goal, key, stage, at, note, details, links, *, ass
         UPDATE goal_outcome_runs SET {time_column} = ?, {event_column} = ?
         WHERE goal_id = ? AND key = ?
     """, (at, event, goal["goal_id"], key))
+    if stage == "complete":
+        park_between_runs(db, anchor, goal["owner"], event, at, due_at=run["due_at"])
     receipt = {"key": key, "event_id": event, time_column: at}
     if context.get("force_without_assessment"):
         receipt["force_without_assessment"] = True
