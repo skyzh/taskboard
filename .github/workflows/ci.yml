@@ -124,6 +124,10 @@ jobs:
         run: >-
           TASKS_DISPOSABLE_SYSTEMD=1 PYTHONPATH=tools/release uv run --no-sync python -B
           tools/test_python.py --backend sqlite --require-no-skips test_operator_boundary.OwnerTransition
+      - name: Compare synthetic unchanged-schema cutover times
+        run: >-
+          TASKS_DISPOSABLE_SYSTEMD=1 PYTHONPATH=tools/release uv run --no-sync python -B
+          tools/test_python.py --backend sqlite --require-no-skips test_cutover_timing
       - name: Verify synthetic units and queued starts are gone
         if: ${{ always() }}
         run: |
