@@ -108,6 +108,17 @@ export function BoardSectionViews({ reportTabs, current, child, reportsHref, pro
   const board = useBoardLocation()
   const drag = useTabDrag(reportTabs?.move)
   const tasks = current === 'board'
+  const resourcesLink = useRef(null)
+  const resourcesOrigin = useRef(null)
+  useEffect(() => {
+    const link = resourcesLink.current
+    const origin = resourcesOrigin.current
+    resourcesOrigin.current = child === 'resources' ? link?.href : null
+    // Back to Tasks unmounts the focused link. Leave other keyboard choices intact.
+    if (child === 'queue' && link && link.href === origin && document.activeElement === document.body) {
+      link.focus({ preventScroll: true })
+    }
+  }, [child, projectScope, project, defaultProject, sharedProjectViewsAvailable])
   useEffect(() => {
     const row = navigation.current
     if (!row) return
@@ -135,7 +146,8 @@ export function BoardSectionViews({ reportTabs, current, child, reportsHref, pro
           ? (projectScope === 'all' ? defaultProject : projectScope || project)
           : projectScope
         return (
-          <NavigationLink key={id} {...(sortable && drag(id, links, index))} href={route ? projectHref(route, scope) : reportsHref}
+          <NavigationLink key={id} ref={id === 'resources' ? resourcesLink : undefined}
+            {...(sortable && drag(id, links, index))} href={route ? projectHref(route, scope) : reportsHref}
             state={board && sortable ? { reportTab: true } : undefined}
             aria-current={id === child ? 'page' : undefined}><NavigationLabel>{label}</NavigationLabel></NavigationLink>
         )

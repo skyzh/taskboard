@@ -93,6 +93,34 @@ async function checkHumanAttention(page, board) {
   }
 }
 
+async function checkResourcesReturn(page, board) {
+  const queue = board + '/tasks?project=T'
+  const resources = page.getByRole('link', { name: 'Resources', exact: true })
+  const back = page.getByRole('link', { name: 'Back to Tasks', exact: true })
+  await page.goto(queue)
+  await resources.press('Enter')
+  await page.waitForURL(board + '/resources?project=T')
+  await back.press('Enter')
+  await page.waitForURL(queue)
+  const focusedResources = resources.and(page.locator(':focus'))
+  await focusedResources.waitFor()
+
+  await page.keyboard.press('Enter')
+  await back.waitFor()
+  await back.focus()
+  await page.goBack()
+  await page.waitForURL(queue)
+  await focusedResources.waitFor()
+
+  await page.keyboard.press('Enter')
+  await back.waitFor()
+  const tasks = page.getByRole('link', { name: 'Tasks', exact: true })
+  await tasks.focus()
+  await page.goBack()
+  await page.waitForURL(queue)
+  assert.ok(await tasks.evaluate(link => link === document.activeElement))
+}
+
 const [origin, module] = process.argv.slice(2)
 const { chromium } = await import(pathToFileURL(module).href)
 const browser = await chromium.launch({ headless: true, executablePath: process.env.TASKBOARD_CI_BROWSER })
@@ -116,6 +144,7 @@ try {
   assert.equal((await context.request.get(board + '/api/v1/personal-agents/access')).status(), 404)
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: 850 })
+    await checkResourcesReturn(page, board)
     await checkGoalAlignment(page, board)
     await checkHumanAttention(page, board)
   }
@@ -125,7 +154,7 @@ try {
     await page.setViewportSize({ width, height: 850 })
     await checkTeamReturn(page, board)
   }
-  console.log('PostgreSQL OIDC browser passed mounted sign-in, project return, human-only session, signed Human attention, inline graph loading and fallback, and Team ticket return.')
+  console.log('PostgreSQL OIDC browser passed mounted sign-in, project return, human-only session, Resources return focus, signed Human attention, inline graph loading and fallback, and Team ticket return.')
 } finally {
   await browser.close()
 }
