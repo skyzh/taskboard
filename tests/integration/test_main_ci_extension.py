@@ -5,7 +5,7 @@ from hashlib import sha256
 import json
 import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tasks_extensions import configuration
 from tasks_github_budget import ScheduledReadBudget
@@ -161,7 +161,44 @@ class IntakeTest(unittest.TestCase):
             self.refresh = self.enterContext(patch.object(extension_tick, "refresh", return_value={
                 "errors": [], "merge_coverage": {"stale": 0, "unknown_age": 0},
             }))
+        self.hourly_runtime = runtime
         return lambda: extension_tick.HourlyExtensions(runtime, lambda: self.now).tick()
+
+    def test_worker_policy_only_changes_t_and_reports_failure_stage(self):
+        tick = self.hourly()
+        serving = json.dumps({"T": {"github-events": {"repository": watcher.REPO, "merge": False}},
+                              "OTHER": {"github-events": {"repository": "example/other"}}})
+        os.environ["TASKS_PROJECT_EXTENSIONS"] = serving
+        os.environ.pop("TASKS_HOURLY_T_CI_JOBS", None)
+
+        def failure(stage):
+            worker = extension_tick.HourlyExtensions(self.hourly_runtime, lambda: self.now)
+            worker.run(Mock(is_set=Mock(side_effect=[False, True])))
+            self.assertEqual(worker.status, {"status": "failed", "at": self.now, "stage": stage})
+            self.assertEqual(json.loads(self.cursor.read_text()), self.original)
+
+        failure("intake")
+        os.environ["TASKS_HOURLY_T_CI_JOBS"] = '{"notify_dri":true}'
+        with patch.object(extension_tick, "refresh", side_effect=ValueError("private payload")):
+            failure("refresh")
+        self.assertEqual(tick()["status"], "completed")
+        hourly = self.refresh.call_args.args[2]
+        interactive = configuration(os.environ["TASKS_PROJECT_EXTENSIONS"])
+        self.assertIsNone(interactive["T"]["github-events"].ci_jobs)
+        self.assertEqual(hourly["OTHER"], interactive["OTHER"])
+        self.assertIsNone(hourly["T"]["github-events"].merge)
+        self.assertTrue(hourly["T"]["github-events"].ci_jobs.notify_dri)
+        self.assertEqual(json.loads(self.cursor.read_text())["pending"], [42])
+
+    def test_hourly_policy_requires_matching_repository_and_valid_settings(self):
+        self.hourly()
+        os.environ["TASKS_HOURLY_T_CI_JOBS"] = '{"complete":true}'
+        with self.assertRaises(ValueError):
+            extension_tick.hourly_configuration()
+        os.environ["TASKS_HOURLY_T_CI_JOBS"] = '{}'
+        os.environ["TASKS_PROJECT_EXTENSIONS"] = '{"T":{"github-events":{"repository":"example/other"}}}'
+        with self.assertRaises(ValueError):
+            extension_tick.hourly_configuration()
 
     def test_hourly_refresh_then_catch_up_once_after_restart(self):
         tick = self.hourly()
@@ -188,7 +225,7 @@ class IntakeTest(unittest.TestCase):
         tick = self.hourly()
         report = self.refresh.return_value
         report["errors"] = ["upstream"]
-        self.assertEqual(tick()["status"], "failed")
+        self.assertEqual(tick(), {"status": "failed", "at": self.now, "stage": "refresh"})
         report["errors"] = []
         report["deferred"] = {"reason": "github_rate_limited"}
         self.assertEqual(tick()["status"], "deferred")
@@ -216,7 +253,7 @@ class IntakeTest(unittest.TestCase):
         release = self.board.scratch / "running"
         release.mkdir()
         with patch.object(extension_tick, "CHECKOUT", release):
-            self.assertEqual(tick()["status"], "failed")
+            self.assertEqual(tick(), {"status": "failed", "at": self.now, "stage": "refresh"})
             self.assertEqual(self.calls, [])
             self.assertEqual(json.loads(self.cursor.read_text()), self.original)
             (release / "SHA256SUMS").write_bytes(b"fixture")

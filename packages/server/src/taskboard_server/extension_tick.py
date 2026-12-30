@@ -2,14 +2,14 @@
 
 import argparse
 from contextlib import closing
-from functools import partial
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
 
 from taskboard_server.paths import CHECKOUT, PACKAGE
 from tasks_core import live_board_url
-from tasks_extensions import configuration
+from tasks_extensions import EVENTS, configuration
 from tasks_github import GitHubReader
 from tasks_github_auth import read_github_token
 from tasks_github_budget import ScheduledReadBudget
@@ -31,6 +31,24 @@ def refresh_projects(db, configured, url, release, budget, after_refresh):
     return report
 
 
+def hourly_configuration():
+    """Apply only the scheduled T check policy to a fresh copy of the serving rules."""
+    from taskboard_server.main_ci import PROJECT, REPO
+
+    configured = configuration(os.environ.get("TASKS_PROJECT_EXTENSIONS"))
+    override = os.environ.get("TASKS_HOURLY_T_CI_JOBS")
+    if override is None:
+        return configured
+    rule = configured.get(PROJECT, {}).get(EVENTS)
+    if not rule or rule.repository != REPO:
+        raise ValueError("Hourly CI requires the existing Project T repository binding.")
+    policy = configuration(json.dumps({PROJECT: {EVENTS: {
+        "repository": REPO, "ci_jobs": json.loads(override),
+    }}}))[PROJECT][EVENTS]
+    configured[PROJECT][EVENTS] = replace(rule, ci_jobs=policy.ci_jobs, tracked_checks=policy.tracked_checks)
+    return configured
+
+
 class HourlyExtensions:
     """Coalesce missed hours into one refresh under the elected job owner."""
 
@@ -42,12 +60,13 @@ class HourlyExtensions:
         self.status = {"status": "starting"}
 
     def tick(self):
+        self.stage = "refresh"
         now = int(self.clock())
         with self.runtime.connection() as db:
             last = db.execute("SELECT value FROM board_settings WHERE key = ?", (self.key,)).fetchone()
             if last and int(last[0]) + 3600 > now:
                 return {"status": "completed", "at": int(last[0])}
-            configured = configuration(os.environ.get("TASKS_PROJECT_EXTENSIONS"))
+            configured = hourly_configuration()
             url = live_board_url(db)
             if not configured or not url:
                 raise ValueError("Configure project extensions on the initialized board.")
@@ -56,15 +75,18 @@ class HourlyExtensions:
             if folder:
                 from taskboard_server.main_ci_extension import intake
 
-                callback = partial(intake, directory=Path(folder))
+                def callback(db, configured, budget, board):
+                    self.stage = "intake"
+                    return intake(db, configured, budget, board, directory=Path(folder))
             # The Pi extension tick uses public reads, even if the web app has a token.
             budget = ScheduledReadBudget(db, connection=self.runtime.connection)
             report = refresh_projects(db, configured, url, CHECKOUT or PACKAGE, budget, callback)
             if report["errors"]:
-                return {"status": "failed", "at": now}
+                return {"status": "failed", "at": now, "stage": "refresh"}
             ci = report.get("main_ci")
             if report.get("deferred") or (isinstance(ci, dict) and ci.get("deferred")):
                 return {"status": "deferred", "at": now}
+            self.stage = "checkpoint"
             with write(db):
                 db.execute("""INSERT INTO board_settings (key, value) VALUES (?, ?)
                               ON CONFLICT (key) DO UPDATE SET value = excluded.value""", (self.key, str(now)))
@@ -76,7 +98,7 @@ class HourlyExtensions:
                 self.status = self.tick()
             except Exception:
                 # Keep provider payloads, cursor contents and private paths out of status.
-                self.status = {"status": "failed", "at": int(self.clock())}
+                self.status = {"status": "failed", "at": int(self.clock()), "stage": self.stage}
             stop.wait(max(1, self.status["at"] + 3600 - self.clock()))
 
 
