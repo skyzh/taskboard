@@ -5953,10 +5953,16 @@ def create_app(
                 end = runtime_observations.utc(result["to"])
                 now = runtime_observations.utc(ledger.timestamp())
                 visible_agents = None
+                visible = None
                 if project is None:
+                    # Share enrollment only within this snapshot. Each consumer reads its own window.
+                    if tasks_storage.reuse_stats_agents(connection):
+                        visible = tuple(runtime_observations._visible_enrollments(
+                            connection, runtime_enrollments, project_roster or {}, actor_key(),
+                        ))
                     result["runtime_timeline"] = runtime_observations.all_projects(
                         connection, runtime_enrollments, project_roster or {},
-                        principal=actor_key(), start=start, end=end, now=now,
+                        principal=actor_key(), start=start, end=end, now=now, visible=visible,
                     )
                 elif project in runtime_enrollments:
                     # project_filter already authorized this scope inside the read transaction.
@@ -5973,7 +5979,7 @@ def create_app(
                     )
                 result["reporter_health"] = runtime_observations.reporter_health(
                     connection, runtime_enrollments, project_roster or {}, project=project, principal=actor_key(), now=now,
-                    visible_agents=visible_agents,
+                    visible_agents=visible_agents, visible=visible,
                 )
                 result["subagent_parallelism"], result["runtime_metrics"] = tasks_stats.subagent_parallelism(
                     connection, result, project=project, principal=actor_key(),

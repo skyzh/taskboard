@@ -559,6 +559,8 @@ class TasksServiceTest(BackendTestCase):
         signed, owner = self.login(app, "Avery")
         expected = ([owner], [(owner, "no_samples")])
         self.assertEqual(read(public, path, 1), expected)
+        all_stats = path.replace("project=T&", "")
+        self.assertEqual(read(public, all_stats, 1), expected)
         read(signed, path, 2)
         read(public, path.replace("day", "hour"), 2)
         read(public, path.replace("&readings=summary", ""), 2)
@@ -581,6 +583,7 @@ class TasksServiceTest(BackendTestCase):
             ):
                 with self.subTest(mode=mode), patch.object(Postgres, "read", read_in_mode):
                     self.assertEqual(read(public, path, calls), expected)
+                    self.assertEqual(read(public, all_stats, calls), expected)
 
     def test_stats_roster_expires_after_grant_revocation_between_reads(self):
         import tasks_runtime_observations as runtime
@@ -597,8 +600,8 @@ class TasksServiceTest(BackendTestCase):
         public = app.test_client()
         _, owner = self.login(app, "Avery")
 
-        def roster():
-            data = self.call(public, "/api/v1/stats?project=T&period=day&readings=summary").get_json()
+        def roster(scope="project=T&"):
+            data = self.call(public, f"/api/v1/stats?{scope}period=day&readings=summary").get_json()
             return ([row["id"] for row in data["runtime_timeline"]["agents"]],
                     [row["id"] for row in data["reporter_health"]["reporters"]])
 
@@ -613,6 +616,7 @@ class TasksServiceTest(BackendTestCase):
             with write(db):
                 db.execute("INSERT INTO project_owner_grants(project, principal) VALUES ('T', ?)", (owner,))
 
+            self.assertEqual(roster(""), ([owner], [owner]))
             health = runtime.reporter_health
 
             def revoke_before_health(*args, **kwargs):
@@ -623,6 +627,18 @@ class TasksServiceTest(BackendTestCase):
             with patch.object(runtime, "reporter_health", revoke_before_health):
                 self.assertEqual(roster(), ([owner], [owner]))
             self.assertEqual(roster(), ([], []))
+            self.assertEqual(roster(""), ([], []))
+
+    def test_all_stats_empty_enrollment_is_a_complete_snapshot(self):
+        import tasks_runtime_observations as runtime
+
+        public = self.app(portal_reader=True, runtime_enrollments={}).test_client()
+        with patch.object(runtime, "_visible_enrollments", wraps=runtime._visible_enrollments) as lookup:
+            data = self.call(public, "/api/v1/stats?period=day&readings=summary").get_json()
+        self.assertEqual(lookup.call_count, 1)
+        self.assertEqual(data["runtime_timeline"]["projects"], [])
+        self.assertEqual(data["runtime_timeline"]["agents"], [])
+        self.assertEqual(data["reporter_health"]["reporters"], [])
 
     def test_runtime_minute_reuse_respects_clipping_and_grant_changes(self):
         import tasks_runtime_observations as runtime
@@ -1061,7 +1077,12 @@ class TasksServiceTest(BackendTestCase):
 
         def read(client):
             with patch("tasks_stats.snapshot", side_effect=snapshot), patch("tasks_core.timestamp", return_value=end):
-                return self.call(client, "/api/v1/stats").get_json()["runtime_timeline"]
+                for path in ("/api/v1/stats?period=day&readings=summary", "/api/v1/stats"):
+                    with patch("tasks_storage.reuse_stats_agents", return_value=False):
+                        separate = self.call(client, path)
+                    shared = self.call(client, path)
+                    self.assertEqual(shared.data, separate.data)
+                return shared.get_json()["runtime_timeline"]
 
         visible = read(viewer)
         self.assertEqual(visible["scope"], "all")
