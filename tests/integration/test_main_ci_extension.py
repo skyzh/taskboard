@@ -1,22 +1,18 @@
 """Exercise the optional operator job against disposable service ledgers."""
 
 from contextlib import closing
+from hashlib import sha256
 import json
 import os
-import sys
 import unittest
 from unittest.mock import patch
 
 from tasks_extensions import configuration
 from tasks_github_budget import ScheduledReadBudget
 import tasks_service
-from tasks_storage import write
+from tasks_storage import ScheduleBoard, worker_runtime, write
 import test_tasks_service as service
-from tools.checkout import ROOT
-
-with patch.object(sys, "path", [str(ROOT / "tools/release"), *sys.path]):
-    import main_ci_extension as job
-    import watch_main_ci as watcher
+from taskboard_server import extension_tick, main_ci as watcher, main_ci_extension as job
 
 
 BOARD = "https://fixture.invalid/tasks"
@@ -115,9 +111,6 @@ class IntakeTest(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
     def test_no_grant_revocation_and_removed_actor(self):
-        with patch.dict(os.environ, {}, clear=True), patch.object(job.extension_tick, "main") as tick:
-            job.main()
-            tick.assert_called_once_with(after_refresh=None)
         original = self.grant.read_bytes()
         self.grant.write_text("{}")
         with self.assertRaises(PermissionError):
@@ -146,3 +139,90 @@ class IntakeTest(unittest.TestCase):
         self.assertEqual(self.poll(), result)
         self.assertEqual(self.calls, [])
         self.assertEqual(json.loads(self.cursor.read_text()), self.original)
+
+    def hourly(self, *, real_refresh=False):
+        ledger = (ScheduleBoard(self.board.scratch / "plan", self.board.postgres_dsn)
+                  if self.postgres_dsn else self.board.database)
+        runtime = self.enterContext(closing(worker_runtime(ledger)))
+        env = {"TASKS_PROJECT_EXTENSIONS": json.dumps({"T": {"github-events": {
+            "repository": watcher.REPO, "ci_jobs": {}}}}), "TASKS_MAIN_CI_STATE": str(self.board.scratch)}
+        self.enterContext(patch.dict(os.environ, env))
+        self.now = 10000
+        self.budgets = []
+
+        def budget(db, *, connection):
+            self.assertEqual(connection, runtime.connection)
+            result = ScheduledReadBudget(db, transport=self.transport, clock=lambda: 1000)
+            self.budgets.append(result)
+            return result
+
+        self.enterContext(patch.object(extension_tick, "ScheduledReadBudget", budget))
+        if not real_refresh:
+            self.refresh = self.enterContext(patch.object(extension_tick, "refresh", return_value={
+                "errors": [], "merge_coverage": {"stale": 0, "unknown_age": 0},
+            }))
+        return lambda: extension_tick.HourlyExtensions(runtime, lambda: self.now).tick()
+
+    def test_hourly_refresh_then_catch_up_once_after_restart(self):
+        tick = self.hourly()
+        self.assertEqual(tick(), {"status": "completed", "at": 10000})
+        self.assertEqual(self.refresh.call_args.kwargs["require_reads"], self.budgets[0].require)
+        self.assertEqual(self.calls.count("/rate_limit"), 1)
+        self.assertEqual(json.loads(self.cursor.read_text())["pending"], [42])
+        self.now += 100
+        self.assertEqual(tick()["at"], 10000)
+        self.assertEqual(len(self.budgets), 1)
+        self.attempt = 2
+        self.now += 5 * 3600
+        self.assertEqual(tick()["at"], self.now)
+        self.assertEqual(tick()["at"], self.now)
+        self.assertEqual(self.refresh.call_count, 2)
+        self.assertEqual(self.calls.count("/rate_limit"), 2)
+        self.assertEqual(json.loads(self.cursor.read_text())["attempts"], {"41": 1, "42": 2})
+        with closing(self.board.connect()) as db:
+            rows = db.execute("SELECT task_id, action FROM events ORDER BY id").fetchall()
+            self.assertEqual([r["action"] for r in rows], ["add", "log"])
+            self.assertEqual(rows[0]["task_id"], rows[1]["task_id"])
+
+    def test_refresh_errors_and_rate_limit_preserve_the_cursor(self):
+        tick = self.hourly()
+        report = self.refresh.return_value
+        report["errors"] = ["upstream"]
+        self.assertEqual(tick()["status"], "failed")
+        report["errors"] = []
+        report["deferred"] = {"reason": "github_rate_limited"}
+        self.assertEqual(tick()["status"], "deferred")
+        del report["deferred"]
+        self.assertEqual(self.calls, [])
+        with patch.object(self, "transport", return_value=(429, {"Retry-After": "60"}, {})):
+            self.assertEqual(tick()["status"], "deferred")
+        self.assertEqual(tick()["status"], "deferred")
+        self.assertEqual(self.calls, [])
+        self.assertEqual(json.loads(self.cursor.read_text()), self.original)
+
+    def test_refresh_only_without_main_ci_state(self):
+        tick = self.hourly()
+        del os.environ["TASKS_MAIN_CI_STATE"]
+        self.assertEqual(tick()["status"], "completed")
+        self.refresh.assert_called_once()
+        self.assertEqual(self.calls, [])
+        self.assertEqual(json.loads(self.cursor.read_text()), self.original)
+
+    def test_pi_rule_requires_the_running_release_before_intake(self):
+        tick = self.hourly(real_refresh=True)
+        configured = json.loads(os.environ["TASKS_PROJECT_EXTENSIONS"])
+        configured["T"]["github-events"]["deployment"] = {"provider": "pi", "environment": "Production"}
+        os.environ["TASKS_PROJECT_EXTENSIONS"] = json.dumps(configured)
+        release = self.board.scratch / "running"
+        release.mkdir()
+        with patch.object(extension_tick, "CHECKOUT", release):
+            self.assertEqual(tick()["status"], "failed")
+            self.assertEqual(self.calls, [])
+            self.assertEqual(json.loads(self.cursor.read_text()), self.original)
+            (release / "SHA256SUMS").write_bytes(b"fixture")
+            (release.parent / "active-release.json").write_text(json.dumps({
+                "manifest": sha256(b"fixture").hexdigest(), "commit": "b" * 40,
+                "built_at": "2026-12-29T03:00:00Z", "deployed_at": "2026-12-29T03:10:00Z",
+            }))
+            self.assertEqual(tick()["status"], "completed")
+            self.assertEqual(json.loads(self.cursor.read_text())["pending"], [42])

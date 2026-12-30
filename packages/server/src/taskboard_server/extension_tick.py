@@ -2,10 +2,12 @@
 
 import argparse
 from contextlib import closing
+from functools import partial
 import json
 import os
 from pathlib import Path
 
+from taskboard_server.paths import CHECKOUT, PACKAGE
 from tasks_core import live_board_url
 from tasks_extensions import configuration
 from tasks_github import GitHubReader
@@ -13,7 +15,69 @@ from tasks_github_auth import read_github_token
 from tasks_github_budget import ScheduledReadBudget
 from tasks_github_extensions import refresh
 from tasks_stamp import StampReader, refresh_approvals
-from tasks_storage import Postgres, open_sqlite
+from tasks_storage import Postgres, open_sqlite, write
+
+
+def refresh_projects(db, configured, url, release, budget, after_refresh):
+    """Run one refresh and its optional follow-up with a common read budget."""
+    report = refresh(db, GitHubReader(transport=budget.send, token=budget.token), configured,
+                     release_source=release, board_url=url, require_reads=budget.require, report_coverage=True)
+    coverage = report["merge_coverage"]
+    report["merge_discovery_warning"] = (
+        "stale" if coverage["stale"] else "unknown_age" if coverage["unknown_age"] else None
+    )
+    if after_refresh and not report["errors"] and not report.get("deferred"):
+        report["main_ci"] = after_refresh(db, configured, budget, url)
+    return report
+
+
+class HourlyExtensions:
+    """Coalesce missed hours into one refresh under the elected job owner."""
+
+    key = "extensions-last-completed-at"
+
+    def __init__(self, runtime, clock):
+        self.runtime = runtime
+        self.clock = clock
+        self.status = {"status": "starting"}
+
+    def tick(self):
+        now = int(self.clock())
+        with self.runtime.connection() as db:
+            last = db.execute("SELECT value FROM board_settings WHERE key = ?", (self.key,)).fetchone()
+            if last and int(last[0]) + 3600 > now:
+                return {"status": "completed", "at": int(last[0])}
+            configured = configuration(os.environ.get("TASKS_PROJECT_EXTENSIONS"))
+            url = live_board_url(db)
+            if not configured or not url:
+                raise ValueError("Configure project extensions on the initialized board.")
+            callback = None
+            folder = os.environ.get("TASKS_MAIN_CI_STATE")
+            if folder:
+                from taskboard_server.main_ci_extension import intake
+
+                callback = partial(intake, directory=Path(folder))
+            # The Pi extension tick uses public reads, even if the web app has a token.
+            budget = ScheduledReadBudget(db, connection=self.runtime.connection)
+            report = refresh_projects(db, configured, url, CHECKOUT or PACKAGE, budget, callback)
+            if report["errors"]:
+                return {"status": "failed", "at": now}
+            ci = report.get("main_ci")
+            if report.get("deferred") or (isinstance(ci, dict) and ci.get("deferred")):
+                return {"status": "deferred", "at": now}
+            with write(db):
+                db.execute("""INSERT INTO board_settings (key, value) VALUES (?, ?)
+                              ON CONFLICT (key) DO UPDATE SET value = excluded.value""", (self.key, str(now)))
+            return {"status": "completed", "at": now}
+
+    def run(self, stop):
+        while not stop.is_set():
+            try:
+                self.status = self.tick()
+            except Exception:
+                # Keep provider payloads, cursor contents and private paths out of status.
+                self.status = {"status": "failed", "at": int(self.clock())}
+            stop.wait(max(1, self.status["at"] + 3600 - self.clock()))
 
 
 def main(*, after_refresh=None):
@@ -47,15 +111,8 @@ def main(*, after_refresh=None):
                 report = {"stamp": refresh_approvals(db, StampReader(), configured, args.stamp_pull), "errors": []}
             else:
                 token = read_github_token(os.environ.get("TASKS_GITHUB_TOKEN_FILE"))
-                budget = ScheduledReadBudget(db, token=token)
-                report = refresh(db, GitHubReader(transport=budget.send, token=token), configured,
-                                 release_source=args.active_release, board_url=url, require_reads=budget.require, report_coverage=True)
-                coverage = report["merge_coverage"]
-                report["merge_discovery_warning"] = (
-                    "stale" if coverage["stale"] else "unknown_age" if coverage["unknown_age"] else None
-                )
-                if after_refresh and not report["errors"] and not report.get("deferred"):
-                    report["main_ci"] = after_refresh(db, configured, budget, url)
+                report = refresh_projects(db, configured, url, args.active_release, ScheduledReadBudget(db, token=token),
+                                          after_refresh)
     except (OSError, RuntimeError, ValueError) as error:
         parser.exit(1, f"Refresh Taskboard extensions: {error}\n")
     print(json.dumps(report, sort_keys=True))

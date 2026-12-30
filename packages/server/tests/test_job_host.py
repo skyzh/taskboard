@@ -77,6 +77,7 @@ class JobHostTest(fixture.BackendTestCase):
                 self.assertIs(options["state_factory"], jobs.sender_journal.state_factory)
                 self.assertIs(options["initialize_state"], jobs.sender_journal.initialize_state)
                 self.assertEqual(options["scheduled_work"].ledger, self.board)
+                self.assertIs(options["extensions"].runtime, options["runtime"])
         self.assertIsNone(self.load())
         for job in jobs.JOBS:
             self.plan["jobs"][job] = "server"
@@ -136,7 +137,7 @@ class JobHostTest(fixture.BackendTestCase):
         with self.assertRaisesRegex(ValueError, "enrollments"):
             self.load("watcher")
         Path(self.plan["scope_config"]).unlink()
-        self.assertEqual(self.load().selected, {"schedule"})
+        self.assertEqual(self.load().selected, {"schedule", "extensions"})
 
     def test_identity_retry_precedes_delivery_and_stats(self):
         self.all_jobs()
@@ -150,11 +151,13 @@ class JobHostTest(fixture.BackendTestCase):
         with (patch.object(jobs.service, "_verify_raft_server", side_effect=[OSError(), None]) as check,
               patch.object(waiting, "wait", skip_retry_delay),
               patch.object(jobs.ScheduledWork, "run") as issue,
+              patch("taskboard_server.extension_tick.HourlyExtensions.run") as refresh,
               patch.object(jobs.service, "_run_scope") as send,
               patch.object(jobs.sender_stats, "run", side_effect=lambda *a, **kw: host.stop.set()) as sample):
             host.run()
             self.assertEqual(check.call_count, 2)
             issue.assert_called_once()
+            refresh.assert_called_once()
             send.assert_called_once()
             sample.assert_called_once()
             self.assertFalse(host.status.exists())
