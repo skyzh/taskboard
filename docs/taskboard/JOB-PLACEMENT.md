@@ -189,7 +189,15 @@ manifest against the active release metadata before CI intake. Each successful t
 `board_settings`. A restart within the hour waits for the remaining time.
 When several hours have passed, one refresh catches up from the saved cursor.
 The private host status reports `extensions.status` and `extensions.at`
-(Unix seconds). A failed or deferred tick leaves the completion time unchanged.
+(Unix seconds). Failures include only the stage `refresh`, `intake` or
+`checkpoint` alongside those fields. A failed or deferred tick leaves the completion time unchanged.
+
+To preserve a separate scheduled check policy, set `TASKS_HOURLY_T_CI_JOBS`
+to the former hourly rule’s `ci_jobs` JSON object, including any tracked checks.
+The elected worker applies it to refresh and intake only for Project T with
+an existing `skyzh/taskboard` binding. Leave `TASKS_PROJECT_EXTENSIONS`
+unchanged for interactive requests. Omitting the override preserves the
+shared policy. Invalid settings fail the refresh before intake.
 
 For Project T, stop and fence the prior hourly service and timer before
 enabling the job. Keep the Mac watcher off. Point `TASKS_MAIN_CI_STATE` at
