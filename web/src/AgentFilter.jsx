@@ -14,7 +14,7 @@ export function groupOptions(lines, selected) {
   </>])
 }
 
-export default function AgentFilter({ agent, options, onChange, lines }) {
+export default function AgentFilter({ onOpen, optionStatus, agent, options, onChange, lines }) {
   const choices = [['', 'All agents'], ...groupOptions(lines, agent)]
   if (agent && !choices.some(([id]) => id === agent) && !options.some(option => option.id === agent)) choices.push([agent, 'Selected agent'])
   for (const { id, name, kind, avatar_url } of options) {
@@ -22,6 +22,6 @@ export default function AgentFilter({ agent, options, onChange, lines }) {
   }
   return <div className="agent-filter">
     <span>Agent</span>
-    <Dropdown label="Agent" value={agent || ''} options={choices} onChange={onChange} />
+    <Dropdown label="Agent" onOpen={onOpen} optionStatus={optionStatus} value={agent || ''} options={choices} onChange={onChange} />
   </div>
 }

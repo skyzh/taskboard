@@ -365,16 +365,17 @@ const identity = value => value
 
 export function useLoadedPages(path, filters, revision, {
   limit = 20, moreLimit = limit, cursorParam = 'before', readPage = identity, firstPage, enabled = true,
-  rememberedNavigation, keepErrorWhilePending = false, loadAll = false, cacheScope, trace,
+  rememberedNavigation, navigationKey, keepErrorWhilePending = false, loadAll = false, cacheScope, trace,
 } = {}) {
   const base = path ? queryPath(path, { ...filters, limit }) : null
   const continuation = path ? queryPath(path, { ...filters, limit: moreLimit }) : null
-  const [navigation, setNavigation] = useState(() => rememberedNavigation?.current[base] || { base, count: 1 })
+  const memoryKey = navigationKey ? JSON.stringify([navigationKey, base]) : base
+  const [navigation, setNavigation] = useState(() => rememberedNavigation?.current[memoryKey] || { base, count: 1 })
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState(null)
   const cached = useRef(null)
-  const count = navigation.base === base ? navigation.count : rememberedNavigation?.current[base]?.count ?? 1
-  const key = JSON.stringify([base, cacheScope, count, revision, attempt])
+  const count = navigation.base === base ? navigation.count : rememberedNavigation?.current[memoryKey]?.count ?? 1
+  const key = JSON.stringify([base, cacheScope, count, revision, attempt, loadAll])
 
   useEffect(() => {
     if (!base || !enabled) return
@@ -417,6 +418,7 @@ export function useLoadedPages(path, filters, revision, {
         const appended = requestingMore && (loaded > previous.loaded || finalPage)
         const finished = finalPage && (appended || (sameList && previous.finished))
         const snapshot = { base, cacheScope, revision, firstPage, attempt, count, loaded, data, finished }
+        if (loadAll && rememberedNavigation) rememberedNavigation.current[memoryKey] = { base, count: loaded }
         cached.current = snapshot
         setResult({ key, firstPage, snapshot, appended })
       } catch (error) {
@@ -431,7 +433,7 @@ export function useLoadedPages(path, filters, revision, {
 
     load()
     return () => controller.abort()
-  }, [base, cacheScope, continuation, count, cursorParam, enabled, firstPage, key, loadAll, path, readPage, revision, trace])
+  }, [base, cacheScope, continuation, count, cursorParam, enabled, firstPage, key, loadAll, memoryKey, path, readPage, rememberedNavigation, revision, trace])
 
   const pending = Boolean(base && (!enabled || result?.key !== key || result.firstPage !== firstPage))
   const snapshot = result?.snapshot?.base === base && result.snapshot.cacheScope === cacheScope ? result.snapshot : null
@@ -458,7 +460,7 @@ export function useLoadedPages(path, filters, revision, {
     loadMore: !loadAll && !pending && !error && snapshot?.data.next_cursor != null
       ? () => {
           const next = { base, count: count + 1 }
-          if (rememberedNavigation) rememberedNavigation.current[base] = next
+          if (rememberedNavigation) rememberedNavigation.current[memoryKey] = next
           setNavigation(next)
         }
       : null,

@@ -525,6 +525,7 @@ function Board({ previewNotice, tourSteps, readSession, branding = defaultSiteBr
   const [queueFilters, setQueueFilters] = useState({})
   const [queueLayout, setQueueLayout] = useState('list')
   const [phoneColumn, setPhoneColumn] = useState('ready')
+  const rosterPages = useRef({})
   const kanbanNavigation = useRef({})
   const listNavigation = useRef({})
   const queueReturn = useRef(null)
@@ -1157,7 +1158,7 @@ function Board({ previewNotice, tourSteps, readSession, branding = defaultSiteBr
                 status={reportsParams.get('status')} sort={reportsParams.get('sort')} detailContext={taskContext} signedIn={verified && !preview}
                 onFilter={href => writeFilterFragment(href.slice(1), false)} />
               : <>
-                <Reports showAskPreview={showAskPreview} previewLimit={previewLimit} navigation={activeChild === 'summary' ? reportNav : null} team={reportPage} onAccessBlocked={setReportsBlocked} onOtherRequests={setOtherRequests} sharedRequests={showRequests ? sharedRequests : undefined} revision={contentRevision} project={projectsPending ? undefined : project}
+                <Reports rosterPages={rosterPages} showAskPreview={showAskPreview} previewLimit={previewLimit} navigation={activeChild === 'summary' ? reportNav : null} team={reportPage} onAccessBlocked={setReportsBlocked} onOtherRequests={setOtherRequests} sharedRequests={showRequests ? sharedRequests : undefined} revision={contentRevision} project={projectsPending ? undefined : project}
                 assigneeView={assigneeView}
                 onAssigneeViewChange={value => writeFilterFragment(
                   reportFragment(allProjectRead ? 'all' : project, value, requestedReportsProject ? null : defaultProject, hideReportRequests),
