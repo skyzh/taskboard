@@ -6580,6 +6580,43 @@ class BoardQueries:
         ).fetchall()
         return sorted([*rows, *decisions], key=sent_order, reverse=True)
 
+    def ask_context(self, number, pickup, projection):
+        """Reuse visible ticket links and project references without replaying pickup instructions."""
+        task = ledger.get_task(self.db, number)
+        history = list(ledger.activity(self.db, number))
+        if projection is not None:
+            task = projection.task(task)
+            history = projection.events(history, disclose=False)
+        excluded = ledger.link_exclusions(self.db, number)
+        board = self.base + "/"
+        related, _ = ledger.task_links(self.db, task, ledger.checklist_rows(self.db, number), board,
+                                       history, principal=self.principal, excluded=excluded)
+        refs = ledger.resolve_task_references(self.db, number, [pickup], board, principal=self.principal)
+        candidates = {item["id"]: item for item in [*refs, *ledger.listed_related(related, excluded)]}
+        entries = []
+        if candidates:
+            marks = ", ".join("?" for _ in candidates)
+            active = self.db.execute(f"""
+                SELECT tasks.id FROM tasks JOIN events ON events.id = (
+                    SELECT MAX(id) FROM events WHERE task_id = tasks.id AND {ledger.CURRENT_STATE_EVENT}
+                )
+                WHERE tasks.id IN ({marks}) AND {maintained_record_scope(self.db)}
+                  AND {knowledge.active_sql(self.db, "tasks.id")}
+            """, (*candidates, DECISION_RECORD_TAG))
+            ids = {row["id"] for row in active}
+            entries = [item for key, item in candidates.items() if key in ids]
+        return {
+            "ticket": projects.row_reference(task), "title": task["title"], "state": task["state"],
+            "url": f"{board}#task-{projects.anchor(task)}", "knowledge": entries,
+            "guidance": (
+                "Before asking a human, read the current handoff, latest corrections and prior answers. "
+                "Check linked Knowledge and search for relevant standing approvals. Confirm the failure "
+                "with the owner and try a safe alternative within existing authority. If still blocked, "
+                "cite the rule, observed failure, alternative tried and smallest remaining human decision. "
+                "Do not delay urgent requests or ask for secrets."
+            ),
+        }
+
     def sent_attention(self, sender, task_id, *, before, limit, include_answered=False, include_fyi_history=False,
                        answer_projection=None):
         task = ledger.get_task(self.db, task_id)

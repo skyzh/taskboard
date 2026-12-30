@@ -315,7 +315,7 @@ def arguments(argv=None):
     sent_ack = commands.add_parser("acknowledge-sent-response", help="Privately acknowledge an answer you received.")
     sent_ack.add_argument("id", type=task_id, metavar="TICKET")
     sent_ack.add_argument("response_ref", help="Exact response_ref from sent-requests --include-answered.")
-    sent_requests = commands.add_parser("sent-requests", help="Read your sent requests for one ticket as JSON.")
+    sent_requests = commands.add_parser("sent-requests", help="Read sent requests and first-page before_asking guidance before drafting a Question or Decision.")
     sent_requests.add_argument("id", type=task_id, metavar="TICKET")
     sent_requests.add_argument("--include-fyi-history", action="store_true",
                                help="Include acknowledged and canceled FYIs.")

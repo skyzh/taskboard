@@ -13589,6 +13589,46 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(sent_page["ask_count"], 2)
         self.assertNotIn("ask_warning", sent_page)
 
+    def test_before_asking_on_resumed_work(self):
+        app = self.app(portal_reader=True)
+        agent, owner = self.login(app, "Avery")
+        human, _ = self.login(app, "Sam")
+        self.cli("register-project", "T", "Team", "--dri", owner)
+        self.cli("register-project", "OPS", "Operations", "--dri", owner)
+        for title in ("Standing approvals", "Trial releases", "Former rule"):
+            self.action(agent, "create-knowledge", {"project": "T", "title": title, "brief": "Fixture guidance."})
+        self.action(agent, "knowledge-archive", {"id": "T-3", "archived": True, "expected_revision": 0})
+        self.action(agent, "set-agent-prompt", {
+            "project": "OPS", "prompt": "ready-pickup", "guidance": "Check T-1 and T-3.",
+        })
+        for project, key, brief, expected in (
+            ("OPS", "OPS-1", "See T-2 and T-1.", ["T-1", "T-2"]),
+            ("T", "T-5", "Check the unrelated export.", []),
+        ):
+            self.action(agent, "create-task", {"project": project, "title": "Verify operation",
+                                                "step": "Inspect failure.", "brief": brief})
+            self.action(agent, "advance-task", {"id": key, "transition": "start", "note": "Verify again."})
+            params = {"id": key, "include_answered": "true"}
+            result = self.action(agent, "my-sent-requests", query_string=params)
+            self.assertEqual((result["ask_count"], result["items"]), (0, []))
+            context = result["before_asking"]
+            self.assertEqual(context["ticket"], key)
+            self.assertEqual([item["key"] for item in context["knowledge"]], expected)
+            self.assertIn("safe alternative", context["guidance"])
+            self.assertNotIn("before_asking", self.call(human, f"/api/v1/tasks/{key}/sent-requests").json)
+            self.assertNotIn("before_asking", self.action(agent, "my-sent-requests",
+                                                         query_string={**params, "before": "1"}))
+
+        status, output, _ = self.shared_cli(agent, "sent-requests", "OPS-1", "--include-answered")
+        self.assertEqual(status, 0)
+        self.assertEqual([item["key"] for item in json.loads(output)["before_asking"]["knowledge"]], ["T-1", "T-2"])
+        reader, _ = self.login(app, "Blake")
+        with closing(self.connect()) as db, write(db):
+            mark_private(db, "T", [owner])
+        restricted = self.action(reader, "my-sent-requests", query_string={"id": "OPS-1"})
+        self.assertEqual(restricted["before_asking"]["knowledge"], [])
+        self.assertNotIn("Standing approvals", json.dumps(restricted))
+
     def test_sent_ask_count_is_scoped_to_saved_requests_and_warns_at_three(self):
         self.replay_sent_ask_count(self.app(portal_reader=True))
 
@@ -14275,6 +14315,23 @@ class TasksServiceTest(BackendTestCase):
                              (identifier,)).fetchone()
             self.assertEqual(tuple(row), (None, canceled_at))
 
+    def assert_empty_draft_requests(self, response):
+        self.assertEqual(response, {
+            "items": [], "next_cursor": None, "ask_count": 0,
+            "ask_policy": {"ticket": {"count": 0, "days": 7, "threshold": 3, "warning": None}},
+            "before_asking": {
+                "ticket": "T-1", "title": "Review the draft", "state": "ready",
+                "url": f"{ORIGIN}{BASE}/#task-1", "knowledge": [],
+                "guidance": (
+                    "Before asking a human, read the current handoff, latest corrections and prior answers. "
+                    "Check linked Knowledge and search for relevant standing approvals. Confirm the failure "
+                    "with the owner and try a safe alternative within existing authority. If still blocked, "
+                    "cite the rule, observed failure, alternative tried and smallest remaining human decision. "
+                    "Do not delay urgent requests or ask for secrets."
+                ),
+            },
+        })
+
     def test_attention_sender_cancels_deferred_request_and_keeps_recipient_history(self):
         app = self.app(portal_reader=True)
         sender, _ = self.login(app, "Avery")
@@ -14301,10 +14358,7 @@ class TasksServiceTest(BackendTestCase):
                 "raised_at": canceled["raised_at"],
             })
             self.assertEqual(item["recipient_profile"]["name"], "Sam")
-            self.assertEqual(self.call(peer, sent).json, {
-                "items": [], "next_cursor": None, "ask_count": 0,
-                "ask_policy": {"ticket": {"count": 0, "days": 7, "threshold": 3, "warning": None}},
-            })
+            self.assert_empty_draft_requests(self.call(peer, sent).json)
             self.call(app.test_client(), sent, status=401)
 
             cancel = {"id": "T-1", "request_id": identifier}
@@ -14473,10 +14527,7 @@ class TasksServiceTest(BackendTestCase):
         with closing(self.connect()) as db, transaction(db):
             mark_private(db, "LAB", [worker_id, recipient_id])
         route = "/api/v1/tasks/T-1/sent-requests"
-        self.assertEqual(self.call(sender, route).json, {
-            "items": [], "next_cursor": None, "ask_count": 0,
-            "ask_policy": {"ticket": {"count": 0, "days": 7, "threshold": 3, "warning": None}},
-        })
+        self.assert_empty_draft_requests(self.call(sender, route).json)
         payload = {"id": "T-1", "request_id": identifier}
         self.action(sender, "cancel-attention", payload, status=404)
         with closing(self.connect()) as db, transaction(db):

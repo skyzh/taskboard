@@ -8853,18 +8853,22 @@ def create_app(
         if actor_key() is None:
             raise RequestError("Sign in to manage sent requests.", 403)
         with tasks_storage.read(db()) as connection:
-            require_visible_task(connection, task)
+            project = require_visible_task(connection, task)
             answered = data.get("include_answered") == "true"
             if answered and str(data.get("before", "")).startswith("["):
                 paging = {"before": ordered_feed_cursor(data, ("decision", "request"), "sent requests"),
                           "limit": integer(data.get("limit", 20), "limit", maximum=100)}
             else:
                 paging = page_args(data)
-            result = query(connection).sent_attention(
+            reader = query(connection)
+            result = reader.sent_attention(
                 actor["ledger_key"], task, include_answered=answered, answer_projection=projection,
                 include_fyi_history=data.get("include_fyi_history") == "true", **paging,
             )
 
+            if actor["kind"] == "agent" and paging["before"] is None:
+                pickup = agent_guidance.project_prompt(connection, project, tasks_guidance.READY_PICKUP)
+                result["before_asking"] = reader.ask_context(task, pickup["prompt"], projection)
             capacity.enrich_sent(connection, result["items"])
             for kind, intent in (("request", "ask"), ("decision", "decision")):
                 capacity.correct_prompts(connection, kind, (
