@@ -156,7 +156,8 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertEqual(len(self.wire), 1)
 
     def test_app_wake_and_shared_cli_link_the_exact_ready_start(self):
-        self.deliver_and_start(self.fixture.create()["task"])
+        ready = self.fixture.create()
+        self.deliver_and_start(ready["task"], ready["event"])
 
     def test_corrected_answer_survives_app_delivery_until_signed_pickup(self):
         fixture = self.fixture
@@ -182,7 +183,7 @@ class InboxBatchTest(service.BackendTestCase):
         edited = service.call(human, receipt, method="PATCH", json=change).json["answer"]
         self.assertEqual((edited["event_id"], edited["generation"], edited["can_edit"]), (event, 2, True))
 
-        summary, offer = self.deliver_and_start(ticket)
+        summary, offer = self.deliver_and_start(ticket, event)
         for text in (summary, offer):
             self.assertNotIn(original["note"], text)
             self.assertNotIn(edited["note"], text)
@@ -197,7 +198,7 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertEqual((activity["id"], activity["note"], activity["context"]["choice"]),
                          (event, change["note"], "JSON"))
 
-    def deliver_and_start(self, ticket):
+    def deliver_and_start(self, ticket, source_event):
         fixture = self.fixture
         self.established_idle()
         status, envelope = self.poll(30)
@@ -224,9 +225,11 @@ class InboxBatchTest(service.BackendTestCase):
             self.assertEqual((code, error), (0, ""))
         event = fixture.service.task_event(client, ticket)["event"]
         self.assertIn(f"Signed Start event: {event}", output)
-        history, = fixture.service.call(client, "/api/v1/activity", query_string={
+        rows = fixture.service.call(client, "/api/v1/activity", query_string={
             "project": managed.PROJECT, "action": "wake", "wake_status": "all",
         }).json["items"]
+        # Answered tickets also have a Ready row from creation.
+        history, = (row for row in rows if row["id"] == source_event)
         self.assertEqual((history["start_event_id"], history["delivery"]), (event, None))
         return summary, offer
 
