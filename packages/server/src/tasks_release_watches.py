@@ -179,7 +179,9 @@ def apply_completed(db, config, item, *, started_at):
     if (item["condition"] != "deployed" or item["ancestors"]
             or item["main_tip"] != item["commit"] or start > deployed):
         raise ValueError("Expected an exact completed deployment.")
-    return _apply(db, config, item, deployed, before=start)
+    # Ledger timestamps have whole-second precision. An event in the same
+    # second cannot prove it preceded the start of preparation.
+    return _apply(db, config, item, deployed, before=start.replace(microsecond=0))
 
 
 def apply(db, config, item):

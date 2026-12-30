@@ -141,21 +141,6 @@ only the completion receipt is missing, the controller verifies the selected
 release, owner and board health before recording completion. Missing proof
 blocks recovery. Do not start a second sender or repeat migration manually.
 
-## Work outside the plan
-
-| Source | Where it belongs |
-| --- | --- |
-| Signed manual ticks, GitHub callbacks and browser push | Request handlers or post-commit delivery. These depend on the caller or committed event. |
-| PostgreSQL startup retry, trace cleanup, sampling deadlines and local session watchers | The process holding the connection, trace, sample or session. |
-| Deployment checks and selection (Pi three-minute timer), slot restore at boot | An independent operator with release authority. It must recover a broken server or watcher before either can run. |
-| Hourly Project T CI check, extension ticks and snapshot imports | Separate operator actions with their own provider grants, cursors or input. Do not give board workers these operator credentials. |
-| SSD logging | System service with host privileges. |
-
-The Pi inventory also includes two web slots, notifications, a recurring
-timer at second 15 and a deferral timer at seconds 00 and 30. The latter
-two are legacy alternatives to scheduling here. Running this command does
-not reconfigure the Pi.
-
 ## Observe completed deployments
 
 This option is off by default. It applies only to an elected serving process
@@ -174,7 +159,22 @@ The server checks both against its running release, completed scheduling
 pass and fresh delivery status for every enrolled recipient. It retries
 incomplete evidence independently of startup. Only a reviewed deployed
 wait for that exact commit and registration generation can resume.
-Both the registration and wait must predate preparation. Verify one Ready
+Both the registration and wait must predate the second preparation began. Verify one Ready
 event and one accepted delivery on the waiting ticket. An owner restart
 can replay the evidence without delivering twice. No PR or ancestor
 matching, passive links or notification-only watches participate.
+
+## Work outside the plan
+
+| Source | Where it belongs |
+| --- | --- |
+| Signed manual ticks, GitHub callbacks and browser push | Request handlers or post-commit delivery. These depend on the caller or committed event. |
+| PostgreSQL startup retry, trace cleanup, sampling deadlines and local session watchers | The process holding the connection, trace, sample or session. |
+| Deployment checks and selection (Pi three-minute timer), slot restore at boot | An independent operator with release authority. It must recover a broken server or watcher before either can run. |
+| Hourly Project T CI check, extension ticks and snapshot imports | Separate operator actions with their own provider grants, cursors or input. Do not give board workers these operator credentials. |
+| SSD logging | System service with host privileges. |
+
+The Pi inventory also includes two web slots, notifications, a recurring
+timer at second 15 and a deferral timer at seconds 00 and 30. The latter
+two are legacy alternatives to scheduling here. Running this command does
+not reconfigure the Pi.

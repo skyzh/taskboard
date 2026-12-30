@@ -194,6 +194,14 @@ class CompletedReleaseSelectionTest(release.ReleaseFixture):
         self.reviewed_wait(delay=6)
         self.ignored()
 
+    def test_wait_in_the_preparation_second_cannot_prove_order(self):
+        self.reviewed_wait(delay=5)
+        with write(self.db):
+            result = effects.apply_completed(self.db, release.CONFIG, self.observe("deployed"),
+                                             started_at=self.observe(offset=5.5)["observed_at"])
+        self.assertEqual(result, release.NONE)
+        self.assertEqual(self.logs(), [])
+
     def test_verified_pull_merge_is_not_an_exact_commit_wait(self):
         self.reviewed_wait(4)
         self.capture()
