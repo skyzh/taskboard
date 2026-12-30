@@ -1,3 +1,4 @@
+import { installQuestionTiming } from './questionTiming.js'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import BoardRouter from './BoardRouter.jsx'
@@ -9,6 +10,7 @@ import './night.css'
 const base = document.querySelector('base')
 base.href = new URL(document.baseURI).pathname
 
+installQuestionTiming()
 createRoot(document.getElementById('root')).render(
   <ReportTimeProvider><BoardRouter /></ReportTimeProvider>,
 )
