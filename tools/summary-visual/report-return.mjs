@@ -46,8 +46,11 @@ export async function checkReportReturn(page, base) {
     for (const scenario of ['activity', 'ticket', 'sorted', 'filtered', 'removed', 'empty', 'denied']) {
       returning = null
       await page.goto(base + '?scenario=' + scenario + '#reports?project=T&view=all')
-      await row.or(more).first().waitFor()
-      if (await more.isVisible()) await more.click()
+      await more.waitFor()
+      assert.equal(await page.locator('.report-owner').count(), 20)
+      await more.press('Enter')
+      await row.waitFor()
+      assert.equal(await page.locator('.report-owner').count(), 40)
       if (scenario === 'sorted') {
         await sort.click()
         await page.getByRole('button', { name: 'Human then agent', exact: true }).click()
