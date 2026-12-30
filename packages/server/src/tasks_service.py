@@ -7139,7 +7139,7 @@ def create_app(
 
         def render(projection):
             # A completion between pages must not disappear from both open work and history.
-            with tasks_storage.read(db()) as connection:
+            with tasks_storage.read_with_schema_cache(db()) as connection:
                 project = project_scope(request.args)
                 board = query(connection)
                 items = []
