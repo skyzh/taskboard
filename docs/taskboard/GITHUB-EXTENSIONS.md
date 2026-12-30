@@ -67,7 +67,13 @@ full activity cursor, acknowledge a webhook or certify CI health. A confirmed
 merge uses the existing delivery key and notification preferences.
 
 Monitor the scheduled JSON report's `merge_coverage` even on successful
-passes. It counts unresolved links, never-checked links and links stale for
+passes. It covers linked PRs with automatic merge recording or CI job tracking.
+CI-only projects rely on saved status for manual merge confirmation when
+interactive fetching is disabled. When the routine batch is full, its last
+slot can refresh a previously checked CI-only PR stale for at least one hour.
+Priority waits, webhook batches and merge catch-up passes keep their order.
+This does not raise the read budget or enable automatic merge events.
+The report counts unresolved links, never-checked links and links stale for
 at least one hour. `oldest_seconds` measures time since the last successful
 check or the first recorded link. `unknown_age` counts missing timestamps.
 When coverage is available, `merge_discovery_warning` is `stale` if any

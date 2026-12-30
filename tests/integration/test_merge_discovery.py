@@ -33,7 +33,7 @@ class MergeDiscoveryTest(fixtures.BackendTestCase):
         self.author, _ = self.board.login(app, "Avery")
         self.reads = []
 
-    def scheduled(self, remaining=8, status=200, merged=False):
+    def scheduled(self, remaining=8, status=200, merged=False, config=CONFIG):
         def transport(request):
             url = urlsplit(request.full_url)
             self.reads.append(url.path)
@@ -61,7 +61,7 @@ class MergeDiscoveryTest(fixtures.BackendTestCase):
             return 200, headers, []
 
         budget = partial(ScheduledReadBudget, transport=transport, clock=lambda: 1000)
-        env = {"TASKS_PROJECT_EXTENSIONS": CONFIG}
+        env = {"TASKS_PROJECT_EXTENSIONS": config}
         if self.board.postgres_dsn:
             args = ["--postgres"]
             env["TASKS_POSTGRES_DSN"] = self.board.postgres_dsn
@@ -128,6 +128,43 @@ class MergeDiscoveryTest(fixtures.BackendTestCase):
         with closing(self.board.connect()) as db:
             for table in ("extension_deliveries", "extension_notifications"):
                 self.assertEqual(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
+
+    def test_ci_only_stale_confirmation_warns_without_recording_or_extra_reads(self):
+        config = json.dumps({"T": {"github-events": {
+            "repository": "example/board", "merge": False, "ci_jobs": {},
+        }}})
+        app = self.board.app(portal_reader=True, project_extensions=ext.configuration(config))
+        self.author, owner = self.board.login(app, "Avery")
+        ticket = self.link(1)
+        for number in range(2, 14):
+            self.link(number)
+        with closing(self.board.connect()) as db, write(db):
+            for source in range(3, 13):
+                ext.save_status(db, source, "closed", "2030-01-01T06:00:00Z")
+            ext.save_status(db, 1, "open", "2030-01-01T08:00:00Z")
+            ext.save_status(db, 2, "open", "2030-01-01T09:00:00Z")
+        payload = {"id": ticket, "merge_url": "https://github.com/example/board/pull/1", "merge_commit": "b" * 40}
+        self.board.action(self.author, "fetch-github", payload, status=424)
+        code, report = self.scheduled(remaining=100, merged=True, config=config)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["merge_discovery_warning"], "stale")
+        self.assertEqual(report["merge_coverage"]["stale"], 1)
+        self.assertIn("/repos/example/board/pulls/13", self.reads)
+        self.assertIn("/repos/example/board/pulls/3", self.reads)
+        self.assertIn("/repos/example/board/pulls/1", self.reads)
+        self.assertEqual(len(self.reads), 21)
+        self.reads.clear()
+        code, report = self.scheduled(remaining=100, merged=True, config=config)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["merge_coverage"]["unresolved"], 0)
+        self.assertIsNone(report["merge_discovery_warning"])
+        with closing(self.board.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM extension_deliveries").fetchone()[0], 0)
+        for _ in range(2):
+            self.board.action(self.author, "fetch-github", payload)
+        items = self.board.action(self.author, "task-activity", query_string={"id": ticket})["items"]
+        self.assertEqual([r["actor"] for r in items if (r.get("context") or {}).get("github_event") == "pull-merged"],
+                         [owner])
 
     def test_observed_gap_does_not_warn_about_discovery(self):
         self.link(1)
