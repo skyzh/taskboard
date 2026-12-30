@@ -12,6 +12,7 @@ test('only mounted Question entries begin a session read and only the first cons
     return Response.json({ viewer_revision: String(calls.length) })
   })
   for (const route of ['inbox?type=fyi', 'reports', 'public/knowledge', 'tickets/1?inbox-at=now',
+    'tickets/T-2?decision-request=3&decision-request=4&inbox-at=now',
     'tickets/2?attention-request=1', '/inbox?type=question', 'https://elsewhere.test/tasks/inbox?type=question']) {
     assert.equal(questionSession(new URL(route, base), base), undefined)
   }

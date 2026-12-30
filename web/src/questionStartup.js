@@ -9,9 +9,11 @@ export function questionSession(url, base) {
   const route = url.pathname.slice(base.pathname.length)
   const params = url.searchParams
   const inbox = ['inbox', 'notifications'].includes(route) && params.get('type') === 'question'
+  const decisions = params.getAll('decision-request')
+  const validId = /^[1-9]\d{0,18}$/
   const ticket = /^tickets\/(?:[A-Z][A-Z0-9]{0,7}-)?[1-9]\d{0,18}$/.test(route)
-    && params.has('inbox-at') && ['attention-request', 'decision-request'].some(key =>
-      /^[1-9]\d{0,18}$/.test(params.get(key) || ''))
+    && params.has('inbox-at') && (validId.test(params.get('attention-request') || '')
+      || (decisions.length === 1 && validId.test(decisions[0])))
   if (!inbox && !ticket) return
 
   const controller = new AbortController()
