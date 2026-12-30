@@ -335,3 +335,63 @@ signal.pause()
         with self.assertRaises(ValueError), managed_start.admitted(
                 db, digest(host.target), "sender", f.candidate, host.scope):
             self.fail()
+
+
+class StagedReadTest(unittest.TestCase):
+    def test_signed_read_under_exclusion(self):
+        import shutil
+        from hashlib import sha256
+        import test_tasks_service as fixture
+        from taskboard_server.migrate import application_head
+
+        board = fixture.TasksServiceTest()
+        board.setUp()
+        self.addCleanup(board.doCleanups)
+        board.login(board.app(), "Avery")
+        database = board.database.resolve()
+        before = database.read_bytes()
+        info = database.stat()
+        binding = dict(database=str(database), ledger=[info.st_dev, info.st_ino], schema=application_head())
+        root = Path(__file__).resolve().parents[2]
+        stage = database.parent / "stage"
+        for component in ("client", "server"):
+            rel = Path("packages") / component / "src"
+            shutil.copytree(root / rel, stage / rel, ignore=shutil.ignore_patterns("__pycache__"))
+        (stage / "tools").mkdir()
+        shutil.copyfile(root / "tools/checkout.py", stage / "tools/checkout.py")
+        manifest = "".join(f"{sha256(p.read_bytes()).hexdigest()}  {p.relative_to(stage)}\n"
+                           for p in sorted(stage.rglob("*")) if p.is_file())
+        (stage / "SHA256SUMS").write_text(manifest)
+        stage = stage.rename(stage.with_name(sha256(manifest.encode()).hexdigest()))
+        command = [sys.executable, "-I", "-B", "-c", """
+import json, sys
+from pathlib import Path
+from unittest.mock import patch
+root, stage = map(Path, sys.argv[1:3])
+binding = json.loads(sys.argv[3])
+sys.path[:0] = [str(root / "tools/release"), str(root), str(root / "tests/integration"),
+                str(stage / "packages/server/src"), str(stage / "packages/client/src"), str(root / "packages/cli/src")]
+import test_tasks_service as f
+from staged_read import probe, ReleaseRejected
+import unittest
+case = unittest.TestCase()
+def attempt(*, code="Avery", subject="Avery", target=binding, candidate=stage.name, closed=True):
+    provider = f.FixtureRaft()
+    with patch("raft_auth._send", provider), patch("socket.socket.bind", side_effect=AssertionError), patch("threading.Thread.start", side_effect=AssertionError):
+        return probe(stage, target, closed, candidate=candidate, project="T", public_url=f.ORIGIN + f.BASE,
+                     portal_token=f.PORTAL_FIXTURE, api_origin=f.RAFT_API_ORIGIN, server_id=f.SERVER,
+                     client_id=f.CLIENT, client_secret="fixture", subject=provider.people[subject]["sub"],
+                     issue_code=lambda: code)
+if sys.argv[4] == "interrupt":
+    case.assertIs(attempt(), True)
+    import os
+    os._exit(17)  # Disappear after verification, before acknowledging the host.
+for invalid in [dict(code="Blake"), dict(code="Blake", subject="Blake"), dict(code="unknown"), dict(closed=False), dict(candidate="0"*64),
+                dict(target=dict(binding, ledger=[0, 0])), dict(target=dict(binding, schema="old"))]:
+    case.assertRaises(ReleaseRejected, attempt, **invalid)
+case.assertIs(attempt(), True)
+""", root, stage, json.dumps(binding)]
+        self.assertEqual(subprocess.run([*command, "interrupt"]).returncode, 17)
+        self.assertEqual(before, database.read_bytes())
+        subprocess.run([*command, "retry"], check=True)
+        self.assertEqual(before, database.read_bytes())

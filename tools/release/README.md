@@ -1394,3 +1394,32 @@ Use the routed release commit and timestamps for build identity. A standby
 may have no public identity until its metadata is published. A worker that drifts from
 its independent pin requires reconciliation even when routing succeeded.
 Do not infer restoration or retry from a nonzero exit.
+
+### Signed read while the SQLite writer gate is closed
+
+Use `staged_read.probe` only in the private host's closed branch of
+`signed_read`, after WriterFence has verified the marker and excluded writers.
+Keep open-owner recovery on the running owner's normal signed path.
+
+Run a trusted local wrapper once per attempt with
+`slots.python -I -B /absolute/path/to/private_wrapper.py`. Import
+`staged_read` from the reviewed operator's `tools/release` directory before
+importing any board packages. Pass the verified target directory, target
+binding and literal `True`, with the following keyword arguments.
+
+- Set `candidate` from the marker's manifest digest, independently of the path.
+- Read `public_url`, `portal_token`, `api_origin`, `server_id`, `client_id`
+  and `client_secret` from the authorized local board configuration.
+- Pin `subject` to an approved registered Raft agent and `project` to the
+  intended project. Supply `issue_code` as a local callable that obtains a
+  fresh one-use agent authorization code for the board app. A missing
+  issuer or unapproved identity blocks this check. Never use a sender,
+  browser session or portal identity as the agent.
+
+The probe uses the staged server's in-memory Raft login with live OAuth
+exchange and userinfo, then reads permissions through the mounted WSGI
+application against read-only SQLite. No HTTP listener is started. Keep
+credentials out of arguments, manifests, logs and responses. Discard all
+child output. Return literal True only if the probe returned True and the
+child exited cleanly. Fail closed on timeout, interruption or error. Retry
+in a new process under renewed exclusion with a fresh code.
