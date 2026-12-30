@@ -131,7 +131,7 @@ jobs:
       - name: Verify sandbox mounts and restart with 18 imported sender journals
         run: >-
           TASKS_DISPOSABLE_SYSTEMD=1 PYTHONPATH=tools/release uv run --no-sync python -B
-          tools/test_python.py --backend sqlite --require-no-skips sandbox_owner_ci.SandboxOwner
+          tools/test_python.py --backend sqlite --require-no-skips test_sandbox_owner.SandboxOwner
       - name: Verify synthetic units and queued starts are gone
         if: ${{ always() }}
         run: |
