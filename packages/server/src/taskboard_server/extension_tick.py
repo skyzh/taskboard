@@ -54,6 +54,18 @@ def hourly_configuration():
     return configured
 
 
+def _deferred_status(stage, now, reason, retry_at):
+    """Keep only known budget signals in the private operator snapshot."""
+    status = {"status": "deferred", "at": now, "stage": stage}
+    if reason in ("github_rate_limited", "github_headroom_reserved", "github_headroom_unavailable",
+                  "github_shared_budget_exhausted", "github_shared_budget_unavailable"):
+        status["reason"] = reason
+    # Provider deadlines are Unix seconds, never booleans, strings or milliseconds.
+    if type(retry_at) is int and now < retry_at <= 253402300799:  # through 9999-12-31 UTC
+        status["retry_at"] = retry_at
+    return status
+
+
 class HourlyExtensions:
     """Coalesce missed hours into one refresh under the elected job owner."""
 
@@ -91,8 +103,13 @@ class HourlyExtensions:
             if report["errors"]:
                 return {"status": "failed", "at": now, "stage": "refresh", **self.discovery}
             ci = report.get("main_ci")
-            if report.get("deferred") or (isinstance(ci, dict) and ci.get("deferred")):
-                return {"status": "deferred", "at": now, **self.discovery}
+            deferred = report.get("deferred")
+            if deferred:
+                details = deferred if isinstance(deferred, dict) else {}
+                return {**_deferred_status("refresh", now, details.get("reason"), details.get("retry_at")),
+                        **self.discovery}
+            if isinstance(ci, dict) and ci.get("deferred"):
+                return {**_deferred_status("intake", now, ci["deferred"], ci.get("retry_at")), **self.discovery}
             self.stage = "checkpoint"
             with write(db):
                 db.execute("""INSERT INTO board_settings (key, value) VALUES (?, ?)
