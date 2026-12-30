@@ -68,7 +68,6 @@ def child(launcher, assignment, state, database, generation, role, entry, *args)
         return managed_start.start(database, generation, role, entry, *args)
 
 
-@unittest.skipUnless(os.environ.get("TASKS_DISPOSABLE_SYSTEMD") == "1", "Disposable CI manager required")
 class SandboxOwner(unittest.TestCase):
     def enroll(self, fixture, server, state):
         import tasks_profiles
@@ -106,7 +105,7 @@ class SandboxOwner(unittest.TestCase):
         return rows
 
     def test_managed_start_and_imported_delivery(self):
-        if os.getuid() == 0:
+        if os.environ.get("TASKS_DISPOSABLE_SYSTEMD") != "1" or os.getuid() == 0:
             self.fail("Requires the disposable unprivileged CI user manager")
         import tasks_storage
         import test_fixture_generation as fixtures
