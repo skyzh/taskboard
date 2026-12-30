@@ -12,11 +12,14 @@ from tasks_github_budget import ScheduledReadBudget
 import tasks_service
 from tasks_storage import ScheduleBoard, worker_runtime, write
 import test_tasks_service as service
-from taskboard_server import extension_tick, main_ci as watcher, main_ci_extension as job
+from taskboard_server import extension_tick, main_ci as watcher, main_ci_extension as job, managed_ready_service
 
 
 BOARD = "https://fixture.invalid/tasks"
 ACTOR = "watcher:T:github-events"
+
+
+HEALTHY = {"merge_discovery_warning": None, "merge_coverage": {"stale": 0, "unknown_age": 0}}
 
 
 class IntakeTest(unittest.TestCase):
@@ -171,13 +174,13 @@ class IntakeTest(unittest.TestCase):
         os.environ["TASKS_PROJECT_EXTENSIONS"] = serving
         os.environ.pop("TASKS_HOURLY_T_CI_JOBS", None)
 
-        def failure(stage):
+        def failure(stage, **discovery):
             worker = extension_tick.HourlyExtensions(self.hourly_runtime, lambda: self.now)
             worker.run(Mock(is_set=Mock(side_effect=[False, True])))
-            self.assertEqual(worker.status, {"status": "failed", "at": self.now, "stage": stage})
+            self.assertEqual(worker.status, {"status": "failed", "at": self.now, "stage": stage, **discovery})
             self.assertEqual(json.loads(self.cursor.read_text()), self.original)
 
-        failure("intake")
+        failure("intake", **HEALTHY)
         os.environ["TASKS_HOURLY_T_CI_JOBS"] = '{"notify_dri":true}'
         with patch.object(extension_tick, "refresh", side_effect=ValueError("private payload")):
             failure("refresh")
@@ -200,14 +203,43 @@ class IntakeTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             extension_tick.hourly_configuration()
 
+    def test_operator_snapshot_limits_merge_discovery_to_current_counts(self):
+        self.hourly()
+        del os.environ["TASKS_MAIN_CI_STATE"]
+        worker = extension_tick.HourlyExtensions(self.hourly_runtime, lambda: self.now)
+        path = self.board.scratch / "operator.json"
+        for counts, warning in [((2, 1), "stale"), ((0, 1), "unknown_age"), ((0, 0), None), (None, None)]:
+            with self.subTest(counts=counts):
+                report = {"errors": [], "merge_audit": {"private": "payload"}}
+                expected = {"status": "completed", "at": self.now}
+                if counts is not None:
+                    coverage = {"stale": counts[0], "unknown_age": counts[1]}
+                    report["merge_coverage"] = {**coverage, "private": "payload"}
+                    expected.update(merge_coverage=coverage, merge_discovery_warning=warning)
+                self.refresh.return_value = report
+                worker.run(Mock(is_set=Mock(side_effect=[False, True])))
+                snapshots = []
+
+                def capture(delay):
+                    snapshots.append(json.loads(path.read_text())["extensions"])
+                    return True
+
+                with patch.object(worker, "run"):
+                    managed_ready_service.serve(path, self.board.scratch, None, None, None, [],
+                                                Mock(wait=capture), None, extensions=worker, planned=True)
+                self.assertEqual(snapshots, [expected])
+                self.now += 3600
+        self.assertEqual(self.refresh.call_count, 4)
+        self.assertEqual(self.calls, [])
+
     def test_hourly_refresh_then_catch_up_once_after_restart(self):
         tick = self.hourly()
-        self.assertEqual(tick(), {"status": "completed", "at": 10000})
+        self.assertEqual(tick(), {"status": "completed", "at": 10000, **HEALTHY})
         self.assertEqual(self.refresh.call_args.kwargs["require_reads"], self.budgets[0].require)
         self.assertEqual(self.calls.count("/rate_limit"), 1)
         self.assertEqual(json.loads(self.cursor.read_text())["pending"], [42])
         self.now += 100
-        self.assertEqual(tick()["at"], 10000)
+        self.assertEqual(tick(), {"status": "completed", "at": 10000})
         self.assertEqual(len(self.budgets), 1)
         self.attempt = 2
         self.now += 5 * 3600
@@ -225,10 +257,12 @@ class IntakeTest(unittest.TestCase):
         tick = self.hourly()
         report = self.refresh.return_value
         report["errors"] = ["upstream"]
-        self.assertEqual(tick(), {"status": "failed", "at": self.now, "stage": "refresh"})
+        self.assertEqual(tick(), {"status": "failed", "at": self.now, "stage": "refresh", **HEALTHY})
         report["errors"] = []
         report["deferred"] = {"reason": "github_rate_limited"}
-        self.assertEqual(tick()["status"], "deferred")
+        report["merge_coverage"]["stale"] = 1
+        self.assertEqual(tick(), {"status": "deferred", "at": self.now, "merge_discovery_warning": "stale",
+                                  "merge_coverage": {"stale": 1, "unknown_age": 0}})
         del report["deferred"]
         self.assertEqual(self.calls, [])
         with patch.object(self, "transport", return_value=(429, {"Retry-After": "60"}, {})):
@@ -253,7 +287,7 @@ class IntakeTest(unittest.TestCase):
         release = self.board.scratch / "running"
         release.mkdir()
         with patch.object(extension_tick, "CHECKOUT", release):
-            self.assertEqual(tick(), {"status": "failed", "at": self.now, "stage": "refresh"})
+            self.assertEqual(tick(), {"status": "failed", "at": self.now, "stage": "refresh", **HEALTHY})
             self.assertEqual(self.calls, [])
             self.assertEqual(json.loads(self.cursor.read_text()), self.original)
             (release / "SHA256SUMS").write_bytes(b"fixture")
