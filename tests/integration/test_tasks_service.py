@@ -20674,6 +20674,16 @@ class TasksServiceTest(BackendTestCase):
                 self.assertEqual(children["measured"], 0 if project else 1)
                 self.assertEqual(children["unmeasured"], 3 if client is avery else 2)
 
+    def test_stats_peak_counts_distinct_identities_at_half_open_boundaries(self):
+        from tasks_stats import bucket_peaks
+
+        # Two overlapping runs for A, then B hands off to C on an edge.
+        spans = [("A", 5, 32), ("A", 15, 22), ("B", 12, 20), ("C", 20, 26),
+                 ("D", 32, 38), ("E", 50, 70), ("F", 60, 70), ("G", 0, 10)]
+        self.assertEqual(bucket_peaks(reversed(spans), 10, 10, 5), [2, 2, 1, 0, 1])
+        self.assertEqual(bucket_peaks([("A", 0, 31)], 10, 10, 4), [1, 1, 1, 0])
+        self.assertEqual(bucket_peaks([], 10, 10, 3), [0, 0, 0])
+
     def test_stats_subagent_peak_and_overlap_use_signed_run_and_presence_evidence(self):
         subject = self.provider.people["Avery"]["sub"]
         app = self.app(portal_reader=True, project_roster={subject: "Avery"}, runtime_pilot=("T", subject))
@@ -20709,6 +20719,9 @@ class TasksServiceTest(BackendTestCase):
             stats_clock.now.return_value = now
             result = self.call(viewer, path).json
             public = self.call(app.test_client(), path).json
+        # Two concurrent runs by one worker count once in the five-minute bucket.
+        self.assertEqual([row["workers"] for row in result["buckets"]], [0] * 10 + [1, 0])
+        self.assertEqual(public["buckets"], result["buckets"])
         self.assertEqual(result["subagent_parallelism"], [{"id": actor, "name": "Avery", "launches": 3, "peak": 2,
                          "unmeasured": 1, "overlap_seconds": 60, "presence_covered_seconds": 60,
                          "measured_seconds": 120}])
