@@ -816,7 +816,8 @@ def create_app(
         if request.method == "GET" and response.status_code == 200:
             endpoint = request.endpoint
             if (
-                endpoint in {"task", "raft_action_task", "raft_action_reports-summary"}
+                endpoint in {"task", "raft_action_task", "raft_action_reports-summary", "notification_inbox"}
+                or (endpoint == "attention_notifications" and g.get("visible_request_detail"))
                 or (endpoint == "report_overview" and request.args.get("summary") == "true")
             ):
                 response.headers.add("Server-Timing", f"app;dur={elapsed_ms}")
@@ -8737,12 +8738,15 @@ def create_app(
         state = request.args.get("state", "open")
         if state not in ("open", "deferred", "handled"):
             raise RequestError("Choose open, deferred, or handled requests.")
-        return query().attention(
+        result = query().attention(
             actor["ledger_key"], state=state if request_id is None else None,
             today=pacific_day(ledger.timestamp()), task_id=task_id, request_id=request_id,
             project=project_scope(request.args, use_default=task_id is None),
             **page_args(request.args),
         )
+        # An inaccessible detail also returns 200, with an empty page.
+        g.visible_request_detail = request_id is not None and bool(result["items"])
+        return result
 
     def own_task_reminders(owner, data):
         return query().tasks(

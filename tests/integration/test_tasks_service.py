@@ -14270,8 +14270,10 @@ class TasksServiceTest(BackendTestCase):
         params = {"task_id": "T-1", "request_id": original, "scope": "all"}
         self.call(app.test_client(), route, query_string=params, status=401)
         self.call(sam, route, query_string={"request_id": original}, status=400)
-        self.assertEqual(self.call(quinn, route, query_string=params).json["items"], [])
-        self.assertEqual(self.call(sam, route, query_string={**params, "task_id": "T-2"}).json["items"], [])
+        for client, args in ((quinn, params), (sam, {**params, "task_id": "T-2"})):
+            hidden = self.call(client, route, query_string=args)
+            self.assertEqual(hidden.json["items"], [])
+            self.assertNotIn("Server-Timing", hidden.headers)
         ticket = self.call(sam, "/api/v1/tasks/1").json["task"]
         rows = self.call(sam, route, query_string=params).json["items"]
         self.assertEqual([(row["id"], row["reason"], row["handled_at"]) for row in rows],
@@ -18362,11 +18364,21 @@ class TasksServiceTest(BackendTestCase):
         clock.assert_not_called()
 
     def test_read_server_timing_matches_the_existing_application_timer(self):
-        self.seed_ticket("Measure a fixture ticket", dri="Avery", step="Read the response.")
         app = self.app(portal_reader=True)
         signed, _ = self.login(app, "Avery")
+        self.action(signed, "create-task", {"title": "Measure a fixture ticket", "step": "Read the response."})
+        recipient, recipient_id = self.login(app, "Sam")
+        question = self.action(signed, "raise-attention", {
+            "intent": "ask", "id": "T-1", "recipient": recipient_id, "reason": "Choose the next step.",
+            "options": '["Read", "Discuss"]', "url": "https://example.test/review",
+        })
+        inbox = "/api/v1/notifications/inbox"
+        requests = "/api/v1/notifications/requests"
+        detail = f"{requests}?task_id=T-1&request_id={question['id']}"
         public = app.test_client()
         paths = (
+            (recipient, f"{inbox}?view=unified&type=question"),
+            (recipient, detail),
             (signed, "/api/v1/tasks/T-1"),
             (signed, "/api/v1/reports?project=T&summary=true"),
             (signed, "/api/v1/raft/task?id=T-1"),
@@ -18396,6 +18408,20 @@ class TasksServiceTest(BackendTestCase):
                 self.assertEqual(fast.headers["Cache-Control"], "no-store")
 
         for path, method, status in (
+            (requests, "GET", 200),
+            (f"{requests}?task_id=T-1", "GET", 200),
+            (f"{requests}?request_id=1", "GET", 400),
+            (f"{inbox}?view=unified&type=invalid", "GET", 400),
+            (inbox, "HEAD", 200),
+            (detail, "HEAD", 200),
+        ):
+            with self.subTest(path=path, method=method):
+                result = self.call(recipient, path, method=method, status=status)
+                self.assertNotIn("Server-Timing", result.headers)
+
+        for path, method, status in (
+            (inbox, "GET", 401),
+            (detail, "GET", 401),
             ("/healthz", "GET", 200),
             ("/api/v1/reports?project=T", "GET", 200),
             ("/api/v1/reports?summary=true&view=invalid", "GET", 400),
