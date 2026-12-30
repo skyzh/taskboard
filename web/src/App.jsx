@@ -89,15 +89,25 @@ function fragmentId(fragment, pattern) {
   return Number.isSafeInteger(id) ? id : null
 }
 
+const teamTicketSelector = '.task-row-heading a[data-ticket-fragment]'
 const scheduleAnchor = /^schedule-(R-[1-9]\d{0,18})$/
 const revealCancelKeys = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ', 'Tab'])
 
-function anchorFits(target) {
+function loadingBefore(target, loadingSections) {
+  const section = target.closest('section[aria-labelledby]')
+  return loadingSections.some(loading =>
+    section?.contains(loading) || (loading.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING))
+}
+
+function canScrollBy(distance) {
   const root = document.scrollingElement
+  return distance <= root.scrollHeight - root.clientHeight - root.scrollTop + 1
+}
+
+function anchorFits(target) {
   const padding = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0
   const margin = parseFloat(getComputedStyle(target).scrollMarginTop) || 0
-  const distance = target.getBoundingClientRect().top - padding - margin
-  return distance <= root.scrollHeight - root.clientHeight - root.scrollTop + 1
+  return canScrollBy(target.getBoundingClientRect().top - padding - margin)
 }
 
 function useFragment(preview) {
@@ -109,17 +119,21 @@ function useFragment(preview) {
   const navigationKey = board?.location.key
   const reportTab = board?.location.state?.reportTab
   const reportReturn = useRef(null)
+  const onTeam = board?.route === 'team-overview'
   useEffect(() => {
-    if (!navigationKey || !/^reports(?:-all)?(?:\?|$)/.test(fragment)) return
+    if (!navigationKey || (!onTeam && !/^reports(?:-all)?(?:\?|$)/.test(fragment))) return
     function remember(event) {
-      const link = event.target.closest(reportTicketSelector)
+      const link = event.target.closest(onTeam ? `section.feed-section ${teamTicketSelector}` : reportTicketSelector)
       if (link && !event.detail && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
-        reportReturn.current = { navigationKey, href: link.href, row: reportTicketRow(link) }
+        reportReturn.current = onTeam
+          ? { navigationKey, href: link.href, section: link.closest('section').getAttribute('aria-labelledby'),
+              top: link.getBoundingClientRect().top }
+          : { navigationKey, href: link.href, row: reportTicketRow(link) }
       } else reportReturn.current = null
     }
     document.addEventListener('click', remember, true)
     return () => document.removeEventListener('click', remember, true)
-  }, [fragment, navigationKey])
+  }, [fragment, navigationKey, onTeam])
   const previousFragment = useRef(fragment)
   useEffect(() => {
     const previous = previousFragment.current
@@ -152,11 +166,30 @@ function useFragment(preview) {
       && (base === 'team-overview' || teamOverviewAnchor(base)))
     const id = (teamOverview && teamOverviewAnchor(targetId)) || targetId
     const alignReport = reportTab && !explicitAnchor && id === 'reports'
-    const restore = !explicitAnchor && previous.startsWith('task-') && reportReturn.current?.navigationKey === navigationKey
+    const restore = (onTeam || !explicitAnchor) && previous.startsWith('task-') && reportReturn.current?.navigationKey === navigationKey
       ? reportReturn.current : null
     const waitForSections = restore || alignReport || (section && params.has('dri')) || teamOverviewAnchor(id)
 
     function revealAnchor() {
+      if (restore?.section) {
+        // Back to a fragment can give the section heading native focus before rows arrive.
+        const active = document.activeElement
+        if (active !== document.body && !(teamOverviewAnchor(explicitAnchor) && active?.id === explicitAnchor)) return true
+        const section = document.getElementById(restore.section)?.closest('section')
+        if (!section) return false
+        const loadingSections = [...document.querySelectorAll('main [data-section-loading]')]
+        if (loadingBefore(section, loadingSections)) return false
+        const link = [...section.querySelectorAll(teamTicketSelector)]
+          .find(item => item.href === restore.href && item.getClientRects().length)
+        if (link) {
+          const distance = link.getBoundingClientRect().top - restore.top
+          // Later sections can still extend the available scroll range.
+          if (loadingSections.length && !canScrollBy(distance)) return false
+          link.focus({ preventScroll: true })
+          window.scrollBy(0, distance)
+        }
+        return true
+      }
       if (restore) {
         if (document.querySelector('.reports-summary [data-section-loading]')) return false
         const link = findReportTicket(document, restore)
@@ -176,11 +209,8 @@ function useFragment(preview) {
       const graphTitle = id === 'record-graph' && target.closest('.record-detail-frame')?.querySelector('.record-ticket-title')
       const scrollTarget = welcome || pageControls || graphTitle || target
       if (waitForSections) {
-        const targetSection = target.closest('section[aria-labelledby]')
         const loadingSections = [...document.querySelectorAll('main [data-section-loading]')]
-        const pending = loadingSections.some(loading =>
-          targetSection?.contains(loading) || (loading.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING))
-        if (pending) return false
+        if (loadingBefore(target, loadingSections)) return false
         // An empty target can be too close to the initial bottom of the page to align.
         if (loadingSections.length && !anchorFits(scrollTarget)) return false
       }
@@ -227,7 +257,7 @@ function useFragment(preview) {
       check()
     }
     return stop
-  }, [fragment, reveal, rawFragment, explicitAnchor, navigationKey, reportTab])
+  }, [fragment, reveal, rawFragment, explicitAnchor, navigationKey, reportTab, onTeam])
   return [fragment, rawFragment]
 }
 
