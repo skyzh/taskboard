@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 
-export async function checkReportReturn(page, board) {
+export async function checkReportReturn(page, base) {
   const reports = url => url.pathname === '/tasks/api/v1/reports'
   const items = Array.from({ length: 40 }, (_, i) => ({
     owner: 'Agent' + (i + 1),
@@ -36,13 +36,16 @@ export async function checkReportReturn(page, board) {
   await page.route(detail, respondDetail)
   await page.route(reports, respond)
   try {
-    const url = board + '/reports?project=T&view=all'
+    await page.route(url => url.pathname.endsWith('/api/v1/session'), route =>
+      route.fulfill({ json: { actor: { kind: 'human', id: 'sam', name: 'Sam' } } }))
+    await page.route(url => url.pathname.endsWith('/notifications/needs-you'), route =>
+      route.fulfill({ json: { items: [], next_cursor: null } }))
     const row = page.locator('[data-report-row="owner:Agent40"]')
     const sort = page.locator('.report-sort > button')
     const more = page.getByRole('button', { name: 'Load more assignees' })
     for (const scenario of ['activity', 'ticket', 'sorted', 'filtered', 'removed', 'empty', 'denied']) {
       returning = null
-      await page.goto(url)
+      await page.goto(base + '?scenario=' + scenario + '#reports?project=T&view=all')
       await row.or(more).first().waitFor()
       if (await more.isVisible()) await more.click()
       if (scenario === 'sorted') {
@@ -53,6 +56,7 @@ export async function checkReportReturn(page, board) {
         await page.locator('.agent-filter > button').click()
         await page.getByRole('button', { name: 'Agent40', exact: true }).click()
       }
+      const url = page.url()
       const source = row.locator(scenario === 'ticket' ? 'a[data-ticket-fragment]' : 'a[aria-label^="Last activity,"]')
       await source.press('Enter')
       await page.locator(scenario === 'ticket' ? '.record-ticket-title' : '#event-40-log').waitFor()

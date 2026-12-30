@@ -1,6 +1,5 @@
 import { checkReportRoster } from './report_roster.mjs'
 import { checkInlineGraph } from './inline_graph.mjs'
-import { checkReportReturn } from './report_return.mjs'
 import { checkTeamReturn } from './team_return.mjs'
 import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
@@ -156,7 +155,6 @@ try {
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: 850 })
     await checkTeamReturn(page, board)
-    await checkReportReturn(page, board)
   }
   console.log('PostgreSQL OIDC browser passed mounted sign-in, project return, human-only session, Resources return focus, signed Human attention, inline graph loading and fallback, Team roster controls and Team ticket return.')
 } finally {
