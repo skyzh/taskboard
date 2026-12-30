@@ -13589,6 +13589,46 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(sent_page["ask_count"], 2)
         self.assertNotIn("ask_warning", sent_page)
 
+    def test_before_asking_on_resumed_work(self):
+        app = self.app(portal_reader=True)
+        agent, owner = self.login(app, "Avery")
+        human, _ = self.login(app, "Sam")
+        self.cli("register-project", "T", "Team", "--dri", owner)
+        self.cli("register-project", "OPS", "Operations", "--dri", owner)
+        for title in ("Standing approvals", "Trial releases", "Former rule"):
+            self.action(agent, "create-knowledge", {"project": "T", "title": title, "brief": "Fixture guidance."})
+        self.action(agent, "knowledge-archive", {"id": "T-3", "archived": True, "expected_revision": 0})
+        self.action(agent, "set-agent-prompt", {
+            "project": "OPS", "prompt": "ready-pickup", "guidance": "Check T-1 and T-3.",
+        })
+        for project, key, brief, expected in (
+            ("OPS", "OPS-1", "See T-2 and T-1.", ["T-1", "T-2"]),
+            ("T", "T-5", "Check the unrelated export.", []),
+        ):
+            self.action(agent, "create-task", {"project": project, "title": "Verify operation",
+                                                "step": "Inspect failure.", "brief": brief})
+            self.action(agent, "advance-task", {"id": key, "transition": "start", "note": "Verify again."})
+            params = {"id": key, "include_answered": "true"}
+            result = self.action(agent, "my-sent-requests", query_string=params)
+            self.assertEqual((result["ask_count"], result["items"]), (0, []))
+            context = result["before_asking"]
+            self.assertEqual(context["ticket"], key)
+            self.assertEqual([item["key"] for item in context["knowledge"]], expected)
+            self.assertIn("safe alternative", context["guidance"])
+            self.assertNotIn("before_asking", self.call(human, f"/api/v1/tasks/{key}/sent-requests").json)
+            self.assertNotIn("before_asking", self.action(agent, "my-sent-requests",
+                                                         query_string={**params, "before": "1"}))
+
+        status, output, _ = self.shared_cli(agent, "sent-requests", "OPS-1", "--include-answered")
+        self.assertEqual(status, 0)
+        self.assertEqual([item["key"] for item in json.loads(output)["before_asking"]["knowledge"]], ["T-1", "T-2"])
+        reader, _ = self.login(app, "Blake")
+        with closing(self.connect()) as db, write(db):
+            mark_private(db, "T", [owner])
+        restricted = self.action(reader, "my-sent-requests", query_string={"id": "OPS-1"})
+        self.assertEqual(restricted["before_asking"]["knowledge"], [])
+        self.assertNotIn("Standing approvals", json.dumps(restricted))
+
     def test_sent_ask_count_is_scoped_to_saved_requests_and_warns_at_three(self):
         self.replay_sent_ask_count(self.app(portal_reader=True))
 

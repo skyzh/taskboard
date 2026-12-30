@@ -917,7 +917,7 @@ _ACTIONS = {
     "acknowledge-sent-response": _Action("POST", "Privately acknowledge a response without changing its ticket.", {
         **_TASK, "response_ref": "Exact ask or decision response_ref from my-sent-requests.",
     }),
-    "my-sent-requests": _Action("GET", "Read your sent attention requests on one ticket.", _TASK, {
+    "my-sent-requests": _Action("GET", "Read sent requests and first-page before_asking guidance before drafting a Question or Decision.", _TASK, {
         **_PAGINATION, "include_answered": "Include answered Questions and Decisions you sent when true.",
         "include_fyi_history": "Include acknowledged and canceled FYIs you sent when true.",
     }),
