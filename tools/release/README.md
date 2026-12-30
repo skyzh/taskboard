@@ -811,9 +811,10 @@ are missing is reported as deferred. The watcher continues with later runs.
 
 ### Optional protected-main intake in the extension job
 
-The ordinary scheduler stays unchanged. The operator wrapper
-`tools/release/main_ci_extension.py` runs the same extension tick and shares
-its GitHub read budget. Without `TASKS_MAIN_CI_STATE` it performs no main CI
+Use the [hourly server job](../../docs/taskboard/JOB-PLACEMENT.md#hourly-project-refresh-and-protected-main-intake)
+for a shared board. Retire the standalone timer before handoff. The legacy
+`tools/release/main_ci_extension.py` wrapper refuses a configured job plan.
+The server runs project refresh and intake with one public GitHub budget. Without `TASKS_MAIN_CI_STATE` it performs no main CI
 intake. Only use a private directory with the transferred `main-ci.json` and
 an operator-approved `grant.json` containing exactly these fields.
 
@@ -827,18 +828,12 @@ the owner's profile and the watcher's project access. Removing the grant
 stops intake, including writes that have yet to pass their transaction check.
 The server uses its local ledger identity. It has no personal Raft session.
 
-Require separate operator review before switching. The wrapper supplies its
-own Context response. Independently verify the deployed revision and board,
-the watcher identity and effective project access, the eligible owner, and the
-repository and workflow grant against the ledger and installed configuration.
-Confirm a scoped Activity read and protected check read. Record UTC and the
-results in a signed operator checkpoint without payloads or credentials.
-Verify the rollback watcher recognizes server receipts. Set a rollback deadline.
-Fence automatic restarts and drain the current writer before transferring
-its last committed cursor. Check the first natural cycle against the prior
-run, pending attempts and existing tickets. For rollback stop and drain the
-server writer first and return the latest cursor to a Mac watcher that
-recognizes the project watcher’s original creation events.
+The server uses the transferred cursor in place. Fence automatic restarts
+and drain the prior service before enabling the server job. Keep the Mac
+watcher off. Check the first natural cycle against the prior run, pending
+attempts and existing tickets. Record the result without payloads or
+credentials. If the job needs to stop, preserve the latest cursor and
+grant for the next server owner.
 
 Review the window before it reaches 750 runs, leaving room below GitHub’s
 1,000-result limit for filtered run queries. Check the count with the Mac’s

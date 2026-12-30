@@ -20,7 +20,7 @@ from taskboard_server.scheduled_work import JobTerm, ScheduledWork, ownership
 
 
 HOSTS = ("server", "watcher")
-JOBS = ("schedule", "delivery", "stats")
+JOBS = ("schedule", "delivery", "stats", "extensions")
 
 
 def _unique(items):
@@ -181,6 +181,11 @@ class Host:
         stats = None
         if "stats" in self.selected:
             stats = partial(sender_stats.run, transfer=self.transfer, runtime=board, serving=self.serving)
+        extensions = None
+        if "extensions" in self.selected:
+            from taskboard_server.extension_tick import HourlyExtensions
+
+            extensions = HourlyExtensions(board, self.clock)
         if self.ready:
             self._start_ready(board, locks)
         directory = os.environ.get("TASKS_COMPLETED_RELEASE")
@@ -196,7 +201,7 @@ class Host:
         self.active.set()
         locks.callback(self.active.clear)
         service.serve(self.status, CHECKOUT or PACKAGE, self.ledger, self.server, self.slug,
-                      self.scopes, stop, self.secret, stats=stats, scheduled_work=schedule,
+                      self.scopes, stop, self.secret, stats=stats, scheduled_work=schedule, extensions=extensions,
                       planned=True, runtime=board, state_factory=self.state_factory,
                       initialize_state=self.initialize_state)
 

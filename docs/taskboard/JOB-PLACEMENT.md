@@ -1,6 +1,6 @@
 # Choose where board jobs run
 
-For a fixed Raft board, enable the scheduler, managed sender and Stats
+For a fixed Raft board, enable the scheduler, managed sender, extensions and Stats
 collector in one server process. SQLite requires this placement. Its jobs
 and HTTP requests share bounded connections. A second planned server
 cannot acquire the same process lock. PostgreSQL also supports a separate
@@ -178,3 +178,25 @@ The Pi inventory also includes two web slots, notifications, a recurring
 timer at second 15 and a deferral timer at seconds 00 and 30. The latter
 two are legacy alternatives to scheduling here. Running this command does
 not reconfigure the Pi.
+
+## Hourly project refresh and protected-main intake
+
+Add `"extensions": "server"` to the existing `jobs` map to run the hourly
+refresh in the elected server process. Keep `TASKS_PROJECT_EXTENSIONS` in
+that process. The job borrows a board connection and shares the ledger's
+GitHub read budget. A Pi deployment rule checks the running release's
+manifest against the active release metadata before CI intake. Each successful tick records its start time in
+`board_settings`. A restart within the hour waits for the remaining time.
+When several hours have passed, one refresh catches up from the saved cursor.
+The private host status reports `extensions.status` and `extensions.at`
+(Unix seconds). A failed or deferred tick leaves the completion time unchanged.
+
+For Project T, stop and fence the prior hourly service and timer before
+enabling the job. Keep the Mac watcher off. Point `TASKS_MAIN_CI_STATE` at
+the original private directory with `main-ci.json` and `grant.json`. Preserve
+the owner, monitoring window, attempts, pending and incomplete runs. Never
+create a new cursor. Without this variable only the project refresh runs.
+After a successful refresh the job polls public GitHub with the remaining
+budget. Rate limits use the existing ledger backoff. A retry reconciles
+the original ticket before recording a new observation. Keep a single
+owner of this directory across restarts and server changes.

@@ -124,13 +124,23 @@ jobs:
         run: >-
           TASKS_DISPOSABLE_SYSTEMD=1 PYTHONPATH=tools/release uv run --no-sync python -B
           tools/test_python.py --backend sqlite --require-no-skips test_operator_boundary.OwnerTransition
+      - name: Compare synthetic unchanged-schema cutover times
+        run: >-
+          TASKS_DISPOSABLE_SYSTEMD=1 PYTHONPATH=tools/release uv run --no-sync python -B
+          tools/test_python.py --backend sqlite --require-no-skips test_cutover_timing
+      - name: Verify sandbox mounts and restart with 18 imported sender journals
+        run: >-
+          TASKS_DISPOSABLE_SYSTEMD=1 PYTHONPATH=tools/release uv run --no-sync python -B
+          tools/test_python.py --backend sqlite --require-no-skips test_sandbox_owner.SandboxOwner
       - name: Verify synthetic units and queued starts are gone
         if: ${{ always() }}
         run: |
-          units=$(systemctl --user --no-pager list-units --all --plain --no-legend 'sre512-*.service')
-          jobs=$(systemctl --user --no-pager list-jobs --no-legend)
-          test -z "$units"
-          [[ "$jobs" != *sre512-* ]]
+          for manager in --user --system; do
+            units=$(systemctl "$manager" --no-pager list-units --all --plain --no-legend 'sre512-*.service')
+            jobs=$(systemctl "$manager" --no-pager list-jobs --no-legend)
+            test -z "$units"
+            [[ "$jobs" != *sre512-* ]]
+          done
           echo "No SRE-512 units or queued starts remain." >> "$GITHUB_STEP_SUMMARY"
 
   retained-operator:

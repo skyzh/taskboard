@@ -107,7 +107,7 @@ class FenceTest(unittest.TestCase):
         else:
             wire_writer_fence(f.layout, f.slots, self.host, "fixture", False)
 
-    def prepare(self, real=False, server=None):
+    def prepare(self, real=False, server=None, *, current=False):
         self.synthetic = not real
         self.install()
         f = self.f
@@ -126,11 +126,12 @@ class FenceTest(unittest.TestCase):
                     raft_config=dict(api_origin="https://api.raft.build", server_id=server, client_id="fixture", client_secret="fixture"))
             else:
                 tasks_service.prepare(self.db, "https://example.test/tasks/", None, initial_project=("T", "Example"))
-            with closing(sqlite3.connect(self.db)) as db, db:
-                db.execute("DROP TABLE requester_reviews")
-                db.execute("DROP INDEX events_summary_owner")
-                db.execute("DROP TABLE ticket_create_receipts")
-                db.execute("UPDATE taskboard_schema_revision SET version_num='0024_request_tags'")
+            if not current:
+                with closing(sqlite3.connect(self.db)) as db, db:
+                    db.execute("DROP TABLE requester_reviews")
+                    db.execute("DROP INDEX events_summary_owner")
+                    db.execute("DROP TABLE ticket_create_receipts")
+                    db.execute("UPDATE taskboard_schema_revision SET version_num='0024_request_tags'")
             root = Path(__file__).resolve().parents[2]
             for rel in ["tools/checkout.py", "tools/migrate_database.py"]:
                 (f.artifact / "tools").mkdir(exist_ok=True)
@@ -172,7 +173,8 @@ else:
             common = dict(database=str(self.db), ledger=managed_start.identity(self.db.stat()),
                           lease=managed_start.identity(self.gate.lock.stat()), scope=plan.file_hash(self.host.scope),
                           launcher=plan.file_hash(Path(managed_start.__file__)))
-            self.host.source = dict(common, epoch="before", schema="0024_request_tags",
+            self.host.source = dict(common, epoch="before",
+                                    schema="0030_legacy_create_receipts" if current else "0024_request_tags",
                                     roles={"4397": str(f.previous), "sender": str(f.previous)})
             self.host.target = dict(common, epoch="after", schema="0030_legacy_create_receipts",
                                     roles={"4398": str(f.candidate), "sender": str(f.candidate)})
@@ -303,6 +305,25 @@ sys.exit(1)"""
         with patch.object(plan, "staged_schema", forbid_repeat):
             self.assertEqual(f.release(smoke=normal_health)["status"], "released")
         self.assertEqual(seen, ["closed", "app-checked", "sender-0030_legacy_create_receipts"])
+
+    def test_same_revision_selection_recovery_keeps_verified_snapshot(self):
+        self.prepare(real=True, current=True)
+        f = self.f
+        with patch.object(plan, "switch_current", side_effect=RuntimeError), self.assertRaises(RuntimeError):
+            f.release()
+        self.assertEqual(f.slots.selected(), fixture.CANDIDATE_PORT)
+        self.blocked()
+        with patch.object(plan, "save_ledger_backup", side_effect=AssertionError):
+            self.assertEqual(f.release()["status"], "released")
+        self.assertEqual(self.gate.read(), {"open": self.host.target})
+
+    def test_same_revision_rejects_ineligible_target_before_selection(self):
+        self.prepare(real=True, current=True)
+        self.host.ready = False
+        with self.assertRaises(RuntimeError):
+            self.f.release()
+        self.assertEqual(self.f.slots.selected(), fixture.PRIOR_PORT)
+        self.blocked()
 
     def test_structured_binding_through_real_upgrade(self):
         self.prepare(real=True)
