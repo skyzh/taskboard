@@ -123,11 +123,36 @@ class BetweenRunsTest(fixtures.BackendTestCase):
             self.action("complete-goal-run", ticket=self.ticket, key=run["key"], note="Checked.")
             self.assertEqual(self.task()["state"], "in_progress")
 
-    def test_legacy_review_and_explore_keep_separate_receipts(self):
+    def setup_legacy_goal(self):
         with patch("tasks_core.timestamp", return_value="2030-04-01T15:00:00Z"):
             self.action("save-goal", kind="standing", summary="Check the sample.")
             self.ticket = self.board.action(self.client, "my-goals")["standing_goal"]["ticket"]
             self.action("set-goal-review-time", id=self.ticket, time="09:00")
+
+    def check_previous_start(self, order):
+        self.setup_legacy_goal()
+        # Already April 2 in UTC, still April 1 in Pacific time.
+        with patch("tasks_core.timestamp", return_value="2030-04-02T06:55:00Z"):
+            self.action("advance-task", id=self.ticket, transition="start", note="Investigate a separate incident.")
+            previous = self.task()
+        with patch("tasks_core.timestamp", return_value="2030-04-02T16:10:00Z"):
+            offers = self.board.action(self.client, "my-goal-occurrences")["items"]
+            keys = {item["kind"]: item["key"] for item in offers}
+            for kind in order:
+                data = dict(id=self.ticket, occurrence_key=keys[kind], note="Checked.")
+                if kind == "review":
+                    data["assessment"] = dict(status="on_track", reason="OK.", next_action="Repeat.")
+                self.action("complete-goal-occurrence", **data)
+                self.assertEqual(self.task()["event_id"], previous["event_id"])
+
+    def test_previous_start_survives_explore_last(self):
+        self.check_previous_start(("review", "explore"))
+
+    def test_previous_start_survives_review_last(self):
+        self.check_previous_start(("explore", "review"))
+
+    def test_legacy_review_and_explore_keep_separate_receipts(self):
+        self.setup_legacy_goal()
         with patch("tasks_core.timestamp", return_value="2030-04-01T16:00:00Z"):
             self.action("advance-task", id=self.ticket, transition="start", note="Check both.")
             offers = self.board.action(self.client, "my-goal-occurrences")["items"]

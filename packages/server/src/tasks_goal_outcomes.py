@@ -912,7 +912,7 @@ def record_assessment(db, goal, assessment, links, request_key, at):
     return goals.present_event_assessment(context, at, event), True
 
 
-def park_between_runs(db, anchor, owner, event, at, *, due_at=None):
+def park_between_runs(db, anchor, owner, event, at, *, due_at):
     """Keep the exact outcome receipt separate from the ticket transition."""
     if (anchor["state"] != "in_progress" or anchor["current_action"] != "start"
             or anchor["dri"] != owner):
@@ -922,7 +922,7 @@ def park_between_runs(db, anchor, owner, event, at, *, due_at=None):
         return
     # A Start before this slot belongs to earlier work unless this same
     # session already settled another run that was due when it started.
-    if due_at and anchor["at"] < due_at and not db.execute("""
+    if anchor["at"] < due_at and not db.execute("""
         SELECT 1 FROM goal_outcome_runs AS run JOIN goal_outcomes AS goal ON goal.goal_id = run.goal_id
         WHERE goal.legacy_task_id = ? AND run.due_at <= ? AND run.completed_event_id > ?
     """, (number, anchor["at"], anchor["event_id"])).fetchone():
