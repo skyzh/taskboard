@@ -152,6 +152,33 @@ export function ProjectDelivery({ row, project, splitRecovery = false }) {
   )
 }
 
+export function RecoveryStatus({ row, project }) {
+  const recovery = row.recovery
+  const episodes = (row.backlog ?? []).filter(item => !project || item.project === project)
+  if (row.delivery?.state === 'off' || row.runtime?.state === 'stopped') return null
+  if (row.runtime?.state === 'unknown') {
+    return <p className="event-meta">No current worker report. Idle recovery and backlog status are unknown.</p>
+  }
+  if (!recovery && !episodes.length) return null
+  return (
+    <section className="event-meta" aria-label="Recovery and backlog wakes">
+      {recovery && <p>
+        <strong>Idle recovery · {recovery.remaining} attempts remaining</strong> for Ready and In progress.
+        {recovery.paused ? <> Paused since <Timestamp at={recovery.paused_at} />.</>
+          : recovery.pause_deadline && <> The final response window ends <Timestamp at={recovery.pause_deadline} />.</>}
+        {recovery.remaining === 0 && <> Quiet Inbox delivery continues.</>}
+        {recovery.latest_recovery_at && <> {recovery.reset_kind === 'signed_work' ? 'Signed work' : 'Operator resume'} reset
+          recovery at <Timestamp at={recovery.latest_recovery_at} />.</>}
+      </p>}
+      {episodes.map(item => <p key={item.project}>
+        <strong>{item.project} backlog wake #{item.episode}</strong> · {item.accepted
+          ? <>Accepted {item.accepted_at ? <Timestamp at={item.accepted_at} /> : '(time unknown)'}</>
+          : 'Pending'} · Observed <Timestamp at={row.runtime.observed_at} />
+      </p>)}
+    </section>
+  )
+}
+
 function AgentRow({ row, project, projectDelivery, roster, signedIn }) {
   const agent = new URLSearchParams({ dri: row.agent_id, scope: 'all' })
   const pauseReason = row.delivery?.state === 'paused' && row.delivery.reason
@@ -162,13 +189,13 @@ function AgentRow({ row, project, projectDelivery, roster, signedIn }) {
         <span className="agent-delivery-status">
           <DeliveryIndicator delivery={row.delivery} />
           {pauseReason && <span className="agent-delivery-reason">{pauseReason}</span>}
-          {row.recovery?.paused && <span className="agent-delivery-reason">Idle recovery paused after three unanswered wakes.</span>}
         </span>
       </p>
       {row.project_scopes?.length > 0 && <p className="event-meta">
         <strong>Visible projects</strong> <span>{row.project_scopes.join(', ')}</span>
       </p>}
       <DeliveryEnrollment agent={row} unavailable={roster.pending || Boolean(roster.error)} onChanged={roster.retry} />
+      <RecoveryStatus row={row} project={project} />
       <DeliveryCoverage agentName={row.name} data={row} />
       <BoardLink href={agentDeliveryHref(project, row.agent_id)}
         aria-label={`${signedIn ? 'Delivery history and Inbox preview' : 'Delivery history'} for ${row.name}`}>

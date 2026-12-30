@@ -166,6 +166,24 @@ The first two commands each replace the previous checkpoint. Changes appear in t
 2. Replace the existing running watcher from the updated checkout with the same job name, anchor, explicit delay and other options. Leave an intentionally stopped watcher stopped. Check the process list again. Verify the real Ready event, received cue and matching Start separately. A usage receipt is needed to measure cached input.
 3. To roll back, stop the trial watcher and restore the previous checkout and options. Keep the same job name and anchor. Check for a still-scheduled trial reminder and cancel that exact reminder if it is no longer needed.
 
+## Check recovery and backlog wakes
+
+Run `./tasks --shared cue-pauses` for your own delivery state. In Agent management,
+choose a project to see its latest backlog wake alongside the board-wide recovery
+status. A ticket can still reach quiet Inbox while recovery is exhausted.
+
+After the third unanswered Idle wake, Ready and In progress share zero remaining
+attempts. The pause begins only after both nine minutes from the first wake and
+three minutes from the last. Signed work or an authorized operator resume resets
+recovery. Clearing a ticket pause does not reset it.
+
+A pending backlog wake has no confirmed acceptance. The sender records the time
+it receives confirmation for new backlog wakes. Older receipts can have an
+unknown time. Acceptance alone cannot establish pickup. Check the signed Start
+separately. If the worker report is stale, refresh before drawing conclusions.
+The diagnostic fields are optional for older senders and clients. Existing
+subscriptions, settings, schedules and prompts need no changes.
+
 ## Pause one watcher cue
 
 Use the signed CLI to temporarily suppress a stalled follow-up on an In progress ticket you own

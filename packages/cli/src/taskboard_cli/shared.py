@@ -1380,6 +1380,34 @@ def shared_command(args):
     return run_shared_action(board, args, context, local_dri=local_dri)
 
 
+def cue_pause_summary(result):
+    lines = [f"{item['ticket']} · {item['kind']} · until {item['until']} · {item['reason']}"
+             for item in result["items"]] or ["No active watcher cue pauses."]
+    app = result.get("app_delivery")
+    if not app:
+        return "\n".join(lines)
+    runtime = app["runtime"]
+    state = app["delivery"]["state"]
+    lines.append(f"Board App delivery · {state}")
+    if state == "unknown":
+        lines.append("No current worker report. Idle recovery and backlog status are unknown.")
+    if recovery := app.get("recovery"):
+        lines.append(f"Idle recovery · {recovery['remaining']} attempts remaining for Ready and In progress")
+        if recovery["paused"]:
+            lines.append(f"Paused since {recovery['paused_at']}. Quiet Inbox delivery continues.")
+        elif recovery["pause_deadline"]:
+            lines.append(f"Final response window ends {recovery['pause_deadline']}. Quiet Inbox delivery continues.")
+        if recovery["latest_recovery_at"]:
+            reason = "Signed work" if recovery["reset_kind"] == "signed_work" else "Operator resume"
+            lines.append(f"{reason} reset recovery at {recovery['latest_recovery_at']}")
+    for row in app.get("backlog", []):
+        outcome = "pending"
+        if row["accepted"]:
+            outcome = "accepted " + (row["accepted_at"] or "(time unknown)")
+        lines.append(f"{row['project']} backlog wake #{row['episode']} · {outcome} · observed {runtime['observed_at']}")
+    return "\n".join(lines)
+
+
 def run_shared_action(board, args, context, *, local_dri=None):
     command = args.command
     actor, url = context["actor"], context["board"]
@@ -1665,8 +1693,7 @@ def run_shared_action(board, args, context, *, local_dri=None):
         return with_guidance(output, result["next_step"])
     if command == "cue-pauses":
         result = board.invoke("my-cue-pauses")
-        return "\n".join(f"{item['ticket']} · {item['kind']} · until {item['until']} · {item['reason']}"
-                         for item in result["items"]) or "No active watcher cue pauses."
+        return cue_pause_summary(result)
     if command == "cue-ack":
         result = board.invoke("acknowledge-stalled-cue", {"id": task_ref(args.id), "event": args.event}, write=True)
         return f"Committed · {result['receipt']}"

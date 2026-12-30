@@ -139,4 +139,5 @@ class ReadyBacklogDelivery:
         except ReadyEventSendError:
             pass
         else:
-            journal.accept(sender.state, project, episode, expected=deadline)
+            journal.accept(sender.state, project, episode, expected=deadline,
+                           receipt=(saved["owner"], self._now().isoformat()))

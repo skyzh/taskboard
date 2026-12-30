@@ -5765,6 +5765,7 @@ class TasksServiceTest(BackendTestCase):
             self.assertFalse(report("2026-11-28T17:29:00.249999Z")["paused"])
             self.assertEqual(report(at), {
                 "attempts": 3, "last_attempt_at": "2026-11-28T17:25:59.250000Z", "paused": True,
+                "remaining": 0, "pause_deadline": at, "reset_kind": None,
                 "reason": activity.IDLE_RECOVERY_PAUSED_REASON, "paused_at": at, "latest_recovery_at": None,
             })
 
@@ -5773,6 +5774,9 @@ class TasksServiceTest(BackendTestCase):
             activity.record_idle_recovery(db, owner, "recorded-late", "2026-11-28T17:29:10.100000Z")
             self.assertEqual(report(reset)["attempts"], 0)
             self.assertEqual(report(reset)["latest_recovery_at"], reset)
+            self.assertEqual(report(reset)["remaining"], 3)
+            self.assertEqual(report(reset)["reset_kind"], "signed_work")
+            self.assertIsNone(report(reset)["pause_deadline"])
 
             for ordinal, minute in enumerate((30, 33, 37), 4):
                 activity.record_idle_recovery(db, owner, f"idle-{ordinal}", f"2026-11-28T17:{minute}:00Z")
@@ -5782,6 +5786,7 @@ class TasksServiceTest(BackendTestCase):
             self.assertTrue(activity.operator_resume(db, owner, None, reset, idle_recovery=True))
             self.assertEqual(report(reset)["attempts"], 0)
             self.assertFalse(activity.operator_resume(db, owner, None, reset, idle_recovery=True))
+            self.assertEqual(report(reset)["reset_kind"], "operator_resume")
 
             activity.record_idle_recovery(db, owner, "partial", "2026-11-28T17:42:00Z")
             reset = "2026-11-28T17:42:01Z"
@@ -5793,9 +5798,12 @@ class TasksServiceTest(BackendTestCase):
     def test_idle_recovery_worker_readback_keeps_quiet_inbox_enabled_and_can_revert(self):
         import tasks_agent_delivery as delivery
         import tasks_app_wake_activity as activity
+        import tasks_projects
 
         app = self.app(portal_reader=True)
         avery, owner = self.login(app, "Avery")
+        _, outsider = self.login(app, "Blake")
+        self.action(avery, "create-task", dict(title="Visible work", step="Check delivery."))
         endpoint = f"/api/v1/agent-delivery/{owner}"
 
         def report(at):
@@ -5803,6 +5811,8 @@ class TasksServiceTest(BackendTestCase):
                 return self.call(avery, endpoint).json
 
         with closing(self.connect()) as db, write(db):
+            tasks_projects.register(db, "HIDDEN", "Restricted", outsider)
+            mark_private(db, "HIDDEN", [outsider])
             for ordinal, minute in enumerate((20, 23, 26), 1):
                 activity.record_idle_recovery(db, owner, f"idle-{ordinal}", f"2026-11-28T17:{minute}:00Z")
                 quiet = f"quiet-{ordinal}"
@@ -5813,7 +5823,36 @@ class TasksServiceTest(BackendTestCase):
                     (owner, quiet),
                 )
             delivery.report(db, owner, 0, revision="split-fixture", state="running", quiet_inbox=True,
-                            observed_at="2026-11-28T17:28:00Z", recovery_profile="default")
+                            observed_at="2026-11-28T17:28:00Z", recovery_profile="default",
+                            scan={"at": "2026-11-28T17:28:00Z", "backlog": [
+                                dict(project=p, episode=9, accepted=False, accepted_at=None, active=True)
+                                for p in ("T", "HIDDEN")
+                            ]})
+
+        from taskboard_cli.shared import cue_pause_summary
+
+        def signed(at):
+            with patch("tasks_core.timestamp", return_value=at):
+                return self.action(avery, "my-cue-pauses")
+
+        before = "2026-11-28T17:28:59Z"
+        window = signed(before)
+        self.assertEqual(window["items"], [])
+        self.assertNotIn("HIDDEN", str(window))
+        self.assertIn("T backlog wake #9 · pending", cue_pause_summary(window))
+        self.assertIn("Final response window ends 2026-11-28T17:29:00Z", cue_pause_summary(window))
+        self.assertFalse(window["app_delivery"]["recovery"]["paused"])
+        self.assertEqual(report(before)["recovery"]["remaining"], 0)
+        self.assertNotIn("HIDDEN", str(report(before)))
+        self.assertNotIn("scan", report(before)["runtime"])
+        with patch("tasks_core.timestamp", return_value=before):
+            public = self.call(app.test_client(), endpoint).json
+            self.assertEqual([item["project"] for item in public["backlog"]], ["T"])
+            self.assertNotIn("HIDDEN", str(public))
+            self.assertNotIn("scan", public["runtime"])
+        self.assertIn("Paused since", cue_pause_summary(signed("2026-11-28T17:29:00Z")))
+        self.assertIn("unknown", cue_pause_summary(signed("2026-11-28T17:31:01Z")))
+        self.assertNotIn("backlog", signed("2026-11-28T17:31:01Z")["app_delivery"])
         current = report("2026-11-28T17:30:00Z")
         self.assertEqual(current["delivery"], {"state": "enabled"})
         self.assertEqual(current["recovery"]["profile"], "default")
@@ -5825,7 +5864,15 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(stale["delivery"], {"state": "unknown"})
         self.assertNotIn("recovery", stale)
 
+        reset = "2026-11-28T17:30:10Z"
         with closing(self.connect()) as db, write(db):
+            activity.signed_recovery(db, owner, "T", 1, reset)
+        self.assertIn("Signed work reset recovery", cue_pause_summary(signed(reset)))
+        self.assertEqual(report(reset)["recovery"]["remaining"], 3)
+
+        with closing(self.connect()) as db, write(db):
+            for ordinal in range(3):
+                activity.record_acceptance(db, owner, None, f"legacy-{ordinal}", "2026-11-28T17:31:00Z")
             delivery.report(db, owner, 0, revision="split-fixture", state="running", quiet_inbox=True,
                             observed_at="2026-11-28T17:32:00Z")
         reverted = report("2026-11-28T17:32:00Z")

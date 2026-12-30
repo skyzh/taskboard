@@ -75,6 +75,8 @@ def _app(db, base, entry, principal, project, wake_at):
     if recovering:
         if recovery["paused"]:
             return _lane("held", "Idle recovery paused after three unanswered wakes.", members)
+        if not recovery["remaining"]:
+            return _lane("held", "No Idle recovery attempts remain. The final response window is still open.", members)
         return _lane("pending", "This recovery wake depends on verified Idle and the remaining response window.", members)
     if recovery is not None:
         return _lane("selected", "Eligible for quiet Inbox delivery.", members)

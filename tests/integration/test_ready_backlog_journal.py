@@ -37,6 +37,29 @@ class HostedBacklogTest(fixture.BackendTestCase):
     def document(self, episode):
         return ReadyBacklogDelivery.document(self.saved, "T", episode)
 
+    def test_backlog_timing_survives_import_and_never_transfers_to_another_episode(self):
+        at = "2030-03-17T17:00:00.125Z"
+        with closing(sqlite3.connect(":memory:")) as source, closing(self.board.connect()) as db:
+            backlog.initialize(source)
+            backlog.observe(source, "T", True, make_document=self.document)
+            self.assertTrue(backlog.accept(source, "T", 1, receipt=(self.owner, at)))
+            with write(db):
+                backlog.import_in_transaction(db, self.scope, source)
+            state = Journal(db, self.scope)
+            self.assertEqual(backlog.snapshot(state, self.saved)[0]["accepted_at"], at)
+            backlog.observe(state, "T", False, make_document=self.document)
+            backlog.observe(state, "T", True, make_document=self.document)
+            self.assertFalse(backlog.accept(state, "T", 1, receipt=(self.owner, at)))
+            self.assertEqual(backlog.snapshot(state, self.saved), [
+                dict(project="T", episode=2, accepted=False, accepted_at=None, active=True)])
+            later = "2030-03-17T17:05:00Z"
+            self.assertTrue(backlog.accept(state, "T", 2, receipt=(self.owner, later)))
+            self.assertEqual(backlog.snapshot(state, self.saved)[0]["accepted_at"], later)
+            backlog.observe(state, "T", False, make_document=self.document)
+            backlog.observe(state, "T", True, make_document=self.document)
+            self.assertTrue(backlog.accept(state, "T", 3))
+            self.assertIsNone(backlog.snapshot(state, self.saved)[0]["accepted_at"])
+
     def test_racing_services_submit_once_outside_transaction_and_keep_retry_bytes(self):
         with closing(self.board.connect()) as db, write(db):
             ledger.create_task_record(db, Namespace(title="Example task", dri=self.owner, brief="", project="T",
