@@ -179,31 +179,30 @@ def status(db, entry, *, can_edit, now, own_diagnostics=False):
     elif recovery_profile is None and app_wake_activity.status(
         db, owner, None, now=now, quiet_inbox=bool(observed and observed["quiet_inbox"]),
     )["paused"]:
-        reason = (
-            "App delivery paused across projects after three counted notifications. "
-            "Checking Inbox or logging a checkpoint won’t restart delivery. "
-            "A signed task step or completed Goal occurrence can clear the pause. Leave valid waits in place."
-        )
+        reason = ("Repeated notifications paused after three unanswered wakes. "
+                  "New Ready items and reviews remain eligible. Signed work can clear the pause.")
         delivery = {"state": "paused", "reason": reason}
         cue = {"state": "disabled", "reason": reason}
     elif runtime["mode"] == "raft_app" and runtime["state"] == "running":
         delivery = {"state": "enabled"}
         cue = {"state": "enabled"}
         if recovery_profile is not None:
-            recovery = {"profile": recovery_profile, **app_wake_activity.idle_recovery_status(db, owner, now=now)}
+            def visible(project):
+                return (ring1.visible(db, project, owner) if own_diagnostics
+                        else project in entry.get("project_scopes", ()))
+
+            recovery = {"profile": recovery_profile, **app_wake_activity.idle_recovery_status(
+                db, owner, now=now, visible=visible,
+            )}
     elif runtime["state"] == "stopped":
         delivery = {"state": "stopped"}
         cue = {"state": "disabled", "reason": "The worker verified that delivery is stopped."}
-    stalled_cue = cue
-    if recovery and not recovery["remaining"]:
-        stalled_cue = {
-            "state": "disabled",
-            "reason": ("Idle recovery paused after three unanswered wakes." if recovery["paused"] else
-                       "All three Idle recovery wakes were sent. The final response window is still open."),
-        }
+    first = cue
+    if delivery["state"] == "paused" and runtime["state"] == "running":
+        first = {"state": "enabled"}
     return {
         **entry, **enrollment, "can_edit": can_edit, "runtime": runtime, "delivery": delivery,
-        "cues": [{"kind": kind, **(stalled_cue if kind == "in_progress" else cue)} for kind in CUE_KINDS],
+        "cues": [{"kind": kind, **(first if kind in ("ready", "review") else cue)} for kind in CUE_KINDS],
         **({"backlog": backlog} if backlog is not None else {}),
         **({"recovery": recovery} if recovery is not None else {}),
     }

@@ -36,8 +36,6 @@ def _app(db, base, entry, principal, project, wake_at):
     state = delivery["state"]
     if state == "off":
         return _lane("disabled", "Raft App delivery is off for this agent.")
-    if state == "paused":
-        return _lane("held", delivery["reason"])
     if state == "stopped":
         return _lane("disabled", "The checked App worker is stopped for this agent.")
 
@@ -52,7 +50,7 @@ def _app(db, base, entry, principal, project, wake_at):
     recovery = status.get("recovery")
     _, selected, pending_goal, _, _ = select_batch_members(
         db, base, owner, None, wake_at, observed=lambda kind, key: (kind, key) in observed,
-        allows_ready=allows_ready, direct=recovery is not None, lane="quiet" if recovery else None,
+        first_only=state == "paused", allows_ready=allows_ready, direct=recovery is not None, lane="quiet" if recovery else None,
     )
     recovering = False
     if not selected and not pending_goal and recovery is not None:
@@ -67,16 +65,14 @@ def _app(db, base, entry, principal, project, wake_at):
         db, principal, project, item.ticket, item.kind, item.source_event, item.title,
     )) is not None]
     if not members:
+        if state == "paused":
+            return _lane("held", delivery["reason"])
         if not selected and pending_goal and project is None and principal == owner:
             return _lane("pending", "A previously started Goal delivery is pending in the App worker.")
         return _empty()
     if state == "unknown":
         return _lane("pending", "There is no current worker readback. These are the board’s eligible App items.", members)
     if recovering:
-        if recovery["paused"]:
-            return _lane("held", "Idle recovery paused after three unanswered wakes.", members)
-        if not recovery["remaining"]:
-            return _lane("held", "No Idle recovery attempts remain. The final response window is still open.", members)
         return _lane("pending", "This recovery wake depends on verified Idle and the remaining response window.", members)
     if recovery is not None:
         return _lane("selected", "Eligible for quiet Inbox delivery.", members)

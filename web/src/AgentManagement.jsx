@@ -163,12 +163,14 @@ export function RecoveryStatus({ row, project }) {
   return (
     <section className="event-meta" aria-label="Recovery and backlog wakes">
       {recovery && <p>
-        <strong>Idle recovery · {recovery.remaining} attempts remaining</strong> for Ready and In progress.
+        <strong>Idle recovery · {recovery.remaining} attempts remaining</strong> in the series with the most wakes.
         {recovery.paused ? <> Paused since <Timestamp at={recovery.paused_at} />.</>
           : recovery.pause_deadline && <> The final response window ends <Timestamp at={recovery.pause_deadline} />.</>}
-        {recovery.remaining === 0 && <> Quiet Inbox delivery continues.</>}
+        {recovery.remaining === 0 && <> Quiet Inbox delivery continues. New Ready items and reviews can still wake the agent.</>}
         {recovery.latest_recovery_at && <> {recovery.reset_kind === 'signed_work' ? 'Signed work' : 'Operator resume'} reset
           recovery at <Timestamp at={recovery.latest_recovery_at} />.</>}
+        {recovery.last_exhausted && (!project || project === recovery.last_exhausted.project) &&
+          <> Most recent limit reached by {recovery.last_exhausted.ticket} at <Timestamp at={recovery.last_exhausted.at} />.</>}
       </p>}
       {episodes.map(item => <p key={item.project}>
         <strong>{item.project} backlog wake #{item.episode}</strong> · {item.accepted

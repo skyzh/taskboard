@@ -182,7 +182,7 @@ class AppWakeActivityTest(service.BackendTestCase):
         self.assertEqual(self.status()["accepted_count"], 0)
         self.assertEqual(self.status()["recovery_kind"], "signed_work")
 
-    def test_multi_item_batch_counts_once_after_restart_and_pauses_next_send(self):
+    def test_multi_item_batch_counts_once_after_restart_and_allows_new_ready(self):
         accepted = Mock(return_value=(202, {"status": "queued"}))
         for _ in range(2):
             self.assertEqual(self.send(self.add(self.avery), accepted), "accepted")
@@ -208,15 +208,15 @@ class AppWakeActivityTest(service.BackendTestCase):
             sender = make_sender(db, state)
             outcome, key = sender.tick()
             self.assertEqual(outcome, "accepted")
-            self.assertEqual(sender.tick(), ("delivery_paused", None))
+            self.assertEqual(sender.tick()[0], "accepted")
             refs = [db.execute("SELECT acceptance, receipt_ref FROM wake_log WHERE source_event_id = ?",
                                (item["event"],)).fetchone() for item in members]
             self.assertEqual([tuple(row) for row in refs], [("accepted", key.removeprefix("taskboard-inbox-"))] * 2)
             self.assertEqual(db.execute("SELECT acceptance FROM wake_log WHERE source_event_id = ?",
-                                        (waiting["event"],)).fetchone()["acceptance"], "pending")
-        self.assertEqual(self.status()["accepted_count"], 3)
-        self.assertTrue(self.status()["paused"])
-        grant.event_transport.assert_called_once()
+                                        (waiting["event"],)).fetchone()["acceptance"], "accepted")
+        self.assertEqual(self.status()["accepted_count"], 2)
+        self.assertFalse(self.status()["paused"])
+        self.assertEqual(grant.event_transport.call_count, 2)
 
     def exercise_late_batch_settlement(self, *, same_second, legacy=False):
         members = [self.add(self.avery) for _ in range(2)]

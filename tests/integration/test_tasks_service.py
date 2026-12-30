@@ -5892,7 +5892,7 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(current["recovery"]["profile"], "default")
         self.assertEqual(current["recovery"]["reason"], activity.IDLE_RECOVERY_PAUSED_REASON)
         self.assertTrue(current["recovery"]["paused"])
-        self.assertEqual({row["kind"] for row in current["cues"] if row["state"] == "disabled"}, {"in_progress"})
+        self.assertTrue(all(row["state"] == "enabled" for row in current["cues"]))
 
         stale = report("2026-11-28T17:31:01Z")
         self.assertEqual(stale["delivery"], {"state": "unknown"})

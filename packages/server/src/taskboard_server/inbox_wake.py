@@ -37,6 +37,7 @@ class InboxWakeItem:
     feedback_event: int | None = None
     feedback_previous_park_reason: str = ""
     feedback_recheck_event: int | None = None
+    assigned_at: str | None = None
 
 
 def inbox_wake_items(board: BoardQueries, owner: str, *, project: str | None, wake_at: str,
@@ -72,7 +73,7 @@ def inbox_wake_items(board: BoardQueries, owner: str, *, project: str | None, wa
                                    due_at=work.get("due_at"), feedback_event=work.get("feedback_event"),
                                    feedback_previous_park_reason=work.get("feedback_previous_park_reason") or "",
                                    feedback_recheck_event=work.get("feedback_recheck_event"),
-                                   **resolution))
+                                   assigned_at=work.get("assigned_at"), **resolution))
     return tuple(items)
 
 

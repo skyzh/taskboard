@@ -1400,11 +1400,13 @@ def cue_pause_summary(result):
     if state == "unknown":
         lines.append("No current worker report. Idle recovery and backlog status are unknown.")
     if recovery := app.get("recovery"):
-        lines.append(f"Idle recovery · {recovery['remaining']} attempts remaining for Ready and In progress")
+        lines.append(f"Idle recovery · {recovery['remaining']} attempts remaining in the series with the most wakes")
         if recovery["paused"]:
             lines.append(f"Paused since {recovery['paused_at']}. Quiet Inbox delivery continues.")
         elif recovery["pause_deadline"]:
             lines.append(f"Final response window ends {recovery['pause_deadline']}. Quiet Inbox delivery continues.")
+        if last := recovery.get("last_exhausted"):
+            lines.append(f"Most recent limit reached by {last['ticket']} at {last['at']}")
         if recovery["latest_recovery_at"]:
             reason = "Signed work" if recovery["reset_kind"] == "signed_work" else "Operator resume"
             lines.append(f"{reason} reset recovery at {recovery['latest_recovery_at']}")

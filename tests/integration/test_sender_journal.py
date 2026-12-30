@@ -129,14 +129,41 @@ class PortableBatchTest(fixtures.BackendTestCase):
             _, board, server, recipient, _, _ = scope.binding(db)
             self.scope = sender_journal.scope_key(dict(board=board, server=server, recipient=recipient), scope.project)
 
-    def poll(self, offset, *, goals=False):
+    def poll(self, offset, *, goals=False, **options):
         self.fixture.now = self.origin + offset
         with closing(self.fixture.service.connect()) as db:
             sender = managed_ready.ManagedReadySender(
                 db, sender_journal.Journal(db, self.scope), self.fixture.scope, self.grant,
-                clock=lambda: self.fixture.now, idle_gate=self.gate, sampled=True, inbox_batches=True, goal_occurrences=goals,
+                clock=lambda: self.fixture.now, idle_gate=self.gate, sampled=True, inbox_batches=True, goal_occurrences=goals, **options,
             )
             return sender.tick()
+
+    def test_staggered_ready_episodes_keep_independent_deadlines(self):
+        from dataclasses import replace
+        from unittest.mock import patch
+        from datetime import datetime, timezone
+        fixture = self.fixture
+        self.origin = int(self.origin)
+        fixture.provider.on_event = lambda event: (202, {"status": "queued", "delivery": event["delivery"]}, {})
+        with closing(fixture.service.connect()) as db:
+            managed_ready.initialize(sender_journal.Journal(db, self.scope), db, fixture.scope, sampled=True)
+        fixture.scope = replace(fixture.scope, board_wide=True)
+        self.gate.read_status = lambda: "idle"
+        options = dict(enrollment_revision=0, app_delivery="inbox", recovery_profile="balanced")
+        events = []
+        for offset in (0, 30):
+            stamp = datetime.fromtimestamp(self.origin + offset, timezone.utc).isoformat()
+            with patch("tasks_core.timestamp", return_value=stamp):
+                events.append(fixture.create()["event"])
+            self.assertEqual(self.poll(offset, **options)[0], "accepted")
+            self.assertEqual(json.loads(self.wire[-1])["delivery"], "inbox")
+        for offset, index in ((300, 0), (330, 1), (480, 0), (510, 1)):
+            self.assertEqual(self.poll(offset - 1, **options), ("idle", None))
+            result, key = self.poll(offset, **options)
+            self.assertEqual(result, "accepted")
+            with closing(fixture.service.connect()) as db:
+                member, = json.loads(sender_journal.Journal(db, self.scope).history(key)["members"])
+                self.assertEqual(member["source_event"], events[index])
 
     def test_shared_factory_and_offline_import(self):
         from taskboard_server import managed_ready_service, worker_import

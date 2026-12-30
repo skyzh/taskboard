@@ -15,7 +15,6 @@ from taskboard_server.managed_ready import (
     _AppDeliveryPaused,
     _DeliveryEnrollmentChanged,
     _IdleGateClosed,
-    _QuietInboxDeferred,
     _RETRY_WINDOW,
     _SampledChoiceChanged,
     _SampledStopRequested,
@@ -139,7 +138,8 @@ _PRIVATE_SUMMARIES = (_LEGACY_PRIVATE_SUMMARY, _PRIVATE_SUMMARY, _LEGACY_PRIVATE
 def select_batch_members(db, board_name, owner, project_filter, wake_at, *, observed, allows_ready,
                          goal_enabled=True, ticket_only=False, include_context=False, direct=False, now=None,
                          lane=None, ready_recovery_age=None, ready_order_at=None, legacy_ready_order=False,
-                         blocked=(), pending_singleton=False, paused_project=None, evidence_readers=None):
+                         blocked=(), pending_singleton=False, paused_project=None, evidence_readers=None, first_only=False,
+                         frozen=None):
     """Use one ledger snapshot to select exact App batch members without sending."""
     if now is None:
         now = datetime.fromisoformat(wake_at).timestamp()
@@ -147,12 +147,14 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
     board = BoardQueries(db, board_name, principal=owner, evidence_readers=evidence_readers)
     selected, members = [], []
     pending_goal = False
-    recovered = None
+    held = None
     for item in inbox_wake_items(board, owner, project=None, wake_at=wake_at, sender_order=True,
                                  ready_order_at=ready_order_at, legacy_ready_order=legacy_ready_order):
         if lane == "quiet" and item.kind == "in_progress":
             continue
-        if lane == "recovery" and item.kind not in ("ready", "in_progress"):
+        if first_only and item.kind not in ("ready", "review"):
+            continue
+        if lane == "recovery" and item.kind not in ("ready", "review", "in_progress"):
             continue
         # Sender order places this group after ordinary work and before Goals.
         if item.kind == "ask_recheck" and members and members[0].kind != "ask_recheck":
@@ -189,6 +191,8 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
                     )
         if ticket_only and item.wait_event is not None:
             continue
+        if frozen is not None and (item.kind, item.key) not in frozen:
+            continue
         if (item.kind, item.key) in blocked:
             continue
         if lane != "recovery" and observed(item.kind, item.key):
@@ -204,13 +208,12 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
             if lane == "recovery":
                 if now - ready_at < ready_recovery_age:
                     continue
-                if recovered is None:
-                    recovered = app_wake_activity.recovered_ready_keys(db, owner)
-                if item.key in recovered:
-                    continue
             elif not blocker_completed_again and not allows_ready(item.source_event):
                 continue
             source_at = task["at"]
+        elif item.kind == "review" and lane == "recovery":
+            if not item.assigned_at or now - datetime.fromisoformat(item.assigned_at).timestamp() < ready_recovery_age:
+                continue
         elif item.kind == "in_progress" and datetime.fromisoformat(task["at"]) > stalled_before:
             continue
         elif item.kind in _GOAL_KINDS:
@@ -222,6 +225,11 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
                 break
             if existing is not None:
                 continue
+        if lane == "recovery":
+            if held is None:
+                held = app_wake_activity.recovery_holds(db, owner, datetime.fromtimestamp(now, timezone.utc))
+            if (item.kind, item.key) in held:
+                continue
         selected.append(
             replace(item, title=task["title"]) if len(selected) < PREVIEW_LIMIT and not item.title else item
         )
@@ -229,9 +237,8 @@ def select_batch_members(db, board_name, owner, project_filter, wake_at, *, obse
             item.kind, item.ticket, item.key, task["id"], item.source_event, source_at,
             item.wait_event, item.blocker_event, item.blocker_ticket,
         ))
-        # Only fresh quiet envelopes can grow. Older journals must retry
-        # the original single member under its original event key.
-        if direct and (lane != "quiet" or pending_singleton):
+        # Both split lanes batch simultaneous work. Keep the legacy direct envelope shape.
+        if direct and (lane is None or pending_singleton):
             break
     requires_generic = project_filter is None and any(
         ring1.private(db, projects.identifier(ticket)[0])
@@ -298,14 +305,21 @@ class InboxBatchDelivery:
 
     @timed("inbox_selection")
     def _selected(self, saved, ledger_tip=0, *, include_context=False, ticket_only=False, direct=False, lane=None,
-                  ready_age=None, ready_order_at=None, legacy_ready_order=False, pending_singleton=False):
+                  ready_age=None, ready_order_at=None, legacy_ready_order=False, pending_singleton=False, frozen=None):
         now = self.sender.clock()
         owner = saved["owner"]
         wake_at = datetime.fromtimestamp(now, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
         with tasks_storage.read_with_schema_cache(self.db):
             self.sender._check_subscription(saved)
+            first_only = False
             if lane is None:
-                self.sender._check_app_delivery_pause(saved, direct=direct)
+                try:
+                    self.sender._check_app_delivery_pause(saved)
+                except _AppDeliveryPaused:
+                    # Legacy enrollment still gates other notifications and the Online trial.
+                    if ticket_only:
+                        raise
+                    first_only = True
             tip = self.sender._check_history(saved, ledger_tip)
             if self.project is not None and ring1.private(self.db, self.project):
                 return [], (), tip, False, False, {}
@@ -313,6 +327,8 @@ class InboxBatchDelivery:
                 self.db, self.project, owner, GOAL_OCCURRENCES,
             ))
             blocked = command_claimed(self.db, owner, self.project)
+            if lane == "recovery":
+                blocked = set(blocked) | self._recent_submissions(saved, now)
             counts = self.sender.scheduler_counts
             if counts:
                 counts.add("selector_calls")
@@ -323,8 +339,11 @@ class InboxBatchDelivery:
                 goal_enabled=goal_enabled, ticket_only=ticket_only, include_context=include_context,
                 direct=direct or lane == "recovery", now=now, lane=lane,
                 ready_recovery_age=ready_age, ready_order_at=ready_order_at, legacy_ready_order=legacy_ready_order,
-                blocked=blocked, pending_singleton=pending_singleton, paused_project=self.sender.paused_project(),
+                first_only=first_only, frozen=frozen, blocked=blocked, pending_singleton=pending_singleton,
+                paused_project=self.sender.paused_project(),
             )
+            if first_only and not members:
+                raise _AppDeliveryPaused
             if counts:
                 counts.add("selector_returns")
                 counts.add("members", len(members))
@@ -489,21 +508,24 @@ class InboxBatchDelivery:
                     and delivery is not None and delivery[1] == "wake"):
                 app_wake_activity.record_idle_recovery(self.db, owner, journal["event_key"], presence["observed_at"])
 
-    def _recovery_due(self, saved, now):
-        with tasks_storage.read(self.db):
-            status = app_wake_activity.idle_recovery_status(
-                self.db, saved["owner"], now=datetime.fromtimestamp(now, timezone.utc),
-            )
-        if status["attempts"] >= 3:
-            return False
+    def _recent_submissions(self, saved, now):
+        # Uncertain transport doesn't count as an acceptance. Pace only its own
+        # members until the original response interval ends, including after restart.
+        cutoff = now - app_wake_activity.IDLE_RECOVERY_INTERVAL.total_seconds()
         if self.portable:
-            submitted = saved["last_recovery"]
+            if saved["last_recovery"] is None or saved["last_recovery"] <= cutoff:
+                return set()
+            rows = self.db.execute("""
+                SELECT members FROM sender_journal WHERE scope = ? AND slot IS NULL
+                AND json_extract(metadata, '$.lane') = 'recovery'
+                AND CAST(json_extract(metadata, '$.submitted_at') AS DOUBLE PRECISION) > ?
+            """, (self.portable.scope, cutoff))
         else:
-            submitted, = self.state.execute("SELECT MAX(submitted_at) FROM inbox_batch_lanes WHERE lane = 'recovery'").fetchone()
-        reset_at = status["latest_recovery_at"]
-        if submitted is None or (reset_at is not None and submitted <= datetime.fromisoformat(reset_at).timestamp()):
-            return True
-        return now >= submitted + app_wake_activity.IDLE_RECOVERY_INTERVAL.total_seconds()
+            rows = self.state.execute("""
+                SELECT members FROM inbox_batch_history JOIN inbox_batch_lanes USING (event_key)
+                WHERE lane = 'recovery' AND submitted_at > ?
+            """, (cutoff,))
+        return {(m["kind"], m["key"]) for row in rows for m in json.loads(row[0])}
 
     @staticmethod
     def _ready_order(journal, now):
@@ -614,9 +636,10 @@ class InboxBatchDelivery:
             saved, journal["ledger_tip"] if journal else 0, include_context=eligible and journal is None,
             ticket_only=ticket_only, direct=direct, lane=lane, ready_age=ready_age,
             ready_order_at=ready_order_at, legacy_ready_order=legacy_ready_order,
+            frozen={(m.kind, m.key) for m in members} if journal is not None and lane == "recovery" else None,
             pending_singleton=journal is not None and len(members) == 1,
         )
-        if journal is None and lane == "quiet" and not selected and not pending_goal and self._recovery_due(saved, now):
+        if journal is None and lane == "quiet" and not selected and not pending_goal:
             lane = "recovery"
             ready_age = IDLE_RECOVERY_PROFILES[self.sender.recovery_profile]
             selected, items, tip, _, requires_generic, stalled = self._selected(
@@ -694,6 +717,7 @@ class InboxBatchDelivery:
             current, _, _, _, requires_generic, _ = self._selected(
                 saved, journal["ledger_tip"], ticket_only=ticket_only, direct=direct, lane=lane, ready_age=ready_age,
                 ready_order_at=ready_order_at, legacy_ready_order=legacy_ready_order,
+                frozen={(m.kind, m.key) for m in members} if lane == "recovery" else None,
                 pending_singleton=len(members) == 1,
             )
             private = requires_generic and json.loads(journal["document"])["summary"] not in _PRIVATE_SUMMARIES
@@ -764,7 +788,7 @@ class InboxBatchDelivery:
             preflight()
             receipt = send_inbox_event(journal["document"], access_token=token, transport=submit)
         except (_IdleGateClosed, _SampledChoiceChanged, _SampledStopRequested,
-                _AppDeliveryPaused, _DeliveryEnrollmentChanged, _QuietInboxDeferred) as error:
+                _AppDeliveryPaused, _DeliveryEnrollmentChanged) as error:
             if self.portable:
                 self.portable.restore(claimed, journal, cancel=True)
             else:
@@ -773,7 +797,7 @@ class InboxBatchDelivery:
                         "UPDATE inbox_batch SET attempts = ?, retry_at = ?, submitted = ? WHERE singleton = 1",
                         (journal["attempts"], journal["retry_at"], journal["submitted"]),
                     )
-            if isinstance(error, (_AppDeliveryPaused, _DeliveryEnrollmentChanged, _QuietInboxDeferred)):
+            if isinstance(error, (_AppDeliveryPaused, _DeliveryEnrollmentChanged)):
                 raise
             return ("awaiting_idle", key) if isinstance(error, _IdleGateClosed) else ("waiting", None)
         except _Unauthorized:

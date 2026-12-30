@@ -150,10 +150,6 @@ class _AppDeliveryPaused(RuntimeError):
     pass
 
 
-class _QuietInboxDeferred(RuntimeError):
-    """The quiet Inbox limit was reached during the pickup grace period."""
-
-
 class _DeliveryEnrollmentChanged(RuntimeError):
     pass
 
@@ -376,7 +372,7 @@ class ManagedReadySender:
         if current[6] != saved["subscription"]:
             raise GrantStopped("subscription_stopped")
 
-    def _check_app_delivery_pause(self, saved, *, direct=False):
+    def _check_app_delivery_pause(self, saved):
         if not self.sampled or self.grant is None:
             return
         project = None if self.scope.board_wide else self.scope.project
@@ -386,8 +382,6 @@ class ManagedReadySender:
         )
         if pause["paused"]:
             raise _AppDeliveryPaused
-        if direct and pause.get("quiet_inbox_deferred"):
-            raise _QuietInboxDeferred
 
     def _check_binding(self, saved, current):
         if current != saved_binding(saved):
@@ -402,10 +396,12 @@ class ManagedReadySender:
     def _candidate(self, saved, *, pending_only=False):
         with tasks_storage.read(self.db):
             self._check_subscription(saved)
-            self._check_app_delivery_pause(saved)
             self._check_history(saved)
             if self.sampled:
-                return self._sampled_candidate(saved)
+                candidate = self._sampled_candidate(saved)
+                if candidate is None:
+                    self._check_app_delivery_pause(saved)
+                return candidate
             return self.db.execute(
                 ledger.current_tasks_sql(self.db) + f"""
                 WHERE tasks.dri = ? AND tasks.project_prefix = ? AND events.state = 'ready'
@@ -556,8 +552,6 @@ class ManagedReadySender:
             if pending:
                 raise ValueError("Settle the pending Inbox batch before changing delivery mode.")
             return self._tick(saved, eligible=eligible)
-        except _QuietInboxDeferred:
-            return "quiet_inbox_deferred", None
         except (_AppDeliveryPaused, _DeliveryEnrollmentChanged) as error:
             if self.idle_gate is not None:
                 self.idle_gate.reset()
@@ -759,7 +753,6 @@ class ManagedReadySender:
             check_stop()
             with tasks_storage.read(self.db):
                 self._check_subscription(saved)
-                self._check_app_delivery_pause(saved)
 
         def require_current_delivery():
             preflight()
