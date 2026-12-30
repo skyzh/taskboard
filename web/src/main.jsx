@@ -1,3 +1,4 @@
+import { readSession } from './questionStartup.js'
 import { installQuestionTiming } from './questionTiming.js'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
@@ -12,5 +13,5 @@ base.href = new URL(document.baseURI).pathname
 
 installQuestionTiming()
 createRoot(document.getElementById('root')).render(
-  <ReportTimeProvider><BoardRouter /></ReportTimeProvider>,
+  <ReportTimeProvider><BoardRouter readSession={readSession} /></ReportTimeProvider>,
 )

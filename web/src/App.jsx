@@ -382,7 +382,7 @@ export default function App(props) {
   return <PageRefreshProvider><Board {...props} /></PageRefreshProvider>
 }
 
-function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
+function Board({ previewNotice, tourSteps, readSession, branding = defaultSiteBranding }) {
   const preview = Boolean(previewNotice)
   const board = useBoardLocation()
   const [fragment, rawFragment] = useFragment(preview)
@@ -454,7 +454,7 @@ function Board({ previewNotice, tourSteps, branding = defaultSiteBranding }) {
   const [questionStartup] = useState(questionPage)
   const [sessionPath] = useState(() => !preview && (reportsParams || taskAnchor === 'stats' || questionStartup)
     ? '/session?revision=true' : '/session')
-  const sessionResource = useResource(sessionPath)
+  const sessionResource = useResource(sessionPath, 0, { reader: readSession })
   const canWatch = ['human', 'agent'].includes(sessionResource.data?.actor?.kind)
   const legacyGoalActivity = requestedAssigneeView === 'goal-activity'
   const askPreview = usePersonalOption('needs-you-ask-preview', sessionResource.data?.actor?.id, true)
