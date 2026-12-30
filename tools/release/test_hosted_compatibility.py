@@ -170,3 +170,106 @@ class QualificationProvenanceTest(unittest.TestCase):
         with self.assertRaises(GitHubRateLimited) as raised:
             self.prove(limited)
         self.assertEqual(raised.exception.retry_at, 42)
+
+
+class CarriedQualificationTest(unittest.TestCase):
+    # The two successful failed-jobs-only retries in SRE-535. Both endpoints
+    # returned HTTP 200 with [], not a missing or inaccessible resource.
+    cases = (
+        (52766040303, 163318555261, 163359779570, "14:05:18", "14:06:44", "15:13:01"),
+        (52783495385, 163378159939, 163488993947, "15:42:48", "15:44:29", "18:43:27"),
+    )
+
+    def fixture(self, case):
+        run_id, original, retry, start, end, rerun = case
+        root = "/repos/" + REPO
+        self.settings = {"repo": REPO, "required_checks": {PORTABLE: APP}}
+        self.responses = {}
+        self.run = dict(id=run_id, head_repository=dict(full_name=REPO), head_sha=AFTER, head_branch="main",
+                        event="push", status="completed", check_suite_id=71, workflow_id=72)
+        portable = dict(id=PORTABLE_JOB, name=PORTABLE, app=dict(id=APP), check_suite=dict(id=71),
+                        head_sha=AFTER, status="completed", conclusion="success")
+        self.responses[root + "/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=100"] = {
+            "workflow_runs": [self.run]}
+        self.responses[f"{root}/commits/{AFTER}/check-runs?filter=latest&per_page=100"] = {
+            "total_count": 1, "check_runs": [portable]}
+        job, self.notice = qualify_run(self.responses, self.run, portable, BEFORE)
+        path = f"{root}/actions/runs/{run_id}"
+        self.previous = dict(self.run, conclusion="failure", run_started_at="2026-12-30T14:00:00Z")
+        self.responses[path + "/attempts/1"] = self.previous
+        self.run.update(run_attempt=2, run_started_at=f"2026-12-30T{rerun}Z")
+        self.responses[f"{root}/actions/jobs/{PORTABLE_JOB}"]["run_attempt"] = 2
+        self.old_url = f"{root}/check-runs/{original}"
+        self.new_url = f"{root}/check-runs/{retry}"
+        job.update(id=original, check_run_url="https://api.github.com" + self.old_url, runner_id=73,
+                   started_at=f"2026-12-30T{start}Z", completed_at=f"2026-12-30T{end}Z")
+        job["steps"][0].update(started_at=job["started_at"], completed_at=job["completed_at"])
+        self.original = job
+        self.retry = dict(deepcopy(job), id=retry, run_attempt=2, check_run_url="https://api.github.com" + self.new_url)
+        self.responses[path + "/attempts/2/jobs?per_page=100"] = {"jobs": [self.retry], "total_count": 1}
+        for url, row, annotations in ((self.old_url, job, [self.notice]), (self.new_url, self.retry, [])):
+            self.responses[url] = dict(portable, id=row["id"], name=QUALIFICATION,
+                                       output=dict(annotations_count=len(annotations)))
+            self.responses[url + "/annotations?per_page=100"] = annotations
+
+    def select(self):
+        from github_main import newest_checked_commit
+        return newest_checked_commit(self.settings, [AFTER], self.responses.__getitem__)
+
+    def test_both_successful_retries_retain_latest_gate_and_original_notice_source(self):
+        for case in self.cases:
+            with self.subTest(run=case[0]):
+                self.fixture(case)
+                gate = self.select()
+                self.assertIsNotNone(gate)
+                self.assertEqual(gate["workflow_run_id"], case[0])
+                evidence = gate["public_qualification"]
+                self.assertEqual((evidence["job_id"], evidence["run_attempt"]), (case[2], 2))
+                self.assertEqual(evidence["notice_source"], {"job_id": case[1], "run_attempt": 1})
+                self.assertEqual(evidence["before"], BEFORE)
+
+    def test_no_fallback_for_fresh_or_conflicting_evidence(self):
+        for field, value in (
+            ("id", 41), ("workflow_id", 80), ("path", "other"), ("head_sha", BEFORE),
+            ("check_suite_id", 82), ("event", "workflow_dispatch"), ("run_attempt", 2),
+            ("head_repository", {"full_name": "other/repo"}), ("head_branch", "other"),
+            ("status", "in_progress"), ("run_started_at", "2026-12-30T14:06:00Z"),
+        ):
+            with self.subTest(field=field):
+                self.fixture(self.cases[0])
+                self.previous[field] = value
+                self.assertIsNone(self.select())
+        for change in (
+            lambda: self.run.update(conclusion="failure"),
+            lambda: self.run.update(run_started_at=self.retry["started_at"]),
+            lambda: self.retry.update(runner_id=75),
+            lambda: self.original.update(conclusion="failure"),
+            lambda: self.original.update(completed_at=self.original["started_at"]),
+            lambda: self.original["steps"][0].update(started_at="2026-12-30T14:05:19Z"),
+            lambda: self.responses[self.old_url].update(check_suite={"id": 81}),
+            lambda: self.responses[self.new_url]["output"].update(annotations_count=1),
+            lambda: self.responses[self.old_url + "/annotations?per_page=100"].clear(),
+            lambda: self.responses[self.old_url + "/annotations?per_page=100"].append(self.notice),
+            lambda: self.responses[self.new_url + "/annotations?per_page=100"].append({"title": "other"}),
+            lambda: self.responses[self.new_url + "/annotations?per_page=100"].append(dict(self.notice, message="{")),
+            lambda: self.notice.update(message=self.notice["message"].replace(AFTER, BEFORE)),
+        ):
+            with self.subTest(line=change.__code__.co_firstlineno):
+                self.fixture(self.cases[0])
+                change()
+                self.assertIsNone(self.select())
+
+    def test_second_copy_requires_unbroken_history(self):
+        self.fixture(self.cases[0])
+        path = f"/repos/{REPO}/actions/runs/{self.run['id']}"
+        self.responses[path + "/attempts/2"] = dict(self.run, conclusion="failure")
+        self.run.update(run_attempt=3, run_started_at="2026-12-30T16:00:00Z")
+        self.responses[f"/repos/{REPO}/actions/jobs/{PORTABLE_JOB}"]["run_attempt"] = 3
+        url = f"/repos/{REPO}/check-runs/88"
+        copy = dict(self.retry, id=88, run_attempt=3, check_run_url="https://api.github.com" + url)
+        self.responses[path + "/attempts/3/jobs?per_page=100"] = {"jobs": [copy], "total_count": 1}
+        self.responses[url] = dict(self.responses[self.new_url], id=88)
+        self.responses[url + "/annotations?per_page=100"] = []
+        self.assertEqual(self.select()["public_qualification"]["notice_source"]["run_attempt"], 1)
+        self.retry["runner_id"] += 1
+        self.assertIsNone(self.select())
