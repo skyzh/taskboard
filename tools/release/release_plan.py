@@ -185,7 +185,7 @@ def pending_upgrade(layout, directory, previous, slots):
     target = staged_schema(slots, directory, "head")["head"]
     from release_storage import schema
     identity, source = schema(layout)
-    if source == target:
+    if source == target and slots.writer_fence is None:
         return None
     if slots.grant is not None or slots.writer_fence is None:
         raise ValueError("Pending migrations require verified exclusion of all writers.")
@@ -228,15 +228,20 @@ def activate_upgrade(layout, journal, marker, directory, slots, healthy, ticket)
         if identity != plan["identity"] or revision not in (plan["source"], plan["target"]):
             raise ValueError("Ledger or committed migration revision changed.")
         if revision == plan["source"]:
-            if slots.selected() != port:
-                raise ValueError("Candidate selected before migration.")
+            migrating = revision != plan["target"]
             backup = layout.backups / marker["backup"]
-            save_ledger_backup(layout.database, backup)
+            if slots.selected() == port:
+                save_ledger_backup(layout.database, backup)
+            elif migrating:
+                raise ValueError("Candidate selected before migration.")
+            # After selection an unchanged revision still matches source. Recheck
+            # the original snapshot on recovery without replacing it.
             require_proof(fence.verify_backup(layout.database, backup))
-            require_proof(fence.require_exclusive())
-            require_proof(fence.eligible(marker, directory, env))
-            staged_schema(slots, directory, "--db", layout.database, "--portal-reader",
-                          "--app-from", revision, "app-upgrade", env=env)
+            if migrating:
+                require_proof(fence.require_exclusive())
+                require_proof(fence.eligible(marker, directory, env))
+                staged_schema(slots, directory, "--db", layout.database, "--portal-reader",
+                              "--app-from", revision, "app-upgrade", env=env)
         if committed_schema(layout.database) != (identity, plan["target"]):
             raise ValueError("Migration did not reach the reviewed target.")
         require_proof(fence.require_exclusive())
