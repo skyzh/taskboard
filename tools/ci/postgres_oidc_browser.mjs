@@ -1,3 +1,4 @@
+import { checkInlineGraph } from './inline_graph.mjs'
 import { checkTeamReturn } from './team_return.mjs'
 import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
@@ -118,12 +119,13 @@ try {
     await checkGoalAlignment(page, board)
     await checkHumanAttention(page, board)
   }
+  await checkInlineGraph(context, board)
   await page.clock.install()
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: 850 })
     await checkTeamReturn(page, board)
   }
-  console.log('PostgreSQL OIDC browser passed mounted sign-in, project return, human-only session, signed Human attention, and Team ticket return.')
+  console.log('PostgreSQL OIDC browser passed mounted sign-in, project return, human-only session, signed Human attention, inline graph loading and fallback, and Team ticket return.')
 } finally {
   await browser.close()
 }

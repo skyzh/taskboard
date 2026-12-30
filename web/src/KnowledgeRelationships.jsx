@@ -1,6 +1,10 @@
 import React, { lazy, Suspense } from 'react'
 
-const KnowledgeGraph = lazy(() => import('./KnowledgeGraph.jsx'))
+function GraphUnavailable() {
+  return <p className="section-message" role="status">The graph could not load. Reload the page to try again.</p>
+}
+
+const KnowledgeGraph = lazy(() => import('./KnowledgeGraph.jsx').catch(() => ({ default: GraphUnavailable })))
 
 export default function KnowledgeRelationships({ entry, revision }) {
   return <section className="knowledge-relationships" aria-label="Graph view">
