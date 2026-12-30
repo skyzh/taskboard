@@ -889,6 +889,13 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertTrue(document["externalEventId"].startswith("taskboard-ready-backlog-"))
         self.assertEqual(document["delivery"], "wake")
         self.assertNotIn("failed", [call.args[0] for call in report.call_args_list])
+        with closing(fixture.service.connect()) as db:
+            scan = json.loads(db.execute("SELECT scan FROM agent_delivery_runtime WHERE owner = ?",
+                                         (fixture.owner,)).fetchone()[0])
+            episode, = scan["backlog"]
+            self.assertEqual(episode["project"], fixture.scope.project)
+            self.assertEqual(datetime.fromisoformat(episode["accepted_at"]),
+                             datetime.fromtimestamp(fixture.now, timezone.utc))
         with locked_state(fixture.state, fixture.ledger) as state:
             row, = state.execute("SELECT project, episode, accepted FROM ready_backlog_episodes").fetchall()
             self.assertEqual(tuple(row), (fixture.scope.project, 1, 1))

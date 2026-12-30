@@ -1673,7 +1673,10 @@ def create_app(
         if not write:
             pauses = cue_pauses.active(db(), owner, ledger.timestamp())
             acknowledgments = cue_pauses.acknowledged(db(), owner)
+            status = agent_delivery.status(db(), {"agent_id": owner}, can_edit=False, own_diagnostics=True,
+                                           now=datetime.fromisoformat(ledger.timestamp()))
             return {
+                "app_delivery": {k: status[k] for k in ("delivery", "runtime", "recovery", "backlog") if k in status},
                 "items": [cue_pauses.item(row) for row in pauses if ring1.visible(db(), row["project_prefix"], owner)],
                 "acknowledged_stalled": {projects.row_reference(row): row["source_event_id"] for row in acknowledgments
                                          if ring1.visible(db(), row["project_prefix"], owner)},

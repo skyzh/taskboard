@@ -140,14 +140,19 @@ def idle_recovery_status(db, owner, *, now):
         if observed <= now and after_recovery(observed, at, recovery_at):
             attempts.append((observed, at))
     attempts.sort()
-    paused_at = None
+    paused_at = deadline = None
     if len(attempts) >= LIMIT:
         opens = max(attempts[0][0] + LIMIT * IDLE_RECOVERY_INTERVAL,
                     attempts[-1][0] + IDLE_RECOVERY_INTERVAL)
+        deadline = opens.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
         if now >= opens:
-            paused_at = opens.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+            paused_at = deadline
     return {
         "attempts": len(attempts),
+        "remaining": max(0, LIMIT - len(attempts)),
+        "pause_deadline": deadline,
+        "reset_kind": ({_SIGNED: "signed_work", _OPERATOR: "operator_resume"}[recovery["operation"]]
+                       if recovery else None),
         "last_attempt_at": attempts[-1][1] if attempts else None,
         "paused": paused_at is not None,
         "reason": IDLE_RECOVERY_PAUSED_REASON if paused_at is not None else None,

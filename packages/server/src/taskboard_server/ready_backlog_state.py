@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 
 from taskboard_server.sender_journal import Journal
+import tasks_audit
 import tasks_storage
 
 
@@ -121,7 +122,35 @@ def claim(state, candidate, now, retry_at):
         return result.rowcount == 1
 
 
-def _finish(state, project, episode, retry_at, expected):
+def _record(db, owner, key, at):
+    # Distinct from accept-app-wake. This receipt never spends a recovery attempt.
+    tasks_audit.record(db, scope="operator", actor=owner, operation="accept-ready-backlog",
+                       record_type="ready-backlog", record_id=key, at=at)
+
+
+def _accepted_at(db, owner, key):
+    row = db.execute("""SELECT at FROM audit_events WHERE operation = 'accept-ready-backlog'
+                        AND actor = ? AND record_id = ? ORDER BY id DESC LIMIT 1""", (owner, key)).fetchone()
+    return row[0] if row else None
+
+
+def snapshot(state, saved):
+    """Read the latest episode per project without exposing the envelope or journal binding."""
+    db, table, where, params = _binding(state)
+    rows = db.execute(f"SELECT project, episode, active, accepted FROM {table} WHERE {where}1=1", params)
+    result = []
+    for project, episode, active, accepted in rows:
+        if not active and not accepted:
+            continue
+        at = None
+        if accepted and tasks_storage.has_table(db, "audit_events"):
+            at = _accepted_at(db, saved["owner"], event_key(saved, project, episode))
+        result.append(dict(project=project, episode=episode, active=bool(active),
+                           accepted=bool(accepted), accepted_at=at))
+    return result
+
+
+def _finish(state, project, episode, retry_at, expected, receipt=None):
     db, table, where, params = _binding(state)
     with _write(state):
         row = read(state, project)
@@ -132,11 +161,14 @@ def _finish(state, project, episode, retry_at, expected):
             UPDATE {table} SET accepted = ?, retry_at = ?
             WHERE {where}project = ? AND episode = ? AND active = 1 AND accepted = 0 AND retry_at = ?
         """, (int(retry_at is None), deadline, *params, project, episode, row.retry_at))
+        if result.rowcount and receipt:
+            owner, at = receipt
+            _record(db, owner, json.loads(row.document)["externalEventId"], at)
         return result.rowcount == 1
 
 
-def accept(state, project, episode, *, expected=None):
-    return _finish(state, project, episode, None, expected)
+def accept(state, project, episode, *, expected=None, receipt=None):
+    return _finish(state, project, episode, None, expected, receipt)
 
 
 def retry(state, project, episode, retry_at, *, expected=None):
@@ -156,6 +188,10 @@ def import_in_transaction(db, scope, source):
         if not isinstance(document, bytes) or json.loads(document).get("externalEventId") != event_key(saved, project, episode):
             raise ValueError("Ready backlog document does not match this recipient and episode.")
         db.execute("INSERT INTO sender_ready_backlog VALUES (?, ?, ?, ?, ?, ?, ?)", (scope, *row))
+        if row[4] and tasks_storage.has_table(source, "audit_events"):
+            key = event_key(saved, project, episode)
+            if at := _accepted_at(source, saved["owner"], key):
+                _record(db, saved["owner"], key, at)
         expected += 1
     if db.execute("SELECT COUNT(*) FROM sender_ready_backlog WHERE scope = ?", (scope,)).fetchone()[0] != expected:
         raise ValueError("Ready backlog episode count differs from the original.")

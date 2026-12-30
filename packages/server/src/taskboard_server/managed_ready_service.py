@@ -26,6 +26,7 @@ from taskboard_server.managed_ready_grant import GrantStopped, ManagedReadyGrant
 from taskboard_server.managed_ready_operator import (
     _POLL_SECONDS, _operator_delivery_status, _recipient_status, _verify_raft_server, locked_state,
 )
+from taskboard_server import ready_backlog_state
 from taskboard_server.ready_backlog_delivery import ReadyBacklogDelivery
 from taskboard_server.ready_wake_operator import _Parser, _private_file, _read_token, _token_fd, _uuid
 from taskboard_server.sender_journal import Journal, scope_key
@@ -411,11 +412,14 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                             readback_due = monotonic() >= next_readback or outcome in _INACTIVE
                             if enrollment is not None and readback_due and outcome != "enrollment_changed":
                                 observed_state = "stopped" if outcome in _NON_RUNNING else "running"
+                                scan = sender.inbox_batch.scan if observed_state == "running" else None
+                                if scan is not None:
+                                    scan = dict(scan, backlog=ready_backlog_state.snapshot(state, saved))
                                 _worker_observation(
                                     db, saved["owner"], enrollment, read_build(), observed_state,
                                     quiet_inbox=enrolled.app_delivery == "inbox",
                                     recovery_profile=enrolled.recovery_profile,
-                                    scan=sender.inbox_batch.scan if observed_state == "running" else None,
+                                    scan=scan,
                                 )
                                 next_readback = monotonic() + 30
                             # A skip follows a settled poll. This scope holds the

@@ -385,7 +385,7 @@ _ACTIONS = {
     "set-goal-review-time": _Action("POST", "Set or clear the daily review time for an owned goal.", {
         **_TASK, "time": "Pacific 24-hour review time as HH:MM. Send an empty string to clear it.",
     }),
-    "my-cue-pauses": _Action("GET", "Read your active watcher cue pauses and stalled-cue acknowledgments."),
+    "my-cue-pauses": _Action("GET", "Read your cue pauses, acknowledgments, Idle recovery and backlog wakes."),
     "acknowledge-stalled-cue": _Action("POST", "Acknowledge the current stalled cue on an owned In progress ticket.", {
         **_TASK, "event": "Exact ticket event number shown in the stalled cue.",
     }),

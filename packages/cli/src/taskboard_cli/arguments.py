@@ -1057,7 +1057,7 @@ def arguments(argv=None):
     attachment_remove.add_argument("ticket")
     attachment_remove.add_argument("attachment_id")
 
-    commands.add_parser("cue-pauses", help="Read your active watcher cue pauses.")
+    commands.add_parser("cue-pauses", help="Read your watcher cue pauses, Idle recovery and backlog wakes.")
     cue_ack = commands.add_parser("cue-ack", help="Acknowledge the exact stalled cue on your ticket.")
     cue_ack.add_argument("id", type=task_id)
     cue_ack.add_argument("event", type=nonblank)

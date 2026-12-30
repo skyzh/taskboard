@@ -8,6 +8,7 @@ import { createServer } from 'vite'
 let vite
 let AppDelivery
 let ProjectDelivery
+let RecoveryStatus
 
 before(async () => {
   vite = await createServer({
@@ -16,7 +17,7 @@ before(async () => {
     optimizeDeps: { noDiscovery: true },
     server: { middlewareMode: true, ws: false, hmr: false, watch: null },
   })
-  ;({ AppDelivery, ProjectDelivery } = await vite.ssrLoadModule('/src/AgentManagement.jsx'))
+  ;({ AppDelivery, ProjectDelivery, RecoveryStatus } = await vite.ssrLoadModule('/src/AgentManagement.jsx'))
 })
 
 after(() => vite?.close())
@@ -103,4 +104,35 @@ test('project evidence never substitutes for board or Idle recovery status', () 
   for (const other of [render(false), render(true, true)]) {
     assert.doesNotMatch(other, /delivery paused|accepted notifications|2030-04-01/)
   }
+})
+
+test('distinguishes the final response window, pause and reset without exposing other backlog projects', () => {
+  const at = '2030-04-01T16:00:00Z'
+  const row = {
+    runtime: { state: 'running', observed_at: at },
+    delivery: { state: 'enabled' },
+    recovery: { remaining: 0, paused: false, pause_deadline: at },
+    backlog: [
+      { project: 'T', episode: 12, accepted: false },
+      { project: 'OTHER', episode: 57, accepted: true, accepted_at: at },
+    ],
+  }
+  const render = () => renderToStaticMarkup(React.createElement(RecoveryStatus, { row, project: 'T' }))
+  const before = render()
+  assert.match(before, /0 attempts remaining.*Ready and In progress.*final response window/)
+  assert.match(before, /Quiet Inbox delivery continues/)
+  assert.match(before, /T backlog wake #12.*Pending/)
+  assert.doesNotMatch(before, /OTHER|Paused since/)
+  row.recovery = { remaining: 0, paused: true, paused_at: at }
+  assert.match(render(), /Paused since/)
+  row.recovery = { remaining: 3, latest_recovery_at: at, reset_kind: 'signed_work' }
+  row.backlog[0].accepted = true
+  assert.match(render(), /3 attempts remaining.*Signed work reset recovery.*Accepted \(time unknown\)/)
+  row.backlog[0].accepted_at = '2030-04-01T15:58:00Z'
+  assert.ok(render().includes(row.backlog[0].accepted_at))
+  row.runtime.state = 'unknown'
+  assert.match(render(), /No current worker report/)
+  assert.doesNotMatch(render(), /Pending|Accepted|remaining/)
+  row.delivery.state = 'off'
+  assert.equal(render(), '')
 })

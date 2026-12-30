@@ -142,19 +142,29 @@ def coverage(db, owners, *, now):
     return counts
 
 
-def status(db, entry, *, can_edit, now):
+def status(db, entry, *, can_edit, now, own_diagnostics=False):
     owner = entry["agent_id"]
     enrollment = get(db, owner)
     observed = db.execute(
-        """SELECT revision, mode, state, observed_at, quiet_inbox, recovery_profile FROM agent_delivery_runtime
+        """SELECT revision, mode, state, observed_at, quiet_inbox, recovery_profile, scan FROM agent_delivery_runtime
            WHERE owner = ? AND enrollment_revision = ?""", (owner, enrollment["revision"]),
     ).fetchone()
     recovery_profile = observed["recovery_profile"] if observed else None
     runtime = {"state": "unknown", "revision": None, "mode": None, "observed_at": None}
+    backlog = None
     if observed:
         at = datetime.fromisoformat(observed["observed_at"])
         if now - RUNTIME_FRESHNESS <= at <= now:
             runtime = dict(observed)
+            scan = runtime.pop("scan", None)
+            if (scan and runtime["state"] == "running" and enrollment["mechanism"] != "off"
+                    and (own_diagnostics or "project_scopes" in entry)):
+                episodes = json.loads(scan).get("backlog")
+                if episodes is not None:
+                    backlog = [row for row in episodes if (
+                        ring1.visible(db, row["project"], owner) if own_diagnostics
+                        else row["project"] in entry["project_scopes"]
+                    )]
             runtime.pop("quiet_inbox")
             runtime.pop("recovery_profile")
         else:
@@ -185,13 +195,15 @@ def status(db, entry, *, can_edit, now):
         delivery = {"state": "stopped"}
         cue = {"state": "disabled", "reason": "The worker verified that delivery is stopped."}
     stalled_cue = cue
-    if recovery and recovery["paused"]:
+    if recovery and not recovery["remaining"]:
         stalled_cue = {
             "state": "disabled",
-            "reason": "No signed Taskboard activity followed three Idle recovery wakes over at least nine minutes.",
+            "reason": ("Idle recovery paused after three unanswered wakes." if recovery["paused"] else
+                       "All three Idle recovery wakes were sent. The final response window is still open."),
         }
     return {
         **entry, **enrollment, "can_edit": can_edit, "runtime": runtime, "delivery": delivery,
         "cues": [{"kind": kind, **(stalled_cue if kind == "in_progress" else cue)} for kind in CUE_KINDS],
+        **({"backlog": backlog} if backlog is not None else {}),
         **({"recovery": recovery} if recovery is not None else {}),
     }
