@@ -574,6 +574,38 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertEqual(member["source_event"], fresh["event"])
         self.assertEqual(json.loads(self.wire[-1])["delivery"], "wake")
 
+    def test_general_acceptance_caps_unconfirmed_idle_series_without_blocking_new_work(self):
+        fixture = self.fixture
+        self.origin = int(self.origin)
+        fixture.scope = replace(fixture.scope, board_wide=True)
+        fixture.provider.on_event = lambda event: (202, {"status": "queued"}, {})
+
+        def poll(offset):
+            self.gate.read_status = lambda: "idle"
+            with patch("tasks_app_wake_activity.observation_at", return_value=self.stamp(offset)):
+                return self.poll(offset, enrollment_revision=0, app_delivery="inbox", recovery_profile="balanced")
+
+        with patch("tasks_core.timestamp", return_value=self.stamp(0)):
+            stalled = fixture.create()["task"]
+            fixture.board.invoke("advance-task", {"id": stalled, "transition": "start", "note": "Check."}, write=True)
+        for offset in (120, 300, 480):
+            self.assertEqual(poll(offset)[0], "accepted")
+            self.restart()
+        with closing(fixture.service.connect()) as db:
+            now = datetime.fromisoformat(self.stamp(660))
+            self.assertEqual(app_wake_activity.recovery_attempts(db, fixture.owner, now=now), {})
+            times, = app_wake_activity.wake_attempts(db, fixture.owner, now=now).values()
+            self.assertEqual(len(times), 3)
+        self.assertEqual(poll(660), ("idle", None))
+        with patch("tasks_core.timestamp", return_value=self.stamp(661)):
+            fresh = fixture.create()
+        fixture.provider.on_event = lambda event: (202, {"status": "queued", "delivery": event["delivery"]}, {})
+        for offset in (661, 961):
+            result, key = poll(offset)
+            self.assertEqual(result, "accepted")
+            member, = json.loads(self.history(key)["members"])
+            self.assertEqual(member["source_event"], fresh["event"])
+
     def test_exhausted_stalled_reminders_leave_one_paced_batch_for_23_new_ready_tickets(self):
         fixture = self.fixture
         self.origin = int(self.origin)

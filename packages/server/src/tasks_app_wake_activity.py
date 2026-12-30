@@ -131,9 +131,15 @@ def recovery_attempts(db, owner, *, now):
 def recovery_holds(db, owner, now):
     """A signed reset must not make a previously notified source new again."""
     reset = _latest_recovery(db, owner, "app-wake:%")
-    return {key for key, rows in _episodes(db, owner, now).items()
-            if len(rows) >= LIMIT or now < rows[-1][0] + IDLE_RECOVERY_INTERVAL
-            or (reset and not after_recovery(*rows[0][:2], reset["at"]))}
+    # Every accepted recovery also enters the general counter. Count the two
+    # limits independently so an acceptance without Idle evidence still caps
+    # sends, without treating it as a confirmed Idle wake or double counting.
+    general = _episodes(db, owner, now, operation=_ACCEPTED, record_type="app-wake:%")
+    idle = _episodes(db, owner, now)
+    held = {key for episodes in (general, idle) for key, rows in episodes.items()
+            if len(rows) >= LIMIT or (reset and not after_recovery(*rows[0][:2], reset["at"]))}
+    held.update(key for key, rows in idle.items() if now < rows[-1][0] + IDLE_RECOVERY_INTERVAL)
+    return held
 
 
 def idle_recovery_status(db, owner, *, now, visible=None):
