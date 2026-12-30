@@ -130,6 +130,8 @@ async function checkRosterBack(page, board) {
     for (const scope of ['project=T', 'scope=all']) {
       await page.goto(board + '/reports?' + scope)
       await activity.waitFor()
+      // With one visible project, Reports resolves scope=all to that project.
+      const initialQuery = reads.at(-1)
       const departure = page.waitForResponse(response => revision(new URL(response.url())))
       await activity.click()
       await departure
@@ -141,7 +143,7 @@ async function checkRosterBack(page, board) {
       await activity.waitFor()
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
       assert.equal(reads.length, 1, 'Unchanged revision should read the returning roster once')
-      assert.ok(reads[0].includes(scope))
+      assert.equal(reads[0], initialQuery, 'Back should preserve the effective Reports query')
     }
   } finally {
     await page.unroute(reports, roster)
