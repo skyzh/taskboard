@@ -77,7 +77,7 @@ class ReleaseSlotsTest(unittest.TestCase):
         http = patch.object(self.slots, "_check_http", side_effect=self.direct_check)
         self.addCleanup(http.stop)
         http.start()
-        pair = patch("release_slots.verify_rollback_ledger", autospec=True)
+        pair = patch("release_compatibility.verify_rollback_ledger", side_effect=AssertionError("CI only"))
         self.addCleanup(pair.stop)
         self.pair_check = pair.start()
 
@@ -607,7 +607,7 @@ class ReleaseSlotsTest(unittest.TestCase):
             ("direct", CANDIDATE_PORT, PRIOR_PORT, self.previous),
             ("mounted", self.digest, CANDIDATE_PORT, self.candidate),
         ])
-        self.pair_check.assert_called_once_with(Path(sys.executable), self.previous, self.candidate)
+        self.pair_check.assert_not_called()
         self.assertEqual(self.selector.read_text(encoding="ascii"), f"{CANDIDATE_PORT}\n")
 
     def test_candidate_ready_after_twenty_six_seconds_can_activate(self):
@@ -865,14 +865,6 @@ class ReleaseSlotsTest(unittest.TestCase):
         self.assertEqual((self.slots.selected(), self.layout.current.resolve()), (PRIOR_PORT, self.layout.releases / fixed))
         with closing(sqlite3.connect(self.layout.database)) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM changes").fetchone(), (2,))
-
-    def test_incompatible_ledger_pair_keeps_candidate_stopped(self):
-        self.pair_check.side_effect = ValueError("The prior release cannot read the upgraded fixture ledger.")
-        result = self.release()
-        self.assertEqual((result["status"], result["active"]), ("rejected", self.base))
-        self.assertEqual(self.events, [("direct", PRIOR_PORT, PRIOR_PORT, self.previous)])
-        self.assertEqual(set(self.processes), {self.units[PRIOR_PORT]})
-        self.assertEqual((self.slots.selected(), self.layout.current.resolve()), (PRIOR_PORT, self.previous))
 
     def test_failed_mounted_smoke_rolls_back_both_pointers_and_keeps_new_write(self):
         def smoke(digest):

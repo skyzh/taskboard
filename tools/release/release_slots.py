@@ -13,7 +13,6 @@ import time
 import managed_start
 from attended_launch_log import capture_attended_launch
 from decision_answer_launch import SHIM, accept_claim, attended_socket, deadline_open
-from release_compatibility import verify_rollback_ledger
 from release_plan import check_activation, MountedCheckFailed, ReleaseRejected, SlotCommandFailed, file_hash, verify_manifest
 from report_launch import CONFLICTS, SHIM as REPORT_SHIM
 from taskboard_server import site_branding
@@ -150,14 +149,12 @@ class ReleaseSlots:
     def _systemctl(self, *arguments):
         return self.run(["systemctl", "--user", *arguments], check=True, capture_output=True, text=True, timeout=45)
 
-    def prepare(self, port, release, previous, *, forward=False):
+    def prepare(self, port, release, previous):
         if self.selected() == port:
             raise ReleaseRejected("The Taskboard candidate port must be inactive.", "slot_selector")
         managed_start.require_enrollment(release, self.generation)
         if self.generation is not None:
             managed_start.preflight(self.ledger, self.generation)
-        if not forward:
-            verify_rollback_ledger(self.python, previous, release)
         if self.report:
             self.check_report(port, previous)
         self._launch(port, release, attempts=_CANDIDATE_STARTUP_ATTEMPTS, decision_answer=self.decision_answer,

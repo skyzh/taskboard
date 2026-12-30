@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from ci_watch import build_checked_commit, git, resolve_commit
 from preview_upgrade import verify_engines
 from preview_wire import verify_week
-from release_compatibility import applicable_public_proof, run_public_matrix
+from release_compatibility import applicable_public_proof, run_public_matrix, verify_rollback_ledger
 
 
 # Keep the last supported client across a broken main and intervening merges.
@@ -75,6 +75,8 @@ def check_pairings(repo, state, candidate, base):
         if not browser or not applicable_public_proof(proof, current, previous, {}, artifacts / previous, browser):
             raise ValueError("Incomplete preview CLI or predecessor browser checks.")
 
+    # Exercise the actual prior build reading a candidate write on a disposable ledger.
+    verify_rollback_ledger(sys.executable, sources[0], artifacts / current)
     for previous in sources:
         verify_engines(previous, artifacts / current, state, os.environ["TASKBOARD_TEST_POSTGRES_DSN"])
     verify_week(repo, base, artifacts / current, current, state)

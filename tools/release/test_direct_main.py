@@ -126,6 +126,7 @@ class MainReleaseTest(unittest.TestCase):
     def test_failed_ci_records_activity_without_contacting_pi(self):
         self.ci.write("test_sample.py", "raise RuntimeError('Intentional CI failure')")
         commit = self.ci.commit("Break the test fixture")
+        self.ci.check()
         remote = Mock()
         outcome = run_main(self.config, commit, sys.executable, remote, self.activity)
         remote.assert_not_called()
@@ -190,10 +191,10 @@ class MainReleaseTest(unittest.TestCase):
                 raise OSError("The release reply was lost after the switch")
             return outcome
 
-        with (
-            patch("deploy_main.run_matrix", return_value={"status": "pass"}) as compatibility,
-            patch("deploy_main.verify_policy_receipt"),
-        ):
+        with self.assertRaises(FileNotFoundError):
+            run_main(self.config, commit, sys.executable, Mock(), self.activity)
+        self.ci.check()
+        with patch("release_compatibility.run_matrix", side_effect=AssertionError("CI only")):
             with self.assertRaisesRegex(OSError, "reply was lost"):
                 run_main(self.config, commit, sys.executable, remote, self.activity)
             self.ci.write("web/src/title.txt", "Second verified page")
@@ -201,11 +202,11 @@ class MainReleaseTest(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "projection connection closed"):
                 run_main(self.config, commit, sys.executable, remote, self.activity)
             first = run_main(self.config, commit, sys.executable, remote, self.activity)
+            self.ci.check()
             second = run_main(self.config, next_commit, sys.executable, remote, self.activity)
-            self.assertEqual(compatibility.call_count, 2)
-            _, candidate, prior, base, _, _ = compatibility.call_args.args
-            self.assertEqual((candidate, prior, base),
-                             (second["candidate"], (self.ci.state / "artifacts" / first["candidate"]).resolve(), first["candidate"]))
+            candidate = second["evidence"]["ci"]["candidate"]
+            self.assertEqual(second["evidence"]["compatibility"],
+                             {"source": "ci", "candidate": candidate, "base": first["candidate"]})
         self.assertEqual(first["status"], second["status"])
         self.assertEqual(second["status"], "released")
         self.assertEqual(second["active"], candidate)

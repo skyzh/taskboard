@@ -190,10 +190,7 @@ def pending_upgrade(layout, directory, previous, slots):
     if slots.grant is not None or slots.writer_fence is None:
         raise ValueError("Pending migrations require verified exclusion of all writers.")
     plan = {"identity": identity, "source": source, "target": target}
-    if not slots.development_fix_forward:
-        from release_compatibility import verify_rollback_ledger
-        verify_rollback_ledger(slots.python, previous, directory)
-    # Require the recovery build to read the upgraded rehearsal ledger.
+    # Keep the host's approval bound to this transition and release pair.
     require_proof(slots.writer_fence.rehearse(previous, directory, plan))
     return plan
 
