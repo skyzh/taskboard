@@ -196,10 +196,9 @@ signal.pause()
         config = dict(operator_uid=os.getuid(), current=str(f.layout.current), releases=str(f.layout.releases),
                       ledger=str(db), backups=str(f.layout.backups), lock=str(f.layout.lock), queue=str(root / "queue"),
                       slots=settings, unit="fixture.service", checks_package="fixture", checks_manifest=f.base,
-                      suites=[], mount="/fixture")
+                      suites=["priority", "restart"], mount="/fixture")
         self.assertNotIn("notification_worker", config)
-        receipt = dict(schema_version=1, status="pass", manifest_sha256=f.digest, checks=[dict(status="pass")])
-        self.enterContext(patch.object(operator, "fixture_verifier", return_value=lambda *_: [receipt]))
+        self.enterContext(patch.object(operator, "fixture_verifier", side_effect=AssertionError("CI only")))
         self.enterContext(patch.object(operator, "mounted_verifier", return_value=f.smoke))
         no_sender = self.enterContext(patch.object(operator, "checked_worker", side_effect=AssertionError))
         self.enterContext(patch("release_slots.ReleaseSlots._check_http", side_effect=f.direct_check))
@@ -212,6 +211,10 @@ signal.pause()
 
         with self.assertRaises(RuntimeError):
             release()
+        journal = operator.checked_main_receipt(config, "a"*40).with_suffix(".activation")
+        report, = json.loads(journal.read_bytes())["execution"]["checks"]
+        self.assertEqual((report["commit"], report["manifest_sha256"], report["base"]), ("a"*40, f.digest, f.base))
+        self.assertEqual(report["checks"], [{"id": "artifact-manifest", "status": "pass"}])
         self.assertEqual(release_plan.committed_schema(db)[1], "0024_request_tags")
         self.assertTrue(case.gate.hold.exists())
         self.assertIsNotNone(prior.poll())

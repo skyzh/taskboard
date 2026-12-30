@@ -4,7 +4,7 @@ from pathlib import Path
 import json
 from subprocess import CalledProcessError, CompletedProcess
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import operator_files
 import operator_units
@@ -103,13 +103,11 @@ class InstalledUpdateTest(unittest.TestCase):
 
     def deploy(self, *, hosted=True):
         s = self.slots
-        checks = Mock(return_value=[{"schema_version": 1, "status": "pass", "manifest_sha256": s.digest,
-                                     "checks": [{"status": "pass"}]}])
         with (
             self.archive.open("rb") as source,
             patch("operator_deploy.__file__", str(self.launcher)),
             patch("operator_deploy.ReleaseSlots", return_value=s.slots),
-            patch("operator_deploy.fixture_verifier", return_value=checks),
+            patch("operator_deploy.fixture_verifier", side_effect=AssertionError("CI only")),
             patch("operator_deploy.mounted_verifier", return_value=s.smoke),
             patch("operator_deploy.service_restart", return_value=self.restart),
             patch("operator_deploy.checked_worker",

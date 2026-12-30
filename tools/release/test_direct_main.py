@@ -33,6 +33,20 @@ from watch_main_ci import ACTIONS, API, REPO, WORKFLOW, main as main_ci, poll, p
 
 
 class MainReleaseTest(unittest.TestCase):
+    def test_checked_transfer_rejects_a_changed_manifest_and_health_package(self):
+        layout, digest = self.prepare_target()
+        release = layout.current.resolve()
+        commit = self.ci.check()["commit"]
+        job = {"candidate": digest, "base": "b" * 64}
+        report, = operator_deploy.checked_transfer(commit, release, job)
+        self.assertEqual(report["manifest_sha256"], digest)
+        (release / "SHA256SUMS").write_bytes(b"changed")
+        with self.assertRaisesRegex(ReleaseRejected, "Transferred manifest"):
+            operator_deploy.checked_transfer(commit, release, job)
+        with self.assertRaisesRegex(ReleaseRejected, "manifest"):
+            operator_deploy.mounted_verifier(layout, release, digest, sys.executable,
+                                             self.config["mount"], ["Avery=" + digest])
+
     def test_wrong_operator_is_rejected_before_release_or_worker_setup(self):
         with patch("os.getuid", return_value=1), patch("operator_deploy.deployment_layout") as layout:
             for uid in (None, True, "1", 2):

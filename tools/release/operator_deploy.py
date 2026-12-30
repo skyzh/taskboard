@@ -63,6 +63,7 @@ def service_restart(unit, run=subprocess.run):
 def mounted_verifier(layout, package, package_manifest, python, mount, avatars,
                      run=subprocess.run, pause=time.sleep, *, slots=None):
     package = Path(package).resolve(strict=True)
+    verify_manifest(package, package_manifest)
     if not avatars:
         raise ValueError("Configure an expected mounted avatar for the release smoke check.")
 
@@ -229,6 +230,17 @@ def read_main_state(config, layout, commit, *, attempt=None, slots=None):
                 **({"original": original} if original is not None else {})}
 
 
+def checked_transfer(commit, artifact, job):
+    """Bind the verified transfer to the trusted build host’s checked revision."""
+    # extract_transfer has already verified every file against the supplied digest.
+    digest = file_hash(artifact / "SHA256SUMS")
+    if digest != job["candidate"]:
+        raise ReleaseRejected("Transferred manifest differs from the checked build.", "artifact")
+    return [{"schema_version": 1, "status": "pass", "manifest_sha256": digest,
+             "commit": commit, "base": job["base"],
+             "checks": [{"id": "artifact-manifest", "status": "pass"}]}]
+
+
 def receive_checked_main(config, layout, commit, candidate, base, source, verify, restart, healthy, *,
                          slots=None, attempt=None, preflight=None, bind_health=None, update_installed=False):
     if any(re.fullmatch("[0-9a-f]{64}", digest) is None for digest in (candidate, base)):
@@ -274,7 +286,7 @@ def receive_checked_main(config, layout, commit, candidate, base, source, verify
             if (saved or update_installed) and installed is None:
                 raise ReleaseRejected("Use the installed operator to recover the original checked update.")
             started = datetime.now(timezone.utc)
-            stage = "fixtures"
+            stage = "artifact"
             try:
                 job = {"ticket": ticket, "candidate": candidate, "base": base}
                 reports = activation["execution"]["checks"] if activation is not None else verify(artifact, job)
@@ -381,7 +393,6 @@ def run_config(config, record, run=subprocess.run, *, checked_main=None, candida
         wire_writer_fence(layout, slots, writer_host, checked_main, update_installed)
         slots.writer_fence.separate_sender = "notification_worker" in config
     package, pin = config["checks_package"], config["checks_manifest"]
-    verify = fixture_verifier(package, pin, python, config["suites"])
     restart = service_restart(config["unit"], run)
     mounted = mounted_verifier(layout, package, pin, python, config["mount"], config.get("avatars", ()), run,
                                slots=slots)
@@ -416,9 +427,11 @@ def run_config(config, record, run=subprocess.run, *, checked_main=None, candida
         return healthy, installed
 
     if checked_main is not None:
+        verify = partial(checked_transfer, checked_main)
         return receive_checked_main(config, layout, checked_main, candidate, base, source, verify, restart, mounted,
                                     slots=slots, attempt=attempt, preflight=preflight, bind_health=bind_health,
                                     update_installed=update_installed)
+    verify = fixture_verifier(package, pin, python, config["suites"])
     healthy, _ = bind_health(False)
     return drain_queue(config["queue"], layout, config["artifacts"], verify, restart, healthy, record,
                        partial(apply_app, slots=slots))
