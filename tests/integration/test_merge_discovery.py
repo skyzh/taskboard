@@ -129,7 +129,7 @@ class MergeDiscoveryTest(fixtures.BackendTestCase):
             for table in ("extension_deliveries", "extension_notifications"):
                 self.assertEqual(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
 
-    def test_ci_only_stale_confirmation_warns_without_recording_or_extra_reads(self):
+    def test_ci_only_stale_confirmations_refresh_without_recording_or_extra_reads(self):
         config = json.dumps({"T": {"github-events": {
             "repository": "example/board", "merge": False, "ci_jobs": {},
         }}})
@@ -147,8 +147,9 @@ class MergeDiscoveryTest(fixtures.BackendTestCase):
         self.board.action(self.author, "fetch-github", payload, status=424)
         code, report = self.scheduled(remaining=100, merged=True, config=config)
         self.assertEqual(code, 0, report)
-        self.assertEqual(report["merge_discovery_warning"], "stale")
-        self.assertEqual(report["merge_coverage"]["stale"], 1)
+        self.assertIsNone(report["merge_discovery_warning"])
+        self.assertEqual(report["merge_coverage"]["stale"], 0)
+        self.assertIn("/repos/example/board/pulls/2", self.reads)
         self.assertIn("/repos/example/board/pulls/13", self.reads)
         self.assertIn("/repos/example/board/pulls/3", self.reads)
         self.assertIn("/repos/example/board/pulls/1", self.reads)
@@ -165,6 +166,56 @@ class MergeDiscoveryTest(fixtures.BackendTestCase):
         items = self.board.action(self.author, "task-activity", query_string={"id": ticket})["items"]
         self.assertEqual([r["actor"] for r in items if (r.get("context") or {}).get("github_event") == "pull-merged"],
                          [owner])
+
+    def test_ci_only_rotation_under_load(self):
+        config = json.dumps({"T": {"github-events": {
+            "repository": "example/board", "merge": False, "ci_jobs": {},
+        }}})
+        app = self.board.app(portal_reader=True, project_extensions=ext.configuration(config))
+        self.author, _ = self.board.login(app, "Blake")
+        for number in range(1, 23):
+            self.link(number)
+        with closing(self.board.connect()) as db, write(db):
+            for source in range(1, 11):
+                ext.save_status(db, source, "closed", "2030-01-01T06:00:00Z")
+            for source in range(11, 18):
+                ext.save_status(db, source, "open", "2030-01-01T07:00:00Z")
+            ext.save_status(db, 11, None, "2030-01-01T08:00:00Z")
+        code, report = self.scheduled(remaining=100, merged=True, config=config)
+        self.assertEqual(code, 0, report)
+        pulls = [int(path.split("/")[-1]) for path in self.reads if "/pulls/" in path]
+        self.assertCountEqual(pulls, [1, 12, 13, 14, 15, 18, 19, 20, 21, 22])
+        self.assertEqual(report["merge_coverage"]["stale"], 3)
+        self.assertEqual(len(self.reads), 21)
+        self.reads.clear()
+        code, report = self.scheduled(remaining=100, merged=True, config=config)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["merge_coverage"]["stale"], 0)
+        self.assertIn("/repos/example/board/pulls/2", self.reads)
+        self.assertIn("/repos/example/board/pulls/11", self.reads)
+
+    def test_ci_only_substitution_respects_paginated_read_budget(self):
+        config = json.dumps({"T": {"github-events": {
+            "repository": "example/board", "merge": False,
+            "ci_jobs": {"tracked_checks": [{"name": "Tracked", "app_id": 17}]},
+        }}})
+        app = self.board.app(portal_reader=True, project_extensions=ext.configuration(config))
+        self.author, _ = self.board.login(app, "Blake")
+        for number in range(1, 18):
+            self.link(number)
+        with closing(self.board.connect()) as db, write(db):
+            watcher_config.save(db, "T", {"expected_revision": 0,
+                                          "settings": dict(watcher_config.DEFAULTS, ci_mode="summary")})
+            for source in range(1, 11):
+                ext.save_status(db, source, "closed", "2030-01-01T06:00:00Z")
+            for source in range(11, 18):
+                ext.save_status(db, source, "open", "2030-01-01T07:00:00Z")
+        code, report = self.scheduled(remaining=100, config=config)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(len(self.reads), 31)
+        self.assertEqual(sum(path.endswith("/check-runs") for path in self.reads), 25)
+        self.assertEqual(report["merge_coverage"]["stale"], 4)
+        self.assertNotIn("/repos/example/board/pulls/14", self.reads)
 
     def test_observed_gap_does_not_warn_about_discovery(self):
         self.link(1)

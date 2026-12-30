@@ -66,6 +66,7 @@ def _metadata_sources(db, configured, *, limit):
     omit = "AND sources.id NOT IN (" + ",".join("?" for _ in excluded) + ")" if excluded else ""
     routine = db.execute(
         f"""SELECT sources.*, status.attempted_at AS last_full,
+                (status.state = 'closed' OR status.merge_commit IS NOT NULL) AS resolved,
                 MAX(status.attempted_at) OVER () AS newest_full,
                 MAX(CASE WHEN status.checked_at > COALESCE(status.attempted_at, '')
                          THEN status.checked_at END) OVER () AS newest_light
@@ -92,7 +93,7 @@ def _metadata_sources(db, configured, *, limit):
     return (priority + routine)[:limit]
 
 
-def _unresolved(db, configured, *, include_ci=False):
+def _unresolved(db, configured, *, include_ci=False, by_attempt=False):
     from tasks_knowledge import active_sql
 
     filters, args = [], []
@@ -110,7 +111,7 @@ def _unresolved(db, configured, *, include_ci=False):
         WHERE s.kind = 'github' AND g.merge_commit IS NULL AND COALESCE(g.state, '') <> 'closed'
           AND EXISTS (SELECT 1 FROM task_sources ts JOIN tasks ON tasks.id = ts.task_id
                       WHERE ts.source_id = s.id AND {active_sql(db, 'tasks.id')} AND ({" OR ".join(filters)}))
-        ORDER BY COALESCE(g.checked_at, ''), s.id
+        ORDER BY COALESCE(g.{'attempted_at' if by_attempt else 'checked_at'}, ''), s.id
     """, args).fetchall()
 
 
@@ -147,16 +148,15 @@ def _coverage(db, configured):
             "stale": sum(age >= extensions.STALE_AFTER.total_seconds() for age in ages)}
 
 
-def _stale_ci_pull(db, configured, selected):
-    """Use one routine slot for a checked PR waiting behind resolved history."""
+def _stale_ci_pulls(db, configured, selected):
+    """Rotate past failed refreshes, which advance attempted_at but not checked_at."""
     ci_only = {project: options for project, options in configured.items()
                if (rule := options.get(extensions.EVENTS)) and rule.merge is None and rule.ci_jobs is not None}
     cutoff = datetime.fromisoformat(ledger.timestamp()) - extensions.STALE_AFTER
-    overdue = (row for row in _unresolved(db, ci_only, include_ci=True)
-               if row["id"] not in selected and (checked := _time(row["checked_at"]))
-               and datetime.fromisoformat(checked) <= cutoff)
-    # A failed refresh advances attempted_at but not checked_at. Rotate past it.
-    return min(overdue, key=lambda row: (row["attempted_at"] or "", row["id"]), default=None)
+    for row in _unresolved(db, ci_only, include_ci=True, by_attempt=True):
+        if row["id"] not in selected and (checked := _time(row["checked_at"])):
+            if datetime.fromisoformat(checked) <= cutoff:
+                yield row
 
 
 def _spare_pulls(db, configured, attempted, remaining):
@@ -399,9 +399,12 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
     elif not pending and len(candidates) == _BATCH_SIZE:
         # Leave priority waits and both FIFO heads in place. Webhook and
         # merge catch-up passes keep their original selection and budgets.
-        stale = _stale_ci_pull(db, configured, routine_ids)
-        if stale is not None:
-            candidates[-1] = (stale, None, ())
+        history = [i for i in range(len(priority) + 2, len(routine)) if routine[i]["last_full"]]
+        # Without excess history, retain the single tail fallback. Never
+        # displace an unattempted link or either queue head.
+        slots = [i for i in history if routine[i]["resolved"]] or history[-1:]
+        for index, stale in zip(slots, _stale_ci_pulls(db, configured, routine_ids)):
+            candidates[index] = (stale, None, ())
     metadata_only = False
     while candidates:
         source, project, cues = candidates.pop(0)
