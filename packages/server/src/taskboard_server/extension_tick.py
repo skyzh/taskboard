@@ -18,14 +18,19 @@ from tasks_stamp import StampReader, refresh_approvals
 from tasks_storage import Postgres, open_sqlite, write
 
 
-def refresh_projects(db, configured, url, release, budget, after_refresh):
+def refresh_projects(db, configured, url, release, budget, after_refresh, *, discovery=None):
     """Run one refresh and its optional follow-up with a common read budget."""
     report = refresh(db, GitHubReader(transport=budget.send, token=budget.token), configured,
                      release_source=release, board_url=url, require_reads=budget.require, report_coverage=True)
-    coverage = report["merge_coverage"]
-    report["merge_discovery_warning"] = (
-        "stale" if coverage["stale"] else "unknown_age" if coverage["unknown_age"] else None
-    )
+    coverage = report.get("merge_coverage")
+    if isinstance(coverage, dict) and all(type(coverage.get(k)) is int and coverage[k] >= 0
+                                          for k in ("stale", "unknown_age")):
+        warning = "stale" if coverage["stale"] else "unknown_age" if coverage["unknown_age"] else None
+        report["merge_discovery_warning"] = warning
+        if discovery is not None:
+            # Capture only these counts before intake, which can fail independently.
+            discovery.update(merge_discovery_warning=warning,
+                             merge_coverage={"stale": coverage["stale"], "unknown_age": coverage["unknown_age"]})
     if after_refresh and not report["errors"] and not report.get("deferred"):
         report["main_ci"] = after_refresh(db, configured, budget, url)
     return report
@@ -61,6 +66,7 @@ class HourlyExtensions:
 
     def tick(self):
         self.stage = "refresh"
+        self.discovery = {}
         now = int(self.clock())
         with self.runtime.connection() as db:
             last = db.execute("SELECT value FROM board_settings WHERE key = ?", (self.key,)).fetchone()
@@ -80,17 +86,18 @@ class HourlyExtensions:
                     return intake(db, configured, budget, board, directory=Path(folder))
             # The Pi extension tick uses public reads, even if the web app has a token.
             budget = ScheduledReadBudget(db, connection=self.runtime.connection)
-            report = refresh_projects(db, configured, url, CHECKOUT or PACKAGE, budget, callback)
+            report = refresh_projects(db, configured, url, CHECKOUT or PACKAGE, budget, callback,
+                                      discovery=self.discovery)
             if report["errors"]:
-                return {"status": "failed", "at": now, "stage": "refresh"}
+                return {"status": "failed", "at": now, "stage": "refresh", **self.discovery}
             ci = report.get("main_ci")
             if report.get("deferred") or (isinstance(ci, dict) and ci.get("deferred")):
-                return {"status": "deferred", "at": now}
+                return {"status": "deferred", "at": now, **self.discovery}
             self.stage = "checkpoint"
             with write(db):
                 db.execute("""INSERT INTO board_settings (key, value) VALUES (?, ?)
                               ON CONFLICT (key) DO UPDATE SET value = excluded.value""", (self.key, str(now)))
-            return {"status": "completed", "at": now}
+            return {"status": "completed", "at": now, **self.discovery}
 
     def run(self, stop):
         while not stop.is_set():
@@ -98,7 +105,7 @@ class HourlyExtensions:
                 self.status = self.tick()
             except Exception:
                 # Keep provider payloads, cursor contents and private paths out of status.
-                self.status = {"status": "failed", "at": int(self.clock()), "stage": self.stage}
+                self.status = {"status": "failed", "at": int(self.clock()), "stage": self.stage, **self.discovery}
             stop.wait(max(1, self.status["at"] + 3600 - self.clock()))
 
 
