@@ -1,3 +1,4 @@
+import IdentitySelect from './IdentitySelect.jsx'
 import React, { useState } from 'react'
 import { queryPath, request, useResource } from './data.js'
 import { projectFilters } from './projectScope.js'
@@ -32,8 +33,9 @@ function LineEditor({ memberships, assignments, refresh, paused }) {
   if (!current) return <p>No agents available.</p>
   const saved = assignments[current.key] || ''
   const value = parent ?? saved
-  function option(row) {
-    return <option key={row.key} value={row.key}>{profileName(row.key, row.profile)}{row.kind === 'team_dri' ? ' · Team DRI' : ''}</option>
+  function identity(row) {
+    const name = profileName(row.key, row.profile)
+    return { id: row.key, name: row.kind === 'team_dri' ? `${name} · Team DRI` : name }
   }
   async function save(event) {
     event.preventDefault()
@@ -53,18 +55,19 @@ function LineEditor({ memberships, assignments, refresh, paused }) {
     }
   }
   return <form onSubmit={save}>
-    <label>Agent<select disabled={pending} value={current.key} onChange={event => {
-      setAgent(event.target.value)
-      setParent(null)
-      setNotice('')
-    }}>{agents.map(option)}</select></label>
-    <label>Reports to<select disabled={pending || paused} value={value} onChange={event => {
-      setParent(event.target.value)
-      setNotice('')
-    }}>
+    <IdentitySelect label="Agent" searchLabel="Search agents" people={agents.map(identity)} describe={person => person.name}
+      disabled={pending} value={current.key} onChange={id => {
+        setAgent(id)
+        setParent(null)
+        setNotice('')
+      }} />
+    <IdentitySelect key={current.key} label="Reports to" searchLabel="Search managers" people={rows.filter(row => row.kind === 'human').map(identity)}
+      describe={person => person.name} disabled={pending || paused} value={value} onChange={id => {
+        setParent(id)
+        setNotice('')
+      }}>
       <option value="">Unassigned</option>
-      {rows.filter(row => row.kind === 'human').map(option)}
-    </select></label>
+    </IdentitySelect>
     {paused ? <p>Manager edits are paused during the upgrade.</p>
       : <button type="submit" disabled={pending || value === saved}>Save reporting line</button>}
     <p role="status">{notice}</p>

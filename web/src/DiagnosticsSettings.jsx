@@ -1,3 +1,4 @@
+import IdentitySelect from './IdentitySelect.jsx'
 import React, { useState } from 'react'
 import { queryPath, request, useResource } from './data.js'
 import { ResourceStatus } from './shared.jsx'
@@ -108,13 +109,11 @@ export default function DiagnosticsSettings({ project, projects, revision, onPro
         </select>
       </label>
       <ResourceStatus resource={roster} label="investigators" />
-      <label>Investigator
-        <select required={values.enabled} value={selected?.id || ''} disabled={saving || !roster.data}
-          onChange={event => change({ investigator: event.target.value || null })}>
-          <option value="">Choose an agent</option>
-          {agents.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
-        </select>
-      </label>
+      <IdentitySelect key={destination?.prefix} label="Investigator" searchLabel="Search investigators" people={agents} describe={agent => agent.name}
+        required={values.enabled} value={selected?.id || ''} disabled={saving || !roster.data}
+        onChange={id => change({ investigator: id || null })}>
+        <option value="">Choose an agent</option>
+      </IdentitySelect>
       {roster.data && !agents.length && <p>No agents can access the destination project.</p>}
       <label className="settings-welcome-banner"><input type="checkbox" role="switch"
         checked={Boolean(values.resume_investigations)} disabled={saving}

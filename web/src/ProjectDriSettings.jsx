@@ -1,3 +1,4 @@
+import IdentitySelect from './IdentitySelect.jsx'
 import React, { useState } from 'react'
 import { BoardLink } from './BoardNavigation.jsx'
 import { queryPath, request, useResource } from './data.js'
@@ -120,16 +121,14 @@ function DriRemoval({ path, project, directory, onChanged }) {
     <h4 id="project-dri-removal">Remove a DRI</h4>
     {!items.length && !result && <p>No DRIs are available to remove from this project.</p>}
     {items.length > 0 && <form className="ownership-form" onSubmit={loadPreview}>
-      <label>DRI to remove
-        <select value={principal} required disabled={busy} onChange={event => {
-          setPrincipal(event.currentTarget.value)
+      <IdentitySelect label="DRI to remove" searchLabel="Search DRIs" people={items} describe={displayName}
+        value={principal} required disabled={busy} onChange={id => {
+          setPrincipal(id)
           setPreview(null)
           setResult(null)
         }}>
-          <option value="">Choose a DRI</option>
-          {items.map(item => <option key={item.id} value={item.id}>{displayName(item)}</option>)}
-        </select>
-      </label>
+        <option value="">Choose a DRI</option>
+      </IdentitySelect>
       <button type="submit" disabled={!selected || busy}>Preview removal</button>
     </form>}
     {preview && <form className="ownership-form project-dri-preview" onSubmit={remove}>
@@ -147,14 +146,11 @@ function DriRemoval({ path, project, directory, onChanged }) {
           <p>{item.message}</p>
         </li>)}</ul>
       </>}
-      <label>Destination for assignments
-        <select value={destination} onChange={event => setDestination(event.currentTarget.value)}
-          disabled={busy || previewBlocked} required>
-          <option value="">Choose a destination</option>
-          <option value="unassigned">Unassigned</option>
-          {preview.destinations.map(item => <option key={item.id} value={item.id}>{displayName(item)}</option>)}
-        </select>
-      </label>
+      <IdentitySelect label="Destination for assignments" searchLabel="Search destinations" people={preview.destinations} describe={displayName}
+        value={destination} onChange={setDestination} disabled={busy || previewBlocked} required>
+        <option value="">Choose a destination</option>
+        <option value="unassigned">Unassigned</option>
+      </IdentitySelect>
       <div className="project-dri-actions">
         <button type="submit" disabled={busy || !destination || previewBlocked}>
           {busy ? 'Removing…' : `Remove ${preview.dri.name} from ${project}`}

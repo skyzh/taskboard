@@ -1,3 +1,4 @@
+import IdentitySelect from './IdentitySelect.jsx'
 import React, { useRef, useState } from 'react'
 import { request, useResource } from './data.js'
 import { ResourceStatus, Timestamp } from './shared.jsx'
@@ -35,7 +36,8 @@ export default function RingOneSettings({ project, revision, onChanged }) {
       if (!allowed && response.receipt && !response.project) setAccessRemoved(true)
       heading.current?.focus()
       if (allowed) setChoice('')
-      setResult({ message: allowed ? `Added ${person.name} to Ring 1.` : `Removed Ring 1 access for ${person.name}.` })
+      const name = `${identityLabel(person)} (${person.id})`
+      setResult({ message: allowed ? `Added ${name} to Ring 1.` : `Removed Ring 1 access for ${name}.` })
       onChanged()
     } catch (error) {
       setResult({ error: true, message: error.message })
@@ -68,12 +70,10 @@ export default function RingOneSettings({ project, revision, onChanged }) {
             event.preventDefault()
             if (selected) change(selected, true)
           }}>
-            <label>Add a person or agent
-              <select value={selected?.id || ''} onChange={event => setChoice(event.target.value)} disabled={disabled} required>
-                <option value="">Choose a verified person or agent</option>
-                {data.choices.map(person => <option key={person.id} value={person.id}>{identityLabel(person)}</option>)}
-              </select>
-            </label>
+            <IdentitySelect label="Add a person or agent" searchLabel="Search eligible members" people={data.choices} describe={identityLabel}
+              value={selected?.id || ''} onChange={setChoice} disabled={disabled} required>
+              <option value="">Choose a verified person or agent</option>
+            </IdentitySelect>
             <button type="submit" disabled={disabled || !selected}>Add member</button>
           </form>
         )}
