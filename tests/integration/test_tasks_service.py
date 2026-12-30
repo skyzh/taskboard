@@ -6937,6 +6937,33 @@ class TasksServiceTest(BackendTestCase):
         self.assertEqual(len(after["tasks"]["items"]), 100)
         self.assertEqual([row["task_id"] for row in after["outcomes"]["items"]], [1])
 
+    def test_schedules_reuse_metadata_only_within_one_read(self):
+        import tasks_storage
+
+        app = self.app(portal_reader=True)
+        owner, owner_id = self.login(app, "Avery")
+        reader, _ = self.login(app, "Blake")
+        for key in ("first", "second"):
+            self.action(owner, "recurring-add", {
+                "project": "T", "key": key, "title": key, "step": "Check the fixture.",
+                "cadence_hours": 24, "next_at": "2099-01-01T00:00:00Z",
+            })
+
+        path = "/api/v1/schedules?view=team&project=T"
+        with patch.object(tasks_storage, "_has_table", wraps=tasks_storage._has_table) as checks:
+            for client, editable in ((owner, True), (reader, False)):
+                checks.reset_mock()
+                rows = self.call(client, path).json["recurring"]
+                self.assertEqual([(row["title"], row["owner"], row["editable"]) for row in rows],
+                                 [("first", owner_id, editable), ("second", owner_id, editable)])
+                self.assertEqual(sum(call.args[1] == "recurring_review_runs" for call in checks.call_args_list), 1)
+                self.assertIsNone(tasks_storage._schema.get())
+
+        with patch.object(BoardQueries, "schedules", side_effect=RuntimeError("fixture read failed")):
+            with patch.dict(app.config, TESTING=True), self.assertRaisesRegex(RuntimeError, "fixture read failed"):
+                self.call(reader, path)
+        self.assertIsNone(tasks_storage._schema.get())
+
     def test_team_schedules_show_and_edit_only_visible_active_goal_reviews(self):
         from tasks_projects import register
         from tasks_ring1 import mark_private
