@@ -209,14 +209,14 @@ def _visible_enrollments(db, enrollments, roster, principal, project=None, *, vi
         yield prefix, enrolled
 
 
-def reporter_health(db, enrollments, roster, *, project, principal, now, visible_agents=None):
+def reporter_health(db, enrollments, roster, *, project, principal, now, visible_agents=None, visible=None):
     """Read scoped reporter evidence independently of the chart's selected period."""
     rows = []
     end = now.replace(second=0, microsecond=0)
     start = end - REPORTER_HEALTH_WINDOW
-    for prefix, enrolled in _visible_enrollments(
-        db, enrollments, roster, principal, project, visible_agents=visible_agents,
-    ):
+    if visible is None:
+        visible = _visible_enrollments(db, enrollments, roster, principal, project, visible_agents=visible_agents)
+    for prefix, enrolled in visible:
         rows.extend(project_reporter_health(db, prefix, enrolled, start, end, now))
     return {"window_seconds": int(REPORTER_HEALTH_WINDOW.total_seconds()), "reporters": rows}
 
@@ -323,11 +323,13 @@ def merge_project_samples(slots):
                    "directory_activity": None}
 
 
-def all_projects(db, enrollments, roster, *, principal, start, end, now):
+def all_projects(db, enrollments, roster, *, principal, start, end, now, visible=None):
     names = {}
     samples = defaultdict(lambda: defaultdict(list))
     coverage = []
-    for project, agents in _visible_enrollments(db, enrollments, roster, principal):
+    if visible is None:
+        visible = _visible_enrollments(db, enrollments, roster, principal)
+    for project, agents in visible:
         enrolled = {agent["ledger_key"]: agent["name"] for agent in agents}
         names.update(enrolled)
         observed_through = None
