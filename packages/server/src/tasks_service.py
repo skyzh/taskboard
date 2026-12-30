@@ -5737,7 +5737,7 @@ def create_app(
             raise RequestError("Choose view=team or omit view for your schedules.")
         actor = current_actor(required=view == "team" and not portal_reader)
         project = project_scope(request.args)
-        with tasks_storage.read(db()):
+        with tasks_storage.read_with_schema_cache(db()):
             return query().schedules(project, actor["ledger_key"] if actor else None, team=view == "team")
 
     @app.get("/api/v1/schedules/<identifier>")
