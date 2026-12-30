@@ -873,28 +873,31 @@ def peer_timings(db, scope, context, bounds, first, end):
     return {**counts, "timings": {name: timing.summarize() for name, timing in stages.items()}}
 
 
-def simultaneous_peak(points):
-    active = Counter()
-    peak = 0
-    # Negative changes (ends) sort before positive changes (starts).
-    for _, change, identity in sorted(points):
-        active[identity] += change
-        if not active[identity]:
-            del active[identity]
-        peak = max(peak, len(active))
-    return peak
-
-
 def bucket_peaks(intervals, first, width, count):
-    buckets = [[] for _ in range(count)]
+    """Count distinct active identities across half-open buckets in one sweep."""
+    limit = first + width * count
+    points = []
     for identity, start, end in intervals:
-        left = max(0, (start - first) // width)
-        right = min(count, (end - first + width - 1) // width)
-        for index in range(left, right):
-            lower = first + index * width
-            upper = lower + width
-            buckets[index].extend(((max(start, lower), 1, identity), (min(end, upper), -1, identity)))
-    return [simultaneous_peak(bucket) for bucket in buckets]
+        start, end = max(first, start), min(limit, end)
+        if start < end:
+            points.append((start, 1, identity))
+            points.append((end, -1, identity))
+
+    # At equal times, ends precede the bucket boundary and starts follow it.
+    # This counts carried runs even if they end before any new start.
+    points.extend((first + index * width, 0, None) for index in range(count))
+    active = Counter()
+    peaks = []
+    for _, change, identity in sorted(points):
+        if change == 0:
+            peaks.append(len(active))
+        else:
+            active[identity] += change
+            if not active[identity]:
+                del active[identity]
+            if change > 0:
+                peaks[-1] = max(peaks[-1], len(active))
+    return peaks
 
 
 def snapshot(db, period, now=None, *, base="", watcher_task=None, project=None, principal=None,
