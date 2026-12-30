@@ -71,7 +71,7 @@ export default function RingOneSettings({ project, revision, onChanged }) {
             if (selected) change(selected, true)
           }}>
             <IdentitySelect label="Add a person or agent" searchLabel="Search eligible members" people={data.choices} describe={identityLabel}
-              value={selected?.id || ''} onChange={setChoice} disabled={disabled} required>
+              value={selected?.id || ''} onChange={setChoice} disabled={disabled} searchDisabled={busy} required>
               <option value="">Choose a verified person or agent</option>
             </IdentitySelect>
             <button type="submit" disabled={disabled || !selected}>Add member</button>

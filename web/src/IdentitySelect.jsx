@@ -1,7 +1,10 @@
 import React, { useState } from 'react'
 import { identityOptions, identityPage, pageSize } from './identityOptions.js'
 
-export default function IdentitySelect({ label, searchLabel = 'Search people and agents', people, describe, value, onChange, disabled, required, children }) {
+export default function IdentitySelect({
+  label, searchLabel = 'Search people and agents', people, describe, value, onChange,
+  disabled, searchDisabled = disabled, required, children,
+}) {
   const [query, setQuery] = useState('')
   const [offset, setOffset] = useState(0)
   const searchable = people.length > pageSize
@@ -15,7 +18,7 @@ export default function IdentitySelect({ label, searchLabel = 'Search people and
   return <div className="settings-preference identity-select">
     {searchable && <>
       <label>{searchLabel}
-        <input type="search" value={query} disabled={disabled} placeholder="Filter by name or ID"
+        <input type="search" value={query} disabled={searchDisabled} placeholder="Filter by name or ID"
           onKeyDown={event => { if (event.key === 'Enter') event.preventDefault() }}
           onChange={event => { setQuery(event.target.value); setOffset(0) }} />
       </label>
