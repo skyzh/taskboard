@@ -288,7 +288,7 @@ export function watchBoardRevision(onChange, onStatus, { websocket = false, inte
   }
 }
 
-export function useResource(path, revision = 0, { localErrorCode, trackRefresh = true, retryOnRecovery = true, trace } = {}) {
+export function useResource(path, revision = 0, { localErrorCode, trackRefresh = true, retryOnRecovery = true, trace, reader = request } = {}) {
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState(null)
   const retry = useCallback(() => setAttempt(value => value + 1), [])
@@ -308,7 +308,7 @@ export function useResource(path, revision = 0, { localErrorCode, trackRefresh =
       const read = trace?.(revision)
       let outcome
       try {
-        const data = await request(path, { signal: controller.signal, localErrorCode })
+        const data = await reader(path, { signal: controller.signal, localErrorCode })
         read?.('receive', data)
         outcome = { data }
       } catch (error) {
@@ -332,11 +332,11 @@ export function useResource(path, revision = 0, { localErrorCode, trackRefresh =
       refresh.current = null
       controller.abort()
     }
-  }, [path, attempt, localErrorCode, trace])
+  }, [path, attempt, localErrorCode, trace, reader])
 
   useEffect(() => {
     refresh.current?.(revision)
-  }, [path, revision, attempt, localErrorCode, trace])
+  }, [path, revision, attempt, localErrorCode, trace, reader])
 
   const samePath = result != null && result.path === path
   const current = samePath && result.revision === revision && result.attempt === attempt
