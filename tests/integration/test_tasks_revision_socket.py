@@ -17,6 +17,7 @@ import sys
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 import unittest
+from unittest.mock import Mock, patch
 
 
 ORIGIN = "https://board.example.test"
@@ -71,16 +72,7 @@ class RevisionWebSocketTest(unittest.TestCase):
             cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
         )
         self.addCleanup(self.stop_server, self.process)
-        deadline = monotonic() + 10
-        while monotonic() < deadline and self.process.poll() is None:
-            try:
-                if self.get("healthz")["status"] == "ok":
-                    break
-            except ConnectionRefusedError:
-                pass
-            sleep(.05)
-        else:
-            self.fail("The optional WebSocket server did not start.")
+        self.wait_for_health()
 
         if placement:
             # The scheduler publishes status once a second, independently of HTTP readiness.
@@ -91,6 +83,52 @@ class RevisionWebSocketTest(unittest.TestCase):
                     return
                 sleep(.1)
             self.fail(f"The {placement} scheduler did not report a completed run after HTTP readiness.")
+
+    def wait_for_health(self):
+        deadline = monotonic() + 10
+        while self.process.poll() is None:
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                break
+            try:
+                if self.get("healthz", timeout=min(2, remaining))["status"] == "ok" and monotonic() < deadline:
+                    return
+            except (ConnectionRefusedError, TimeoutError):
+                pass
+            sleep(max(0, min(.05, deadline - monotonic())))
+        self.fail("The optional WebSocket server did not start.")
+
+    def test_startup_recovers_after_health_timeout(self):
+        self.process = Mock()
+        self.process.poll.return_value = None
+        with patch.object(self, "get", side_effect=[TimeoutError(), {"status": "ok"}]) as get:
+            self.wait_for_health()
+        self.assertEqual(get.call_count, 2)
+        get.assert_called_with("healthz", timeout=2)
+
+    def test_health_timeouts_share_one_startup_deadline(self):
+        self.process = Mock()
+        self.process.poll.return_value = None
+        elapsed = 0
+        timeouts = []
+
+        def advance(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        def timeout_read(path, *, timeout):
+            timeouts.append(timeout)
+            advance(timeout)
+            raise TimeoutError
+
+        with (patch(__name__ + ".monotonic", lambda: elapsed),
+              patch(__name__ + ".sleep", advance),
+              patch.object(self, "get", timeout_read),
+              self.assertRaisesRegex(AssertionError, "did not start")):
+            self.wait_for_health()
+        self.assertEqual(elapsed, 10)
+        self.assertEqual(len(timeouts), 5)
+        self.assertAlmostEqual(timeouts[-1], 1.8)
 
     def stop_server(self, process):
         if process.poll() is None:
@@ -103,8 +141,8 @@ class RevisionWebSocketTest(unittest.TestCase):
             self.fail("The optional WebSocket server did not stop gracefully.")
         self.assertEqual(process.returncode, 0, errors)
 
-    def get(self, path):
-        with closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=2)) as connection:
+    def get(self, path, *, timeout=2):
+        with closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)) as connection:
             connection.request("GET", "/tasks/" + path, headers={"X-Portal-Upstream-Token": PORTAL})
             response = connection.getresponse()
             self.assertEqual(response.status, 200)
