@@ -918,6 +918,11 @@ class ManagedSenderTest(unittest.TestCase):
                     self.assertGreaterEqual(values["children_cpu_ns"], initial["children_cpu_ns"])
                 self.assertEqual(values["events"].get("iterations"), 17, snapshot["scopes"][0])
                 self.assertEqual(values["events"]["ticks"], 17)
+                for row in snapshots:
+                    events = row["scheduler_counts"]["events"]
+                    self.assertEqual(events.get("iterations", 0), sum(
+                        events.get("delivery_cpu_" + key, 0) for key in ("completed", "missing", "in_flight")
+                    ))
                 self.assertTrue(all(type(value) is int for value in values["events"].values()))
                 metrics = json.dumps([row["scheduler_counts"] for row in snapshots])
                 for scope, handle in zip(scopes, handles):

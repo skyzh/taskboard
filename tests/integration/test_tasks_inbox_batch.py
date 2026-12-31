@@ -1,9 +1,11 @@
 """Replay the opted-in Ready and goal batch lanes against a disposable board."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timezone
 from tempfile import TemporaryFile
+from threading import local
 import json
 import os
 import sqlite3
@@ -794,6 +796,76 @@ class InboxBatchTest(service.BackendTestCase):
         self.assertEqual(len(self.wire), 1)
         self.assertGreater(counts.snapshot()["events"]["skips"], 0)
 
+    def test_delivery_cpu_closes_on_retry_and_stop(self):
+        fixture = self.fixture
+        enrollment = Enrollment(fixture.identity.subject, fixture.scope.project, fixture.state,
+                                "fixture-client", None, True, True, board_wide=True)
+        counts = SchedulerCounts()
+        schedule = SenderSchedule(10, clock=lambda: fixture.now, wall=lambda: fixture.now, counts=counts)
+        stop, report = Mock(), Mock()
+        stop.is_set.return_value = False
+        waits = []
+
+        def advance(seconds):
+            waits.append(seconds)
+            self.assertEqual(counts.snapshot()["events"]["delivery_cpu_in_flight"], 0)
+            fixture.now += seconds
+            stop.is_set.return_value = len(waits) > 2
+
+        stop.wait.side_effect = advance
+        with (
+            patch("taskboard_server.managed_ready_service._recipient_status", return_value=lambda: "idle"),
+            patch.object(ManagedReadySender, "tick", side_effect=[OSError(), ("grant_stopped", None)]),
+            patch("taskboard_server.sender_schedule.thread_time_ns", side_effect=[10, OSError(), 20, 27]),
+        ):
+            _run_scope(fixture.target, fixture.identity.server_id, "fixture", enrollment, stop,
+                       report, self.transport, "fixture-secret", lambda: "a" * 40, schedule=schedule)
+        self.assertEqual(waits, [10])
+        self.assertEqual([call.args[0] for call in report.call_args_list], ["starting", "retrying", "grant_stopped"])
+        events = counts.snapshot()["events"]
+        self.assertEqual((events["iterations"], events["ticks"], events["reset_transient"]), (2, 2, 1))
+        self.assertEqual((events["delivery_cpu_completed"], events["delivery_cpu_missing"],
+                          events["delivery_cpu_in_flight"], events["delivery_cpu_ns"]), (1, 1, 0, 7))
+
+    def test_delivery_cpu_separates_concurrent_work_and_restarts(self):
+        counts = SchedulerCounts()
+        worker = local()
+        worker.clock = 40
+        process = Mock(return_value=0)
+
+        def unrelated_work():
+            process.return_value += 5000
+
+        def second_scope():
+            worker.clock = 100
+            with counts.delivery_iteration():
+                worker.clock += 11
+                return counts.snapshot()["events"]
+
+        with (
+            patch("taskboard_server.sender_schedule.thread_time_ns", lambda: worker.clock),
+            patch("taskboard_server.sender_schedule.process_time_ns", process),
+            ThreadPoolExecutor(1) as pool,
+        ):
+            with counts.delivery_iteration():
+                pool.submit(unrelated_work).result()
+                midway = pool.submit(second_scope).result()
+                self.assertEqual(midway["delivery_cpu_in_flight"], 2)
+                worker.clock += 4
+            snapshot = counts.snapshot()
+        self.assertEqual(snapshot["parent_cpu_ns"], 5000)
+        events = snapshot["events"]
+        self.assertEqual((events["iterations"], events["delivery_cpu_completed"],
+                          events["delivery_cpu_in_flight"], events["delivery_cpu_ns"]), (2, 2, 0, 15))
+        with patch("taskboard_server.sender_schedule.thread_time_ns",
+                   side_effect=[NotImplementedError(), 10, 20, 19]):
+            for _ in range(2):
+                with counts.delivery_iteration():
+                    pass
+        after = counts.snapshot()["events"]
+        self.assertEqual((after["delivery_cpu_missing"], after["delivery_cpu_ns"]), (2, 15))
+        self.assertEqual(SchedulerCounts().snapshot()["events"], {})
+
     def test_wake_counters_leave_shared_reads_and_cold_delivery_unchanged(self):
         def replay(fixture, counts):
             origin = fixture.now = int(fixture.now // 60) * 60
@@ -839,7 +911,9 @@ class InboxBatchTest(service.BackendTestCase):
                            "fixture-secret", lambda: "a" * 40, schedule=schedule, presence=presence)
             return reads, posts
 
-        baseline = replay(self.fixture, None)
+        with patch("taskboard_server.sender_schedule.thread_time_ns") as clock:
+            baseline = replay(self.fixture, None)
+            clock.assert_not_called()
         self.assertEqual(baseline, ([("server", t) for t in (60, 70, 80, 90, 100, 110, 110)], [(110, "wake")]))
         measured = self.SenderFixture(self.postgres_dsn)
         self.addCleanup(measured.doCleanups)
@@ -953,6 +1027,7 @@ class InboxBatchTest(service.BackendTestCase):
         # lookup after acceptance even though the ticket is still Ready.
         self.assertEqual(history_reads, [20, 30])
         events = counts.snapshot()["events"]
+        self.assertEqual(events["delivery_cpu_completed"], 4)
         self.assertEqual((events["iterations"], events["ticks"], events["skips"]), (4, 3, 1))
         self.assertEqual((events["owner_change"], events["reset_non_idle"]), (1, 1))
         self.assertEqual(events["selector_calls"], events["selector_returns"])

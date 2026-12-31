@@ -360,15 +360,16 @@ def _run_scope(ledger, server, slug, enrolled, stop, report, transport, slot_sec
                 last_enrollment = None
                 paused = None
                 next_readback = 0
+                measure = timing.poll if timing is not None else nullcontext
+                if counts:
+                    measure = counts.delivery_iteration
                 while not stop.is_set():
                     if scheduled_work:
                         scheduled_work.before_delivery()
                         if stop.is_set():
                             break
-                    with timing.poll() if timing is not None else nullcontext():
+                    with measure():
                         try:
-                            if counts:
-                                counts.add("iterations")
                             poll_step = "enrollment"
                             skipped = False
                             enrollment = None
