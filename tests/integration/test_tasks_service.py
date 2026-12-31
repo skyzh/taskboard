@@ -10289,6 +10289,8 @@ class TasksServiceTest(BackendTestCase):
             tick = json.loads(self.cli("recurring-tick", "--as-of", due))
             self.assertEqual(tick.get("released_deferrals", []), expected)
 
+    # Keep both queue reads on one Pacific day so daily Inbox guidance cannot refresh between them.
+    @patch("tasks_core.timestamp", new=lambda: "2026-12-31T07:59:59Z")
     def test_estimated_completion_uses_owner_update_and_preserves_task_queue(self):
         app = self.app(portal_reader=True)
         viewer = app.test_client()
