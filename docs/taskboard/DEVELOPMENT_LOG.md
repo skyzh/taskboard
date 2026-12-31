@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 31, 00:00–06:00 UTC · GitHub refresh.** CI-only projects can use existing refresh slots for open pulls due within one minute, after overdue pulls. After upgrade, check the next hourly pass for links checked late in the previous pass. Read limits, stale warnings and manual merge recording stay unchanged.
+
 - **December 30, 18:00–24:00 UTC · Reports.** The Team roster now reads last activity and recent outcome flags together for the displayed owners in each project. The 20-row limit, filters and navigation stay the same. No client, settings or schema changes are needed.
 
 - **December 30, 18:00–24:00 UTC · Scheduled Goals.** After upgrading the server, [check the ticket after completing a run](AGENT-STARTUP.md#record-explore-and-scheduled-review). It can now park automatically between runs. Verify the next due wake against the saved schedule. No client, skill, settings or schedule migration is needed.
