@@ -1,6 +1,6 @@
 """Refresh project GitHub extensions and match deployments to linked PRs."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from itertools import groupby
 import json
 from pathlib import Path
@@ -148,15 +148,23 @@ def _coverage(db, configured):
             "stale": sum(age >= extensions.STALE_AFTER.total_seconds() for age in ages)}
 
 
-def _stale_ci_pulls(db, configured, selected):
+def _due_ci_pulls(db, configured, selected):
     """Rotate past failed refreshes, which advance attempted_at but not checked_at."""
     ci_only = {project: options for project, options in configured.items()
                if (rule := options.get(extensions.EVENTS)) and rule.merge is None and rule.ci_jobs is not None}
     cutoff = datetime.fromisoformat(ledger.timestamp()) - extensions.STALE_AFTER
+    # Selection precedes the reads. A link checked late in the previous
+    # hourly pass can age out while this pass runs. Keep overdue links first.
+    horizon = cutoff + timedelta(minutes=1)
+    upcoming = []
     for row in _unresolved(db, ci_only, include_ci=True, by_attempt=True):
         if row["id"] not in selected and (checked := _time(row["checked_at"])):
-            if datetime.fromisoformat(checked) <= cutoff:
+            last_check = datetime.fromisoformat(checked)
+            if last_check <= cutoff:
                 yield row
+            elif last_check <= horizon:
+                upcoming.append(row)
+    yield from upcoming
 
 
 def _spare_pulls(db, configured, attempted, remaining):
@@ -403,8 +411,8 @@ def _refresh(db, reader, configured, release_source, board_url, require_reads, r
         # Without excess history, retain the single tail fallback. Never
         # displace an unattempted link or either queue head.
         slots = [i for i in history if routine[i]["resolved"]] or history[-1:]
-        for index, stale in zip(slots, _stale_ci_pulls(db, configured, routine_ids)):
-            candidates[index] = (stale, None, ())
+        for index, due in zip(slots, _due_ci_pulls(db, configured, routine_ids)):
+            candidates[index] = (due, None, ())
     metadata_only = False
     while candidates:
         source, project, cues = candidates.pop(0)

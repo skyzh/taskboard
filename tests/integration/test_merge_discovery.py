@@ -167,6 +167,31 @@ class MergeDiscoveryTest(fixtures.BackendTestCase):
         self.assertEqual([r["actor"] for r in items if (r.get("context") or {}).get("github_event") == "pull-merged"],
                          [owner])
 
+    def test_ci_only_links_aging_during_hourly_pass(self):
+        config = json.dumps({"T": {"github-events": {
+            "repository": "example/board", "merge": False, "ci_jobs": {},
+        }}})
+        app = self.board.app(portal_reader=True, project_extensions=ext.configuration(config))
+        self.author, _ = self.board.login(app, "Blake")
+        for number in range(1, 18):
+            self.link(number)
+        with closing(self.board.connect()) as db, write(db):
+            for source in range(1, 11):
+                ext.save_status(db, source, "closed", "2030-01-01T06:00:00Z")
+            for source, offset in enumerate(("00:26", "00:28", "01:00", "01:01"), 11):
+                ext.save_status(db, source, "open", f"2030-01-01T09:{offset}Z")
+            # A failed retry must still get the first slot ahead of upcoming links.
+            ext.save_status(db, 15, "open", "2030-01-01T08:00:00Z")
+            ext.save_status(db, 15, None, "2030-01-01T09:30:00Z")
+        code, report = self.scheduled(remaining=100, merged=True, config=config)
+        self.assertEqual(code, 0, report)
+        pulls = [int(path.split("/")[-1]) for path in self.reads if "/pulls/" in path]
+        self.assertCountEqual(pulls, [16, 1, 17, 15, 11, 12, 13, 6, 7, 8])
+        self.assertLess(pulls.index(15), pulls.index(11))
+        self.assertEqual(len(self.reads), 21)
+        self.assertEqual(report["merge_coverage"]["unresolved"], 1)
+        self.assertEqual(report["merge_coverage"]["stale"], 0)
+
     def test_ci_only_rotation_under_load(self):
         config = json.dumps({"T": {"github-events": {
             "repository": "example/board", "merge": False, "ci_jobs": {},
