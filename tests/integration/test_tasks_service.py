@@ -19834,6 +19834,34 @@ class TasksServiceTest(BackendTestCase):
                 self.assertEqual(len(set(rows)), expected)
                 self.assertEqual({key.split("-")[0] for key in rows}, {"T", "LAB"} if expected == 2 else {"T"})
 
+    def test_all_report_pages_identify_the_viewer_and_visible_projects(self):
+        app = self.app(portal_reader=True)
+        sam, sam_id = self.login(app, "Sam")
+        avery, avery_id = self.login(app, "Avery")
+        self.cli("register-project", "OPS", "Operations", "--dri", avery_id)
+        for owner in (sam_id, avery_id):
+            self.seed_ticket("Team work", project="T", dri=owner, step="Review.")
+
+        def read(client, **options):
+            return self.call(client, "/api/v1/reports", query_string={
+                "scope": "all", "view": "all", "limit": 1, "summary": "true", **options,
+            }).json
+
+        first = read(sam)
+        cursor = first["next_cursor"]
+        self.assertIsNotNone(cursor)
+        original = first["visibility_id"]
+        self.assertEqual(read(sam, before=cursor)["visibility_id"], original)
+        self.assertEqual(read(sam, view="watching")["visibility_id"], original)
+        other = read(avery)["visibility_id"]
+        self.assertNotEqual(other, original)
+        self.assertNotEqual(read(app.test_client())["visibility_id"], original)
+        with closing(self.connect()) as db, write(db):
+            mark_private(db, "OPS", [avery_id])
+        self.assertNotEqual(read(sam, before=cursor)["visibility_id"], original)
+        self.assertNotEqual(read(sam, view="watching")["visibility_id"], original)
+        self.assertEqual(read(avery)["visibility_id"], other)
+
     def test_all_project_reports_merge_visible_owners_and_page_requests_globally(self):
         roster = {self.provider.people[name]["sub"]: name for name in ("Avery", "Blake")}
         app = self.app(portal_reader=True, project_roster=roster)
