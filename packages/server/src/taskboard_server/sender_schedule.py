@@ -5,11 +5,12 @@ authorize a send or advance a journal. A full poll remains the source of truth.
 """
 
 from collections import Counter, defaultdict
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 import json
 import sqlite3
 from threading import Lock
-from time import monotonic, monotonic_ns, process_time_ns, time
+from time import monotonic, monotonic_ns, process_time_ns, thread_time_ns, time
 
 from taskboard_server import ready_backlog_state
 from taskboard_server.managed_ready import IDLE_RECOVERY_PROFILES
@@ -228,6 +229,13 @@ def _children_cpu_ns():
     return round((usage.ru_utime + usage.ru_stime) * 1_000_000_000)
 
 
+def _thread_cpu_ns():
+    try:
+        return thread_time_ns()
+    except Exception:  # A diagnostic clock failure must never interrupt delivery.
+        return None
+
+
 class SchedulerCounts:
     """Process-wide totals for the normal shared path, with no scope labels."""
 
@@ -238,6 +246,25 @@ class SchedulerCounts:
     def add(self, event, amount=1):
         with self.lock:
             self.events[event] += amount
+
+    @contextmanager
+    def delivery_iteration(self):
+        """Charge a complete iteration to its calling thread, including shared reads."""
+        with self.lock:
+            self.events["iterations"] += 1
+            self.events["delivery_cpu_in_flight"] += 1
+        start = _thread_cpu_ns()
+        try:
+            yield
+        finally:
+            end = _thread_cpu_ns()
+            with self.lock:
+                self.events["delivery_cpu_in_flight"] -= 1
+                if start is None or end is None or end < start:
+                    self.events["delivery_cpu_missing"] += 1
+                else:
+                    self.events["delivery_cpu_ns"] += end - start
+                    self.events["delivery_cpu_completed"] += 1
 
     def snapshot(self):
         with self.lock:

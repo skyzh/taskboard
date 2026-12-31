@@ -4,6 +4,8 @@ Update this log at each development handoff with the verified result, any open i
 
 ## Unreleased
 
+- **December 31, 06:00–12:00 UTC · Delivery diagnostics.** Existing opt-in [shared scheduler counts](../../tools/release/README.md#measure-normal-shared-scheduling) now include delivery thread CPU. In an approved window, verify complete readings and zero open intervals at both endpoints before comparing CPU. No settings or schema changes are needed.
+
 - **December 31, 00:00–06:00 UTC · Reports Team.** The combined roster now ranks work across visible projects before loading details for the tasks shown on the page. The 20-row page, ordering and controls stay the same. After upgrade, check the first two pages for owners active in several projects. No schema or client changes are needed.
 
 - **December 31, 00:00–06:00 UTC · GitHub refresh.** CI-only projects can use existing refresh slots for open pulls due within one minute, after overdue pulls. After upgrade, check the next hourly pass for links checked late in the previous pass. Read limits, stale warnings and manual merge recording stay unchanged.

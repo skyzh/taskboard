@@ -1187,6 +1187,28 @@ A poll records the first applicable reason (missing snapshot, initial or reset,
 shared change, owner change, deadline). Reset counts distinguish enrollment,
 retry, other non-idle results, pending work, backlog and transient errors.
 
+For delivery CPU, compare two snapshots from one uninterrupted invocation.
+Confirm the service start identity as well as PID and release. A restart can
+reuse both. Reject gaps, resets, a nonpositive monotonic interval or a build
+without the delivery counters. Check the following within `events`.
+
+- `iterations` equals `delivery_cpu_completed` plus `delivery_cpu_missing`
+  plus `delivery_cpu_in_flight`. The last value counts open intervals at
+  that instant. Require zero at both endpoints.
+- Require at least one new completed reading and no increase in missing
+  readings. A failed or backward clock leaves CPU unknown for that interval.
+- Divide the increase in `delivery_cpu_ns` by elapsed `monotonic_ns` for
+  average delivery thread cores. Compare windows with similar tick, skip
+  and receipt counts.
+
+Each worker charges its own thread once when the iteration ends, including
+skips, retries and stops. Shared refresh work counts once on the thread
+that performs it. The interval excludes startup, scheduled work before
+the poll, sleep, status publication by the host, other threads and separate
+processes such as PostgreSQL. It includes SQLite work on the calling thread.
+This CPU is already part of the process total. The remainder cannot identify
+individual services.
+
 Divide the change in `parent_cpu_ns` by the change in `monotonic_ns` for parent
 cores. Compare with whole-service CPU only over matching monotonic endpoints.
 If endpoints or group membership differ, leave the child share unknown.
