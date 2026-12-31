@@ -84,6 +84,39 @@ export async function checkReportRoster(page, board) {
         await page.unroute(reports, respond)
       }
     }
+
+    // A successful continuation can exclude a project from the first page.
+    // Hold the restart to check that previously visible rows disappear immediately.
+    const cursors = []
+    let resume
+    const hold = new Promise(resolve => { resume = resolve })
+    const narrow = async route => {
+      const cursor = new URL(route.request().url()).searchParams.get('before')
+      cursors.push(cursor)
+      const initial = cursors.length === 1
+      if (!initial && cursor == null) await hold
+      const start = Number(cursor)
+      const visible = initial ? owners : owners.slice(1)
+      await route.fulfill({ json: {
+        visibility_id: initial ? 'wide' : 'narrow',
+        items: visible.slice(start, start + 20), next_cursor: String(start + 20),
+      } })
+    }
+    await page.route(reports, narrow)
+    try {
+      await page.goto(board + '/reports?scope=all')
+      await waitCount(20)
+      assert.ok((await ids()).includes('owner:owner-0'))
+      await page.getByRole('button', { name: 'Load more assignees' }).click()
+      await waitCount(0)
+      resume()
+      await waitCount(40)
+      assert.deepEqual(cursors, [null, '20', null, '20'])
+      assert.deepEqual(await ids(), owners.slice(1, 41).map(item => 'owner:' + item.owner))
+    } finally {
+      resume()
+      await page.unroute(reports, narrow)
+    }
   } finally {
     await page.unroute(hierarchy, respondLines)
   }

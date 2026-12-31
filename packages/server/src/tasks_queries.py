@@ -1,5 +1,6 @@
 """Bounded reads for the live board and its agent actions."""
 
+import hashlib
 import json
 import re
 from collections import deque
@@ -4139,7 +4140,8 @@ class BoardQueries:
                          answer_projection=None):
         followed, renderers = {}, {}
         group = {}
-        for prefix in [project] if project is not None else self.report_projects():
+        prefixes = [project] if project is not None else self.report_projects()
+        for prefix in prefixes:
             rows, _, render = self.project_reports(
                 "watching", None, None, prefix, hide_requests, None, watcher=watcher,
                 summary_view="watching" if summary else None, viewer=watcher, answer_projection=answer_projection,
@@ -4190,7 +4192,10 @@ class BoardQueries:
                 projects=sorted(group[owner]),
             )
             items.append(entry)
-        return {"items": items, "next_cursor": ordered[limit - 1][0] if len(ordered) > limit else None}
+        result = {"items": items, "next_cursor": ordered[limit - 1][0] if len(ordered) > limit else None}
+        if summary and project is None:
+            result["visibility_id"] = self.report_visibility_id(prefixes)
+        return result
 
     def report_task_rows(self, rows, *, answer_projection=None, disclose_answers=True, local_watchers=None):
         tasks = self.task_rows(rows, include_report_fields=True, include_release_results=True,
@@ -4336,13 +4341,18 @@ class BoardQueries:
             f"SELECT prefix FROM projects WHERE {scope} ORDER BY prefix", bindings,
         )]
 
+    def report_visibility_id(self, prefixes):
+        # Compare pages using the same ordered project selection that produced the rows.
+        return hashlib.sha256(json.dumps([self.principal, prefixes]).encode()).hexdigest()
+
     def all_project_reports(self, view, before, limit, hide_requests, personal_owner, *, summary_view=None,
                             viewer=None, human_cutoff=None, goal_window=None, answer_projection=None):
         timing = self.report_timing
         scopes = {}
         owners = {}
         scoped_view = "recent" if view == "recent" else "all"
-        for project in self.report_projects():
+        prefixes = self.report_projects()
+        for project in prefixes:
             rows, _, render = self.project_reports(
                 scoped_view, None, None, project, hide_requests, personal_owner,
                 summary_view=summary_view, viewer=viewer, human_cutoff=human_cutoff, goal_window=goal_window,
@@ -4406,6 +4416,7 @@ class BoardQueries:
         return {
             "items": items,
             "next_cursor": remaining[limit - 1][0] if len(remaining) > limit else None,
+            **({"visibility_id": self.report_visibility_id(prefixes)} if summary_view else {}),
         }
 
     def combined_team_previews(self, selected, owners, by_project, answer_projection):

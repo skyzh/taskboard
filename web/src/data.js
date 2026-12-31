@@ -400,6 +400,7 @@ export function useLoadedPages(path, filters, revision, {
       && (previous.attempt === attempt || requestingMore)
     let loaded = reusable ? previous.loaded : 0
     let data = reusable ? previous.data : undefined
+    let restarted = false
     async function load() {
       let read
       try {
@@ -413,6 +414,20 @@ export function useLoadedPages(path, filters, revision, {
           if (controller.signal.aborted) {
             read?.('stale')
             return
+          }
+          // An All reports continuation can succeed with fewer visible projects.
+          // Clear even the error fallback before waiting for replacement rows.
+          const prior = data ?? (sameList ? cached.current?.data : null)
+          if (path === '/reports' && prior && prior.visibility_id !== page.visibility_id) {
+            cached.current = null
+            setResult(null)
+            if (cursor != null) {
+              if (restarted) throw new Error('Project access changed again. Retry to reload reports.')
+              restarted = true
+              loaded = 0
+              data = undefined
+              continue
+            }
           }
           const items = [...(data?.items || []), ...page.items]
           // Changes in priority, execution, or active work can move rows past a cursor.
@@ -439,7 +454,7 @@ export function useLoadedPages(path, filters, revision, {
         // Restricted projects return 404 to callers who cannot see them.
         const unavailable = [401, 403, 404].includes(error.status)
         if (unavailable) cached.current = null
-        setResult({ key, base, cacheScope, firstPage, snapshot: unavailable ? null : previous, error, attempt })
+        setResult({ key, base, cacheScope, firstPage, snapshot: cached.current, error, attempt })
       }
     }
 
