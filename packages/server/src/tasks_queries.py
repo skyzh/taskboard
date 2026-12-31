@@ -4381,8 +4381,11 @@ class BoardQueries:
             outcomes = self.combined_active_outcomes(rows_by_project, hide_requests)
             if timing is not None:
                 timing.add("recent", started)
+        defer_tasks = self.report_outcome_presence and summary_view == "all" and len(rows_by_project) > 1
         by_project = {
-            project: {entry["owner"]: entry for entry in scopes[project](rows, combining=True, outcomes_by_pair=outcomes)}
+            project: {entry["owner"]: entry for entry in scopes[project](
+                rows, combining=True, outcomes_by_pair=outcomes, defer_tasks=defer_tasks,
+            )}
             for project, rows in rows_by_project.items()
         }
         pending_pages = None
@@ -4391,24 +4394,40 @@ class BoardQueries:
                 owner: owners[owner] for owner in selected
                 if any(row["report_count"] for row in owners[owner].values())
             }, combined=True, hide_requests=hide_requests)
+        previews = self.combined_team_previews(selected, owners, by_project, answer_projection) if defer_tasks else {}
         items = []
         for owner in selected:
             project_rows = owners[owner]
             entries = [by_project[project][owner] for project in project_rows]
             items.append(self.combine_project_reports(
                 owner, project_rows, entries, hide_requests, summary_view=summary_view, answer_projection=answer_projection,
-                pending_pages=pending_pages,
+                pending_pages=pending_pages, preview=previews.get(owner),
             ))
         return {
             "items": items,
             "next_cursor": remaining[limit - 1][0] if len(remaining) > limit else None,
         }
 
+    def combined_team_previews(self, selected, owners, by_project, answer_projection):
+        # Rank across visible projects first. Only load details for the returned
+        # tasks (at most 20 owners times 10 tasks), in the same order.
+        previews = {owner: [] for owner in selected}
+        rows = []
+        for owner in selected:
+            work = (rank for project in owners[owner] for rank in by_project[project][owner]["ranked_work"])
+            rows.extend(self.summary_preview(work, "all"))
+        tasks = self.report_task_rows(rows, answer_projection=answer_projection, disclose_answers=False)
+        for row, task in zip(rows, tasks, strict=True):
+            if "summary_needs_decision" in row.keys():
+                task["summary_needs_decision"] = True
+            previews[row["dri"]].append(task)
+        return previews
+
     def combine_project_reports(self, owner, project_rows, entries, hide_requests, *, summary_view=None,
-                                answer_projection=None, pending_pages=None):
+                                answer_projection=None, pending_pages=None, preview=None):
         work = (row for entry in entries for row in entry["ranked_work"])
         if summary_view:
-            selected = self.summary_preview(work, summary_view)
+            selected = preview if preview is not None else self.summary_preview(work, summary_view)
         else:
             selected = [task for _, _, task in sorted(work, key=lambda row: row[:2])[:10]]
         outcomes = sorted((event for entry in entries for event in entry.get("recent_outcomes", ())),
@@ -4743,7 +4762,7 @@ class BoardQueries:
         if timing is not None:
             timing.add("owner", started)
 
-        def render(visible, *, combining=False, local_watchers=None, outcomes_by_pair=None):
+        def render(visible, *, combining=False, local_watchers=None, outcomes_by_pair=None, defer_tasks=False):
             people = [row["dri"] for row in visible]
             if (summary_view == "active" and project and not combining and not watcher
                     and not self.report_outcome_presence and tasks_storage.batch_project_outcomes(self.db, len(people))):
@@ -4801,8 +4820,9 @@ class BoardQueries:
                     candidates = [item for person in active_people for item in previews[person]]
                 if timing is not None:
                     timing.add("rank", started)
-                tasks = self.report_task_rows(candidates, answer_projection=answer_projection, disclose_answers=False,
-                                              local_watchers=local_watchers)
+                tasks = candidates if defer_tasks else self.report_task_rows(
+                    candidates, answer_projection=answer_projection, disclose_answers=False, local_watchers=local_watchers,
+                )
                 ranked_candidates = self.summary_ranked_rows(candidates, tasks)
                 for row, ranked in zip(candidates, ranked_candidates, strict=True):
                     summaries.setdefault(row["dri"], []).append(ranked)

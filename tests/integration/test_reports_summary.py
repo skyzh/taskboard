@@ -456,6 +456,37 @@ class ReportsSummaryTest(unittest.TestCase):
                             for args in batches:
                                 self.assertTrue(set(args[1:1 + limit]) <= owners)
 
+    def test_combined_team_loads_only_selected_tasks_and_rechecks_visibility(self):
+        original = BoardQueries.report_task_rows
+        batches = []
+
+        def record(queries, rows, **kwargs):
+            batches.append(self.ids(rows))
+            return original(queries, rows, **kwargs)
+
+        def compare():
+            args = dict(scope="all", view="all", summary="true", limit=20, preview_limit=2)
+            expected = self.board.call(self.client, "/api/v1/reports", query_string=args).json
+            for item in expected["items"]:
+                item["has_recent_outcomes"] = bool(item.pop("recent_outcomes"))
+            batches.clear()
+            with patch.object(BoardQueries, "report_task_rows", record):
+                actual = self.board.call(self.client, "/api/v1/reports", query_string=dict(
+                    args, outcome_presence="true",
+                )).json
+            self.assertEqual(actual, expected)
+            return next(item for item in actual["items"] if item["owner"] == self.owner)
+
+        row = compare()
+        self.assertEqual(len(batches), 1)
+        self.assertEqual(self.ids(row["tasks"]), [self.question, self.high])
+        self.assertTrue(row["tasks"][0]["summary_needs_decision"])
+        self.assertIsNone(row["tasks"][0]["event_id"])
+        self.assertNotIn(self.old_progress, batches[0])
+        with closing(self.board.connect()) as db, write(db):
+            mark_private(db, "OPS", [self.owner])
+        self.assertEqual(compare()["projects"], ["T"])
+
     def test_signed_all_presence_matches_filtered_previews_and_activity(self):
         with closing(self.board.connect()) as db, write(db):
             removed = ledger.record(db, self.done, "done", self.owner, "done", "Removed.", None, [])
