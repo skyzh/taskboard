@@ -272,10 +272,10 @@ def first_ticket_review_dates(db, tasks, now):
     if interval_keys:
         marks = ", ".join("?" for _ in interval_keys)
         receipts = db.execute(f"""
-            SELECT task_id, json_extract(context, '$.goal_occurrence') AS occurrence_key
+            SELECT task_id, {tasks_storage.json_value('context', 'goal_occurrence')} AS occurrence_key
             FROM events
             WHERE task_id IN ({marks}) AND action = 'log'
-              AND json_extract(context, '$.goal_occurrence') IN ({marks})
+              AND {tasks_storage.json_value('context', 'goal_occurrence')} IN ({marks})
         """, (*interval_keys, *interval_keys.values()))
         completed = {(row["task_id"], row["occurrence_key"]) for row in receipts}
     moves = moved_slots(db, (f"legacy:{number}" for number in settings))
@@ -320,7 +320,7 @@ def schedules(db, owner, project, now):
 def occurrence_receipt(db, number, occurrence_key, *, summary=False):
     source = tasks_storage.moved_review_source(db) if summary else "events"
     matches = f"""SELECT id, at, context FROM {source} WHERE task_id = ? AND action = 'log'
-                  AND json_extract(context, '$.goal_occurrence') = ?"""
+                  AND {tasks_storage.json_value('context', 'goal_occurrence')} = ?"""
     if summary:
         # Filter before ordering. With a missing key PostgreSQL can otherwise
         # walk the entire event primary key looking for the first match.
@@ -380,8 +380,8 @@ def _occurrence_slots(db, owner, project, now):
                 yield 0, offer
             elif idle_advance or row["stopping_criterion"] is not None:
                 last = db.execute(
-                    """SELECT id FROM events WHERE task_id = ? AND action = 'log'
-                       AND json_extract(context, '$.goal_occurrence') LIKE ?
+                    f"""SELECT id FROM events WHERE task_id = ? AND action = 'log'
+                       AND {tasks_storage.json_value('context', 'goal_occurrence')} LIKE ?
                        ORDER BY id DESC LIMIT 1""",
                     (number, key + ":%"),
                 ).fetchone()
@@ -419,7 +419,7 @@ def legacy_review_slot(db, number, ticket, now, review_time):
 def drain_event(db, owner):
     """Return the latest ordinary-work disposition recorded by the signed owner."""
     ordinary = db.execute(
-        """SELECT e.id
+        f"""SELECT e.id
            FROM events AS e
            JOIN events AS previous ON previous.id = (
                SELECT id FROM events
@@ -429,7 +429,7 @@ def drain_event(db, owner):
            WHERE e.actor = ? AND previous.state IN ('ready', 'in_progress')
              AND (e.action IN ('done', 'park', 'wait', 'transfer', 'assign-human')
                   OR (e.action = 'update' AND e.state = 'done'))
-             AND (e.action <> 'transfer' OR COALESCE(json_extract(e.context, '$.previous_dri'), e.actor) = e.actor)
+             AND (e.action <> 'transfer' OR COALESCE({tasks_storage.json_value('e.context', 'previous_dri')}, e.actor) = e.actor)
              AND (e.action <> 'update' OR EXISTS (SELECT 1 FROM tasks WHERE id = e.task_id AND dri = e.actor))
              AND NOT EXISTS (
                  SELECT 1 FROM task_goals AS marker
@@ -442,15 +442,15 @@ def drain_event(db, owner):
         (owner,),
     ).fetchone()
     worker = db.execute(
-        """SELECT e.id
+        f"""SELECT e.id
            FROM events AS e
            JOIN worker_runs AS run ON run.task_id = e.task_id
            WHERE e.actor = ? AND e.action = 'log'
              AND NOT EXISTS (SELECT 1 FROM peer_asks WHERE review_run_id = run.id)
              AND (
-                 (run.id = json_extract(e.context, '$.worker_report_id') AND run.worker = e.actor
+                 (run.id = {tasks_storage.json_value('e.context', 'worker_report_id')} AND run.worker = e.actor
                   AND run.role = 'review' AND run.status IN ('reported', 'collected'))
-                 OR (run.id = json_extract(e.context, '$.worker_disposition_id')
+                 OR (run.id = {tasks_storage.json_value('e.context', 'worker_disposition_id')}
                      AND run.status = 'collected')
              )
            ORDER BY e.id DESC LIMIT 1""",
@@ -466,7 +466,7 @@ def review_history(db, active):
     rows = db.execute(
         f"""SELECT task_id AS id, action, state, at, note, links, context FROM events
             WHERE task_id IN ({placeholders}) AND
-              (action NOT IN ('source-event', 'log') OR json_extract(context, '$.goal_occurrence') IS NOT NULL)
+              (action NOT IN ('source-event', 'log') OR {tasks_storage.json_value('context', 'goal_occurrence')} IS NOT NULL)
             ORDER BY task_id, events.id""",
         [row["id"] for row in active],
     )
@@ -492,8 +492,8 @@ def completed_schedule_reviews(db, visible_task_ids, *, limit, visible_only=Fals
     if not visible_task_ids:
         return []
     placeholders = ", ".join("?" for _ in visible_task_ids)
-    legacy_key = "json_extract(event.context, '$.goal_occurrence')"
-    typed_key = "json_extract(event.context, '$.goal_run.key')"
+    legacy_key = f"{tasks_storage.json_value('event.context', 'goal_occurrence')}"
+    typed_key = f"{tasks_storage.json_value('event.context', 'goal_run.key')}"
     completed_at = ledger.event_time_sql("at")
     # SQLite otherwise repeats a board-wide scan of log actions for each
     # older owner's receipt. The existing task index bounds each lookup.
@@ -504,7 +504,7 @@ def completed_schedule_reviews(db, visible_task_ids, *, limit, visible_only=Fals
     candidates, events, selected = tasks_storage.schedule_review_source(db, placeholders)
     return db.execute(f"""
         WITH {candidates} completed AS (
-            SELECT event.*, COALESCE(run.due_at, json_extract(event.context, '$.goal_review_due_at')) AS review_due_at,
+            SELECT event.*, COALESCE(run.due_at, {tasks_storage.json_value('event.context', 'goal_review_due_at')}) AS review_due_at,
               ROW_NUMBER() OVER (
                 PARTITION BY event.task_id, COALESCE({legacy_key}, CAST(event.id AS TEXT))
                 ORDER BY event.id
@@ -523,9 +523,9 @@ def completed_schedule_reviews(db, visible_task_ids, *, limit, visible_only=Fals
                 OR (run.action = 'review' AND run.schedule_id IS NOT NULL AND run.due_at IS NOT NULL
                     AND run.completed_at IS NOT NULL
                     AND run.completed_event_id = event.id
-                    AND json_extract(event.context, '$.goal_run.goal_id') = goal.goal_id
-                    AND json_extract(event.context, '$.goal_run.action') = 'review'
-                    AND json_extract(event.context, '$.goal_run.stage') = 'complete')
+                    AND {tasks_storage.json_value('event.context', 'goal_run.goal_id')} = goal.goal_id
+                    AND {tasks_storage.json_value('event.context', 'goal_run.action')} = 'review'
+                    AND {tasks_storage.json_value('event.context', 'goal_run.stage')} = 'complete')
             )
         ), ranked AS (
             SELECT completed.*, ROW_NUMBER() OVER (

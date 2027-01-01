@@ -14,7 +14,9 @@ STORAGE = {
     "taskboard_server/postgres_runtime.py", "taskboard_server/sqlite_runtime.py", "taskboard_server/summary_sql.py",
 }
 DIALECT_SQL = re.compile(
-    r"\b(?:INDEXED BY|FOR UPDATE|pg_constraint|pg_attribute|pragma_table_info|jsonb_exists|pragma_foreign_key_list|plpgsql)\b", re.I,
+    r"\b(?:INDEXED BY|FOR UPDATE|pg_constraint|pg_attribute|pragma_table_info|jsonb_exists|pragma_foreign_key_list|plpgsql)\b"
+    r"|\b(?:json_(?:extract|type|array_length|each|tree|valid)|jsonb_(?:typeof|array_length))\s*\("
+    r"|\bCOLLATE\s+NOCASE\b", re.I,
 )
 
 
@@ -88,6 +90,10 @@ class StorageBoundaryTest(TestCase):
             'db.dialect.name == "postgresql"',
             'db.execute("SELECT * FROM pragma_table_info(?)")',
             'db.execute("SELECT attname FROM pg_attribute")',
+            'db.execute("SELECT JSON_EXTRACT (metadata, ?)")',
+            'statement = f"SELECT json_type({column}, ?)"',
+            'statement = "SELECT json_array_length(links) FROM json_each(members)"',
+            'statement = "ORDER BY name COLLATE NOCASE"',
             'statement = f"SELECT * FROM {table} FOR UPDATE"',
         ):
             with self.subTest(example=example):

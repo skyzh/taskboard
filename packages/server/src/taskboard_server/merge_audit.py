@@ -1,5 +1,6 @@
 """Bounded, aggregate diagnostics for observed merges in a scheduled pass."""
 
+import tasks_storage
 import tasks_activity_deletions as deletions
 import tasks_extensions as extensions
 from tasks_github import repository
@@ -39,13 +40,13 @@ def audit_observations(db, observations, board_url):
         if not commit or not saved:
             counts["intake_gaps"] += 1
             continue
-        events = db.execute("""
+        events = db.execute(f"""
             SELECT e.id FROM events e
             JOIN extension_deliveries d ON d.task_id = e.task_id
             WHERE e.task_id = ? AND d.source_id = ? AND d.observation = ?
-              AND json_extract(e.context, '$.github_event') = 'pull-merged'
-              AND json_extract(e.context, '$.github_source') = ?
-              AND json_extract(e.context, '$.merge_commit') = ?
+              AND {tasks_storage.json_value('e.context', 'github_event')} = 'pull-merged'
+              AND {tasks_storage.json_value('e.context', 'github_source')} = ?
+              AND {tasks_storage.json_value('e.context', 'merge_commit')} = ?
             LIMIT 2
         """, (task, source, "merged:" + commit, url, commit)).fetchall()
         if len(events) != 1:

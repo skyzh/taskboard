@@ -107,7 +107,7 @@ def ensure_weighted_write_guards(db):
     # new mutations at the ledger, including when the older slot is still warm.
     # Imported history can contain earlier single-slot events and queue rows.
     guards = (
-        ("project_resource_events", "json_extract(NEW.holder, '$.units') IS NULL",
+        ("project_resource_events", f"{tasks_storage.json_value('NEW.holder', 'units')} IS NULL",
          "NEW.event_id > resource.last_event"),
         ("project_resource_queue", "NEW.units IS NULL", "NEW.state = 'waiting'"),
     )
@@ -249,8 +249,8 @@ def current_reservations(db, row, now, *, elapsed=False):
     comparison = "<=" if elapsed else ">"
     return [json.loads(record["holder"]) for record in db.execute(f"""
         SELECT holder FROM project_resource_reservations WHERE project = ? AND resource_key = ?
-          AND json_extract(holder, '$.expires_at') {comparison} ?
-        ORDER BY json_extract(holder, '$.expires_at'), claim_id
+          AND {tasks_storage.json_value('holder', 'expires_at')} {comparison} ?
+        ORDER BY {tasks_storage.json_value('holder', 'expires_at')}, claim_id
     """, (row["project"], row["resource_key"], now))]
 
 
@@ -329,7 +329,7 @@ def require_live_grant(db, task, grant, owner, now):
     if _prepare_queue_write(db):
         row = db.execute(f"""
             SELECT holder FROM ({CLAIM_HOLDERS}) AS active WHERE project = ? AND resource_key = ?
-              AND json_extract(holder, '$.claim_id') = ?
+              AND {tasks_storage.json_value('holder', 'claim_id')} = ?
         """, (grant["project"], grant["key"], grant["claim_id"])).fetchone()
     claim = current_claim(row, now) if row is not None else None
     if (claim is None or claim["claim_id"] != grant["claim_id"] or claim.get("queue_id") != grant["queue_id"]
@@ -485,7 +485,7 @@ def enqueue(db, row, owner, task, minutes, request_key, now, *, units=None, rost
         SELECT resource.holder, queue.id FROM project_resource_queue AS queue
         JOIN ({CLAIM_HOLDERS}) AS resource ON resource.project = queue.project
             AND resource.resource_key = queue.resource_key
-            AND CAST(json_extract(resource.holder, '$.queue_id') AS TEXT) = CAST(queue.id AS TEXT)
+            AND CAST({tasks_storage.json_value('resource.holder', 'queue_id')} AS TEXT) = CAST(queue.id AS TEXT)
         WHERE queue.ticket_id = ? AND queue.state = 'granted'
     """, (task["id"],))
     for grant in grants:
@@ -619,10 +619,10 @@ def _advance_queue(db, row, now, roster):
 def release_ticket_claims(db, ticket_id, now, *, roster=None):
     if not _prepare_queue_write(db):
         return
-    rows = db.execute("""
+    rows = db.execute(f"""
         SELECT * FROM project_resources WHERE holder IS NOT NULL
-          AND CAST(json_extract(holder, '$.ticket_id') AS TEXT) = ?
-          AND json_extract(holder, '$.queue_id') IS NOT NULL
+          AND CAST({tasks_storage.json_value('holder', 'ticket_id')} AS TEXT) = ?
+          AND {tasks_storage.json_value('holder', 'queue_id')} IS NOT NULL
         ORDER BY project, resource_key
     """, (str(ticket_id),)).fetchall()
     if rows and roster is None:
@@ -637,14 +637,14 @@ def release_ticket_claims(db, ticket_id, now, *, roster=None):
 def advance_due(db, now, project=None, *, roster=None):
     if not _prepare_queue_write(db):
         return []
-    rows = db.execute("""
+    rows = db.execute(f"""
         SELECT resource.* FROM project_resources AS resource
         WHERE (? IS NULL OR resource.project = ?) AND (EXISTS (
             SELECT 1 FROM project_resource_queue AS queue WHERE queue.project = resource.project
               AND queue.resource_key = resource.resource_key AND queue.state = 'waiting'
         ) OR EXISTS (
             SELECT 1 FROM project_resource_reservations AS reservation WHERE reservation.project = resource.project
-              AND reservation.resource_key = resource.resource_key AND json_extract(reservation.holder, '$.expires_at') <= ?
+              AND reservation.resource_key = resource.resource_key AND {tasks_storage.json_value('reservation.holder', 'expires_at')} <= ?
         )) ORDER BY resource.project, resource.resource_key
     """, (project, project, now)).fetchall()
     if rows and roster is None:

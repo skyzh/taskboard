@@ -1,5 +1,6 @@
 """Versioned project limits for agent and manager workflows."""
 
+import tasks_storage
 from datetime import datetime, timedelta, timezone
 import json
 
@@ -116,7 +117,7 @@ def routine_explore_paused_sql(project):
         SELECT 1 FROM board_settings AS settings
         WHERE {matches}
           AND CASE WHEN {matches}
-                   THEN CAST(json_extract(settings.value, '$.settings.{ROUTINE_EXPLORE_PAUSED}') AS TEXT) IN ('1', 'true')
+                   THEN CAST({tasks_storage.json_value('settings.value', f'settings.{ROUTINE_EXPLORE_PAUSED}')} AS TEXT) IN ('1', 'true')
                    ELSE FALSE END
     )"""
 

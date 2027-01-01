@@ -348,6 +348,7 @@ class GoalCadenceTest(fixture.BackendTestCase):
             self.advance(ticket, "start")
 
     def test_global_ordinary_work_blocks_project_goal_and_records_real_drain(self):
+        self.enterContext(patch("tasks_core.timestamp", return_value=DUE))
         self.board.cli("register-project", "LAB", "Fixture project", "--dri", self.avery_id)
         self.board.allow_long_parks("LAB")
         standing = self.standing()
@@ -401,6 +402,7 @@ class GoalCadenceTest(fixture.BackendTestCase):
         self.assertEqual(after["drain_event"], reported)
 
     def test_collecting_an_unlinked_report_records_a_drain_between_polls(self):
+        self.enterContext(patch("tasks_core.timestamp", return_value=DUE))
         standing = self.standing()
         self.board.allow_long_parks("T")
         blake, blake_id = self.board.login(self.app, "Blake")

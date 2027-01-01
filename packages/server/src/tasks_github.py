@@ -606,8 +606,8 @@ def pull_merge_evidence(item, commit, at):
 
 
 def pending_merge_time(db, task_id, source_id, commit):
-    row = db.execute("""
-        SELECT json_extract(events.context, '$.provider_at') AS provider_at
+    row = db.execute(f"""
+        SELECT {tasks_storage.json_value('events.context', 'provider_at')} AS provider_at
         FROM github_pending_merge_notifications AS pending JOIN events ON events.id = pending.event_id
         WHERE pending.task_id = ? AND pending.source_id = ? AND pending.observation = ?
     """, (task_id, source_id, f"merged:{commit}")).fetchone()
@@ -717,9 +717,9 @@ def _save_review_comments(db, source, item, review_id, updates, linked, rules, *
         if not eligible:
             continue
         previous = db.execute(
-            """SELECT id, context FROM events WHERE task_id = ? AND action IN ('log', 'source-event')
-               AND json_extract(context, '$.source_key') = ?
-               AND json_extract(context, '$.github_activity_id') = ? ORDER BY id LIMIT 1""",
+            f"""SELECT id, context FROM events WHERE task_id = ? AND action IN ('log', 'source-event')
+               AND {tasks_storage.json_value('context', 'source_key')} = ?
+               AND {tasks_storage.json_value('context', 'github_activity_id')} = ? ORDER BY id LIMIT 1""",
             (number, source_key, group_key),
         ).fetchone()
         context = tasks_core.event_context(previous) if previous is not None else {}

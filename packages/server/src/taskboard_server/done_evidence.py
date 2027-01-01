@@ -1,5 +1,6 @@
 """Project opt-in for agent completion evidence, independent of mandatory verification."""
 
+import tasks_storage
 import tasks_activity_deletions as deletions
 import tasks_core as ledger
 import tasks_projects as projects
@@ -29,8 +30,8 @@ def responses(db, task):
         SELECT id, action, context FROM events
         WHERE task_id = ? AND {deletions.visible_sql(db)}
           AND (action = 'decide' OR
-               (action IN ('log', 'resume') AND json_type(context, '$.ticket_feedback') = 'object') OR
-               (action = 'log' AND json_type(context, '$.response_acknowledgment') = 'object'))
+               (action IN ('log', 'resume') AND {tasks_storage.json_kind('context', 'ticket_feedback')} = 'object') OR
+               (action = 'log' AND {tasks_storage.json_kind('context', 'response_acknowledgment')} = 'object'))
     """, (task["id"],)):
         if row["action"] == "decide":
             answered.add(f"decision:{row['id']}")

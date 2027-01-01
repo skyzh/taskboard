@@ -1,5 +1,6 @@
 """Reports Summary viewer presence and recent agent activity."""
 
+import tasks_storage
 from datetime import datetime, timedelta, timezone
 from time import time
 
@@ -57,13 +58,13 @@ def active_agents(db, viewer, project, now):
             WHERE activity.at >= ? AND activity.at <= ? AND principal.kind = 'agent'
               AND NOT activity.backfill
               AND activity.action <> 'source-event'
-              AND json_extract(activity.context, '$.recurring') IS NULL
-              AND json_extract(activity.context, '$.extension') IS NULL
-              AND json_extract(activity.context, '$.stamp_verdict') IS NULL
-              AND json_extract(activity.context, '$.stamp_imported_result') IS NULL
-              AND json_extract(activity.context, '$.demo_comparison') IS NULL
-              AND json_extract(activity.context, '$.watcher_measurements') IS NULL
-              AND COALESCE(json_extract(activity.context, '$.audit.action'), '') <> 'worker-check'
+              AND {tasks_storage.json_value('activity.context', 'recurring')} IS NULL
+              AND {tasks_storage.json_value('activity.context', 'extension')} IS NULL
+              AND {tasks_storage.json_value('activity.context', 'stamp_verdict')} IS NULL
+              AND {tasks_storage.json_value('activity.context', 'stamp_imported_result')} IS NULL
+              AND {tasks_storage.json_value('activity.context', 'demo_comparison')} IS NULL
+              AND {tasks_storage.json_value('activity.context', 'watcher_measurements')} IS NULL
+              AND COALESCE({tasks_storage.json_value('activity.context', 'audit.action')}, '') <> 'worker-check'
               AND {visibility} {project_filter}""",
         (cutoff, through, *args),
     ).fetchone()[0]

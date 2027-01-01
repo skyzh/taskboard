@@ -327,8 +327,8 @@ def review_history(db, ticket_ids):
         FROM events WHERE task_id IN ({marks}) AND (
             action NOT IN ('source-event', 'log')
             OR (action = 'log' AND (
-                json_extract({context}, '$.goal_occurrence') LIKE 'review:%'
-                OR json_extract({context}, '$.goal_occurrence') LIKE 'explore:%'
+                {tasks_storage.json_value(context, 'goal_occurrence')} LIKE 'review:%'
+                OR {tasks_storage.json_value(context, 'goal_occurrence')} LIKE 'explore:%'
             ))
         )
         ORDER BY task_id, event_id
@@ -375,8 +375,8 @@ def activity_owner(event, current_owner, goal_id, *, ownership="events AS owners
         SELECT 1 FROM {ownership}
         WHERE ownership.task_id = {event}.task_id AND ownership.id > {event}.id
           AND ownership.action = 'log'
-          AND json_extract(ownership.context, '$.goal_owner_transfer.goal_id') = {goal_id}
-          AND json_extract(ownership.context, '$.goal_owner_transfer.previous_owner') = {event}.actor
+          AND {tasks_storage.json_value('ownership.context', 'goal_owner_transfer.goal_id')} = {goal_id}
+          AND {tasks_storage.json_value('ownership.context', 'goal_owner_transfer.previous_owner')} = {event}.actor
     ))"""
 
 
@@ -387,8 +387,8 @@ def assessment_join(db, anchor):
         LEFT JOIN events AS assessment ON assessment.id = (
             SELECT review.id FROM {tasks_storage.goal_assessment_source(db, "review")}
             WHERE review.task_id = {anchor}.id AND review.action = 'log' AND {owner}
-              AND json_type(review.context, '$.goal_assessment') = 'object'
-              AND COALESCE(json_extract(review.context, '$.goal_assessment_submission.subject'), 'ticket') = 'ticket'
+              AND {tasks_storage.json_kind('review.context', 'goal_assessment')} = 'object'
+              AND COALESCE({tasks_storage.json_value('review.context', 'goal_assessment_submission.subject')}, 'ticket') = 'ticket'
             ORDER BY {ledger.event_time_sql("review.at")} DESC, review.id DESC LIMIT 1
         )
     """

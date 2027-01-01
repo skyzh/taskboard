@@ -1,5 +1,6 @@
 """Link an actionable peer request to an ordinary task in the same project."""
 
+import tasks_storage
 from argparse import Namespace
 import json
 import re
@@ -100,17 +101,17 @@ def refresh_generated_titles(db, *, task_id=None):
                    MIN(CASE WHEN event.action = 'add' THEN event.id END) AS opened_id,
                    MAX(CASE WHEN event.action NOT IN ('log', 'source-event') THEN event.id END) AS state_id,
                    MAX(CASE WHEN event.action = 'log'
-                            AND json_type(event.context, '$.audit.current.title') = 'text'
+                            AND {tasks_storage.json_kind('event.context', 'audit.current.title')} = 'text'
                             THEN event.id END) AS edited_id,
                    MAX(CASE WHEN event.action = 'log'
-                            AND json_extract(event.context, '$.stamp_review') IS NOT NULL
+                            AND {tasks_storage.json_value('event.context', 'stamp_review')} IS NOT NULL
                             THEN event.id END) AS stamp_id
             FROM events AS event
             WHERE {scope}
             GROUP BY event.task_id
         )
         SELECT request.id, request.title, original.note,
-               json_extract(original.context, '$.manual_review.pull') AS manual_pull,
+               {tasks_storage.json_value('original.context', 'manual_review.pull')} AS manual_pull,
                'Peer request for ' || source.project_prefix || '-' || COALESCE(source.project_number, source.id) AS fallback,
                latest.state, stamp.context AS stamp_context
         FROM history
@@ -121,7 +122,7 @@ def refresh_generated_titles(db, *, task_id=None):
         JOIN events AS latest ON latest.id = history.state_id
         LEFT JOIN events AS stamp ON stamp.id = history.stamp_id
         WHERE history.edited_id IS NULL
-          AND json_extract(original.context, '$.peer_title_explicit') IS NULL
+          AND {tasks_storage.json_value('original.context', 'peer_title_explicit')} IS NULL
         """, parameters,
     ).fetchall()
     changed = False
@@ -153,8 +154,8 @@ def review_ack_sql(ask):
     return f"""(
         SELECT done.id FROM events AS result JOIN events AS done ON done.task_id = result.task_id
         WHERE result.id = {ask}.result_event_id AND result.task_id = {ask}.task_id
-          AND (json_extract(result.context, '$.manual_review_result') IS NOT NULL
-               OR json_extract(result.context, '$.stamp_verdict') IS NOT NULL)
+          AND ({tasks_storage.json_value('result.context', 'manual_review_result')} IS NOT NULL
+               OR {tasks_storage.json_value('result.context', 'stamp_verdict')} IS NOT NULL)
           AND done.id > result.id AND done.action = 'done' AND done.actor = {ask}.requester
         ORDER BY done.id LIMIT 1
     )"""
@@ -301,8 +302,8 @@ def stamp_pin(db, source, pr, head, base, *, repository):
 
 def pending_stamp_review(db, task_id):
     row = db.execute(
-        """SELECT context FROM events WHERE task_id = ? AND action = 'log'
-           AND json_extract(context, '$.stamp_review') IS NOT NULL ORDER BY id DESC LIMIT 1""",
+        f"""SELECT context FROM events WHERE task_id = ? AND action = 'log'
+           AND {tasks_storage.json_value('context', 'stamp_review')} IS NOT NULL ORDER BY id DESC LIMIT 1""",
         (task_id,),
     ).fetchone()
     return json.loads(row["context"])["stamp_review"] if row else None
@@ -310,8 +311,8 @@ def pending_stamp_review(db, task_id):
 
 def pending_manual_review(db, task_id):
     row = db.execute(
-        """SELECT context FROM events WHERE task_id = ?
-           AND json_extract(context, '$.manual_review') IS NOT NULL ORDER BY id DESC LIMIT 1""",
+        f"""SELECT context FROM events WHERE task_id = ?
+           AND {tasks_storage.json_value('context', 'manual_review')} IS NOT NULL ORDER BY id DESC LIMIT 1""",
         (task_id,),
     ).fetchone()
     return json.loads(row["context"])["manual_review"] if row else None
@@ -440,8 +441,8 @@ def create(db, args, links, *, named_wait=None):
         JOIN events AS opening ON opening.task_id = current.id AND opening.action = 'add'
         WHERE peer_asks.source_task_id = ? AND peer_asks.requester = ? AND peer_asks.recipient = ?
           AND {review_ack_sql('peer_asks')} IS NULL
-          AND current.state <> 'done' AND COALESCE(json_extract(opening.context, '$.manual_review.pull'), '') = ?
-          AND json_extract(opening.context, '$.wait_cycle_escalation') IS NULL
+          AND current.state <> 'done' AND COALESCE({tasks_storage.json_value('opening.context', 'manual_review.pull')}, '') = ?
+          AND {tasks_storage.json_value('opening.context', 'wait_cycle_escalation')} IS NULL
         """, (source["id"], args.by, args.recipient, manual_review["pull"] if manual_review else ""),
     ).fetchone()
     relink_review = follows_acknowledged_review(db, source, manual_review)
@@ -825,9 +826,9 @@ def correct_result(db, args, ask, task):
         ):
             raise ValueError("Choose a completed review collected on the source ticket from this reviewer.")
         response = db.execute(
-            """
+            f"""
             SELECT id, links FROM events
-            WHERE task_id = ? AND actor = ? AND json_extract(context, '$.worker_report_id') = ?
+            WHERE task_id = ? AND actor = ? AND {tasks_storage.json_value('context', 'worker_report_id')} = ?
               AND id > (SELECT MIN(id) FROM events WHERE task_id = ? AND action = 'add')
               AND id < ?
             ORDER BY id DESC LIMIT 1

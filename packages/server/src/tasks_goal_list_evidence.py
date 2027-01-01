@@ -48,8 +48,8 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
         else:
             scope.append(f"subject.legacy_source AND subject.task_id IN ({', '.join('?' for _ in watched_ids)})")
             scope_args.extend(watched_ids)
-    occurrence = "json_extract(events.context, '$.goal_occurrence')"
-    typed_key = "json_extract(events.context, '$.goal_run.key')"
+    occurrence = f"{tasks_storage.json_value('events.context', 'goal_occurrence')}"
+    typed_key = f"{tasks_storage.json_value('events.context', 'goal_run.key')}"
     # The exact completion endpoint checked ownership when the receipt was
     # written. A later transfer can preserve its original actor.
     original_actor = completion_window is not None or pending_before is not None
@@ -60,24 +60,24 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
         completed_at = ledger.event_time_sql("events.at", trim_fractional_zeros=True)
         scope.extend((
             "events.action = 'log'",
-            f"({occurrence} IS NOT NULL OR json_extract(events.context, '$.goal_run.stage') = 'complete')",
+            f"({occurrence} IS NOT NULL OR {tasks_storage.json_value('events.context', 'goal_run.stage')} = 'complete')",
             f"{completed_at} > ?",
             f"{completed_at} <= ?",
         ))
         scope_args.extend(completion_window)
     standalone = (
-        "OR json_extract(events.context, '$.goal_assessment_submission.subject') = 'goal:' || subject.goal_id"
+        f"OR {tasks_storage.json_value('events.context', 'goal_assessment_submission.subject')} = 'goal:' || subject.goal_id"
         if native_assessment else ""
     )
     event_source = "events"
     if native_assessment:
         event_source = tasks_storage.goal_assessment_source(db, "events")
-        scope.append("json_type(events.context, '$.goal_assessment') = 'object'")
+        scope.append(f"{tasks_storage.json_kind('events.context', 'goal_assessment')} = 'object'")
     elif reviews_only:
         scope.append(tasks_storage.goal_review_filter(db))
     if reviews_only:
         scope.append(f"""events.action = 'log' AND (
-            {occurrence} LIKE 'review:%' OR json_extract(events.context, '$.goal_run.action') = 'review'
+            {occurrence} LIKE 'review:%' OR {tasks_storage.json_value('events.context', 'goal_run.action')} = 'review'
             {standalone}
         )""")
     else:
@@ -130,10 +130,10 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
                    CASE
                        WHEN events.action = 'log' AND run.completed_event_id = events.id
                          AND run.completed_at IS NOT NULL
-                         AND json_extract(events.context, '$.goal_run.goal_id') = subject.goal_id
+                         AND {tasks_storage.json_value('events.context', 'goal_run.goal_id')} = subject.goal_id
                          AND {typed_key} = run.key
-                         AND json_extract(events.context, '$.goal_run.action') = run.action
-                         AND json_extract(events.context, '$.goal_run.stage') = 'complete'
+                         AND {tasks_storage.json_value('events.context', 'goal_run.action')} = run.action
+                         AND {tasks_storage.json_value('events.context', 'goal_run.stage')} = 'complete'
                        THEN CASE run.action WHEN 'review' THEN 'review' ELSE 'explore' END
                        WHEN subject.legacy_source AND events.action = 'log' AND subject.project = anchor.project_prefix
                          AND (
@@ -148,7 +148,7 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
                                 SELECT MIN(original.id) FROM events AS original
                                 WHERE original.task_id = anchor.id AND original.action = 'log'
                                   AND original.actor = events.actor
-                                  AND json_extract(original.context, '$.goal_occurrence') = {occurrence}
+                                  AND {tasks_storage.json_value('original.context', 'goal_occurrence')} = {occurrence}
                             ))
                          )
                        THEN CASE WHEN {occurrence} LIKE 'review:%' THEN 'review' ELSE 'explore' END
@@ -156,11 +156,11 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
                    CASE
                        WHEN events.id = subject.creation_event_id OR events.action = 'add' THEN 'open'
                        WHEN events.action = 'log'
-                         AND json_extract(events.context, '$.goal_final_report_answer.choice') = 'Stop'
+                         AND {tasks_storage.json_value('events.context', 'goal_final_report_answer.choice')} = 'Stop'
                          AND EXISTS (
                             SELECT 1 FROM goal_outcome_runs AS final
                             WHERE final.goal_id = subject.goal_id AND final.decision_task_id = anchor.id
-                              AND final.key = json_extract(events.context, '$.goal_final_report_answer.key')
+                              AND final.key = {tasks_storage.json_value('events.context', 'goal_final_report_answer.key')}
                               AND final.decision_answered_event_id = events.id
                          ) THEN 'stopped'
                        WHEN subject.legacy_source AND (subject.legacy_disposition_event_id IS NULL
@@ -169,7 +169,7 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
                            WHEN events.action = 'reopen' THEN 'open'
                            WHEN events.action = 'close' OR (
                                events.action = 'update' AND events.state = 'done'
-                                 AND json_type(events.context, '$.closure') = 'object'
+                                 AND {tasks_storage.json_kind('events.context', 'closure')} = 'object'
                            ) THEN 'stopped'
                            WHEN events.action = 'done' AND events.state = 'done' THEN 'completed'
                        END
@@ -178,7 +178,7 @@ def _receipt_query(db, project, principal, *, owner=None, watched_ids=None, orig
             JOIN tasks AS anchor ON anchor.id = subject.task_id
             JOIN {event_source} ON events.task_id = anchor.id
                 AND (subject.legacy_source OR events.id = subject.creation_event_id OR (
-                    events.action = 'log' AND json_extract(events.context, '$.goal_run.goal_id') = subject.goal_id
+                    events.action = 'log' AND {tasks_storage.json_value('events.context', 'goal_run.goal_id')} = subject.goal_id
                     AND events.id IN (
                         SELECT completed.completed_event_id FROM goal_outcome_runs AS completed
                         WHERE completed.goal_id = subject.goal_id AND completed.completed_at IS NOT NULL
@@ -209,7 +209,7 @@ def _latest_reviews(db, project, principal, *, owner=None, goal_id=None, task_id
     order = ledger.event_time_sql("at")
     kind = "run_kind = 'review'"
     if native_assessment:
-        kind += " OR json_extract(context, '$.goal_assessment_submission.subject') = 'goal:' || goal_id"
+        kind += f" OR {tasks_storage.json_value('context', 'goal_assessment_submission.subject')} = 'goal:' || goal_id"
     owner_evidence = goals.activity_owner("candidates", "candidates.owner", "candidates.goal_id")
     allowed = (owner_evidence if native_assessment else f"""
         {activity_deletions.visible_sql(db, 'candidates.id')} AND (typed_key IS NULL

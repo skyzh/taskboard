@@ -81,9 +81,9 @@ def _merge_receipts(db, rows):
                 JOIN extension_deliveries d ON d.task_id = ts.task_id AND d.source_id = ts.source_id
                 JOIN events e ON e.task_id = ts.task_id AND e.action = 'log'
                 WHERE t.project_prefix = ? AND ts.source_id IN ({marks})
-                  AND json_extract(e.context, '$.extension') = 'github-events'
-                  AND json_extract(e.context, '$.github_event') = 'pull-merged'
-                  AND d.observation = 'merged:' || json_extract(e.context, '$.merge_commit')
+                  AND {tasks_storage.json_value('e.context', 'extension')} = 'github-events'
+                  AND {tasks_storage.json_value('e.context', 'github_event')} = 'pull-merged'
+                  AND d.observation = 'merged:' || {tasks_storage.json_value('e.context', 'merge_commit')}
             """, (project, *batch))
             for receipt in receipts:
                 source = receipt["source_id"]

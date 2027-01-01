@@ -1,5 +1,6 @@
 """Signed human Inbox selections and watched-update dispositions."""
 
+import tasks_storage
 from datetime import date, datetime
 import json
 
@@ -54,13 +55,13 @@ def _legacy_cursor_priority(board, recipient, project, at, source, number):
         return ledger.DEFAULT_PRIORITY
     if source == "decision":
         join = "JOIN events AS anchor ON anchor.task_id = tasks.id"
-        priority = f"COALESCE(json_extract(anchor.context, '$.{ledger.ASK_PRIORITY_FIELD}'), tasks.priority)"
+        priority = f"COALESCE({tasks_storage.json_value('anchor.context', ledger.ASK_PRIORITY_FIELD)}, tasks.priority)"
         filter_ask = """anchor.waiting_on = ? AND anchor.at = ?
                         AND anchor.action IN ('assign-human', 'redirect-decision')"""
     else:
         join = "JOIN attention_requests AS anchor ON anchor.task_id = tasks.id"
         priority = f"""CASE WHEN anchor.intent = 'fyi' THEN {tasks_fyi.priority_sql("anchor")}
-                       ELSE COALESCE(json_extract(anchor.question, '$.{ledger.ASK_PRIORITY_FIELD}'), tasks.priority) END"""
+                       ELSE COALESCE({tasks_storage.json_value('anchor.question', ledger.ASK_PRIORITY_FIELD)}, tasks.priority) END"""
         filter_ask = "anchor.recipient = ? AND anchor.raised_at = ?"
     visibility, bindings = board.project_visibility()
     row = board.db.execute(f"""
@@ -142,17 +143,17 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
                 track_deadline, prioritized, include_team, agents, sort, agent_options, dri_group, tag, snapshot, summary):
     current, bindings = board.current_visible_tasks()
     scope, scope_args = board.project_visibility(active_only=summary and project is None)
-    request_priority = f"json_extract(request.question, '$.{ledger.ASK_PRIORITY_FIELD}')"
+    request_priority = f"{tasks_storage.json_value('request.question', ledger.ASK_PRIORITY_FIELD)}"
     if state == "history":
         request_priority = capacity.historical_priority("request", "request", "question")
         decisions = f"""
             SELECT answer.at, 'decision', original.id, original.task_id, 'question', NULL, answer.at,
                    {capacity.historical_priority("decision", "original", "context")}, visible.priority,
-                   original.actor, original.at, visible.project_prefix, json_extract(original.context, '$.tags')
+                   original.actor, original.at, visible.project_prefix, {tasks_storage.json_value('original.context', 'tags')}
             FROM visible JOIN events AS original ON original.task_id = visible.id
             JOIN events AS answer ON answer.task_id = original.task_id AND answer.action = 'decide'
-              AND answer.id > original.id AND json_extract(answer.context, '$.request_event_id') = original.id
-              AND (answer.actor = original.waiting_on OR json_extract(answer.context, '$.routed_to') = original.waiting_on)
+              AND answer.id > original.id AND {tasks_storage.json_value('answer.context', 'request_event_id')} = original.id
+              AND (answer.actor = original.waiting_on OR {tasks_storage.json_value('answer.context', 'routed_to')} = original.waiting_on)
             WHERE original.waiting_on = ? AND original.action IN ('assign-human', 'redirect-decision')
         """
         requests = "request.handled_at IS NOT NULL OR request.canceled_at IS NOT NULL"
@@ -166,8 +167,8 @@ def _candidates(board, recipient, *, state, category, project, now, before, limi
     else:
         decisions = f"""
             SELECT current.at, 'decision', current.event_id, current.id, 'question', reminder.remind_on, NULL,
-                   json_extract(current.context, '$.{ledger.ASK_PRIORITY_FIELD}'), visible.priority,
-                   original.actor, current.at, visible.project_prefix, json_extract(current.context, '$.tags')
+                   {tasks_storage.json_value('current.context', ledger.ASK_PRIORITY_FIELD)}, visible.priority,
+                   original.actor, current.at, visible.project_prefix, {tasks_storage.json_value('current.context', 'tags')}
             FROM current JOIN visible ON visible.id = current.id
             JOIN events AS original ON original.id = current.event_id
             LEFT JOIN decision_reminders AS reminder ON reminder.request_event_id = current.event_id

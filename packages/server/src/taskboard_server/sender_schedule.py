@@ -4,6 +4,7 @@ Hints suppress repeated empty or presence-blocked polls. They never select a rec
 authorize a send or advance a journal. A full poll remains the source of truth.
 """
 
+import tasks_storage
 from collections import Counter, defaultdict
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
@@ -52,8 +53,8 @@ def _task_rows(db, agents, watchers, cache, now, policies):
     rows = db.execute(f"""
         SELECT tasks.id, tasks.dri, tasks.project_prefix, tasks.priority, e.id, e.state, e.at, e.waiting_on,
                CASE WHEN e.state IN ('parked', 'waiting') THEN COALESCE(
-                   json_extract(e.context, '$.defer_until'), json_extract(e.context, '$.external_wait.recheck_at'),
-                   json_extract(e.context, '$.review_after')) END,
+                   {tasks_storage.json_value('e.context', 'defer_until')}, {tasks_storage.json_value('e.context', 'external_wait.recheck_at')},
+                   {tasks_storage.json_value('e.context', 'review_after')}) END,
                (SELECT MAX(id) FROM events WHERE task_id = tasks.id)
         FROM tasks JOIN events e ON e.id = (
             SELECT MAX(id) FROM events WHERE task_id = tasks.id AND {CURRENT_STATE_EVENT}
@@ -129,7 +130,7 @@ def _signals(db, now, agents=None, task_cache=None):
             deadline(owner, at, 120)
 
     for row in db.execute(f"""
-        SELECT worker_runs.id, worker, tasks.dri, status, wake.id, json_extract(wake.context, '$.audit.at'),
+        SELECT worker_runs.id, worker, tasks.dri, status, wake.id, {tasks_storage.json_value('wake.context', 'audit.at')},
                worker_runs.role, worker_runs.assigned_at
         FROM worker_runs JOIN tasks ON tasks.id = worker_runs.task_id
         LEFT JOIN events wake ON wake.id = ({LATEST_WAKE_CHECK})

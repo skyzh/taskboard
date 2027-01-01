@@ -110,7 +110,7 @@ TASKNOTE_SCHEMA = """
 CURRENT_STATE_EVENT = "action NOT IN ('source-event', 'log')"
 WORKER_START_RECEIPT = (
     "CASE WHEN {event}action = 'log' THEN "
-    "json_extract({event}context, '$.audit.action') = 'worker-start' ELSE FALSE END"
+    f"{tasks_storage.json_value('{event}context', 'audit.action')} = 'worker-start' ELSE FALSE END"
 )
 WORKER_START_RECEIPT_INDEX = (
     "CREATE INDEX IF NOT EXISTS events_task_worker_start ON events (task_id, id) WHERE "
@@ -322,7 +322,7 @@ def work_records_sql(db):
 
 
 def display_state_sql(context):
-    return f"CASE WHEN events.state = 'done' AND json_type({context}, '$.closure') = 'object' THEN 'closed' ELSE events.state END"
+    return f"CASE WHEN events.state = 'done' AND {tasks_storage.json_kind(context, 'closure')} = 'object' THEN 'closed' ELSE events.state END"
 
 
 def event_time_sql(column, *, trim_fractional_zeros=False):
@@ -357,7 +357,7 @@ def current_tasks_sql(db, *, include_knowledge=False, include_activity=False, st
         if staged_activity:
             # A stage event ranks the destination only, even when its source is
             # a completed work ticket that still appears as legacy Knowledge.
-            candidates += f" AND json_type(events.context, '$.knowledge_stage') IS NULL UNION ALL {staged_activity}"
+            candidates += f" AND {tasks_storage.json_kind('events.context', 'knowledge_stage')} IS NULL UNION ALL {staged_activity}"
         activity_join = f"""
             LEFT JOIN events AS latest_activity ON latest_activity.id = (
                 SELECT id FROM ({candidates}) AS activity
@@ -517,16 +517,16 @@ def blocker_completion_event(db, blocker):
 
 
 def checklist_completion_event(db, blocker_id, dependency):
-    row = db.execute("""
+    row = db.execute(f"""
         SELECT events.id
         FROM task_steps AS step
         JOIN events ON events.task_id = step.task_id AND events.at = step.completed_at
         WHERE step.task_id = ? AND step.position = ? AND step.label = ?
           AND step.removed = 0 AND step.checked = 1
           AND events.action = 'log' AND events.actor = step.completed_by
-          AND json_extract(events.context, '$.audit.action') = 'checklist-complete'
-          AND CAST(json_extract(events.context, '$.audit.position') AS TEXT) = CAST(step.position AS TEXT)
-          AND json_extract(events.context, '$.audit.label') = step.label
+          AND {tasks_storage.json_value('events.context', 'audit.action')} = 'checklist-complete'
+          AND CAST({tasks_storage.json_value('events.context', 'audit.position')} AS TEXT) = CAST(step.position AS TEXT)
+          AND {tasks_storage.json_value('events.context', 'audit.label')} = step.label
         ORDER BY events.id DESC LIMIT 1
     """, (blocker_id, dependency["position"], dependency["label"])).fetchone()
     return row["id"] if row else None
@@ -553,9 +553,9 @@ def release_linked_waits(db, blocker_id, completion_event, board_url, *, step=No
     candidates = db.execute(
         f"""WITH current AS ({current_tasks_sql(db)})
             SELECT * FROM current
-            WHERE state = 'waiting' AND CAST(json_extract(context, '$.blocked_by') AS TEXT) = ?
-              AND json_extract(context, '$.peer_ask_ticket') IS NULL
-              AND COALESCE(json_extract(context, '$.wait_kind'), '') <> 'automation'
+            WHERE state = 'waiting' AND CAST({tasks_storage.json_value('context', 'blocked_by')} AS TEXT) = ?
+              AND {tasks_storage.json_value('context', 'peer_ask_ticket')} IS NULL
+              AND COALESCE({tasks_storage.json_value('context', 'wait_kind')}, '') <> 'automation'
               AND COALESCE(dri, '') <> ''""",
         (str(blocker_id),),
     ).fetchall()
@@ -819,12 +819,12 @@ def review_handoffs(db, ids):
         WHERE handoff.id IN (
             SELECT MAX(id) FROM events WHERE task_id IN ({marks}) AND action = 'transfer'
             GROUP BY task_id
-        ) AND json_type(handoff.context, '$.review_handoff') IS NOT NULL
+        ) AND {tasks_storage.json_kind('handoff.context', 'review_handoff')} IS NOT NULL
         AND NOT EXISTS (
             SELECT 1 FROM events AS later
             WHERE later.task_id = handoff.task_id AND later.id > handoff.id AND later.action = 'log'
-              AND (json_extract(later.context, '$.ownership_action') IN ('unassign', 'reassign')
-                   OR json_extract(later.context, '$.audit.action') = 'move-project')
+              AND ({tasks_storage.json_value('later.context', 'ownership_action')} IN ('unassign', 'reassign')
+                   OR {tasks_storage.json_value('later.context', 'audit.action')} = 'move-project')
         )
     """, ids)
     return {row["task_id"]: handoff for row in rows
@@ -953,8 +953,8 @@ def change_tag(db, args):
 
 def manual_priority(db, number):
     return db.execute(
-        """SELECT 1 FROM events WHERE task_id = ?
-           AND json_extract(context, '$.audit.action') IN ('priority-change', 'priority-confirmed')""",
+        f"""SELECT 1 FROM events WHERE task_id = ?
+           AND {tasks_storage.json_value('context', 'audit.action')} IN ('priority-change', 'priority-confirmed')""",
         (number,),
     ).fetchone()
 
@@ -976,8 +976,8 @@ def human_request_context(db, task, actor, key):
         return request
     earlier = db.execute(f"""SELECT id FROM events WHERE task_id = ?
               AND id > COALESCE((SELECT MAX(id) FROM events WHERE task_id = ? AND action = 'transfer'
-                                 AND json_extract(context, '$.ownership_action') = 'reopen'), 0)
-              AND json_extract(context, '$.human_request.recorded') IS NOT NULL
+                                 AND {tasks_storage.json_value('context', 'ownership_action')} = 'reopen'), 0)
+              AND {tasks_storage.json_value('context', 'human_request.recorded')} IS NOT NULL
               AND {activity_deletions.visible_sql(db)} ORDER BY id LIMIT 2""", (number, number)).fetchall()
     if len(earlier) == 1:
         request["first_event_id"] = earlier[0]["id"]
@@ -1517,8 +1517,8 @@ def change_task(db, args, links, *, automation=None):
         if not ticket_question and original["waiting_on"] != args.by:
             raise ValueError(f"{projects.row_reference(task)} is assigned to {original['waiting_on']} for a decision.")
         answered = db.execute(
-            """SELECT id, actor, note, context FROM events
-               WHERE task_id = ? AND action = 'decide' AND json_extract(context, '$.request_event_id') = ?
+            f"""SELECT id, actor, note, context FROM events
+               WHERE task_id = ? AND action = 'decide' AND {tasks_storage.json_value('context', 'request_event_id')} = ?
                ORDER BY id LIMIT 1""",
             (args.id, original["id"]),
         ).fetchone()
@@ -2766,7 +2766,7 @@ def upgrade_completion_parks(db):
     active = projects.cue_event_sql("tasks.project_prefix", "events.id")
     rows = db.execute(current_tasks_sql(db) + f"""
         WHERE events.state = 'parked' AND {active}
-          AND json_extract(events.context, '$.readiness.source_id') IS NOT NULL
+          AND {tasks_storage.json_value('events.context', 'readiness.source_id')} IS NOT NULL
         ORDER BY events.id
     """).fetchall()
     if not rows:
@@ -2803,9 +2803,9 @@ def release_due_deferrals(db, as_of):
                    if tasks_storage.has_table(db, "board_settings") and "project_prefix" in task_columns(db) else "")
     rows = db.execute(current_tasks_sql(db) + f"""
         WHERE ((events.state = 'parked' {ordinary_only})
-              OR (events.state = 'waiting' AND json_extract(events.context, '$.wait_kind') = 'external'))
-          AND json_extract(events.context, '$.defer_until') <= ? {active_only}
-        ORDER BY json_extract(events.context, '$.defer_until'), events.id
+              OR (events.state = 'waiting' AND {tasks_storage.json_value('events.context', 'wait_kind')} = 'external'))
+          AND {tasks_storage.json_value('events.context', 'defer_until')} <= ? {active_only}
+        ORDER BY {tasks_storage.json_value('events.context', 'defer_until')}, events.id
     """, (as_of,)).fetchall()
     released = []
     for task in rows:
@@ -2943,8 +2943,8 @@ def save_task(db, args, links, *, committed_events=None):
                 context["checkpoint"] = True
             if key := getattr(args, "wait_review_key", None):
                 if db.execute(
-                    """SELECT 1 FROM events WHERE task_id = ? AND actor = ? AND action = 'log'
-                       AND json_extract(context, '$.wait_review_key') = ?""",
+                    f"""SELECT 1 FROM events WHERE task_id = ? AND actor = ? AND action = 'log'
+                       AND {tasks_storage.json_value('context', 'wait_review_key')} = ?""",
                     (args.id, args.by, key),
                 ).fetchone():
                     return f"{projects.row_reference(task)} · Wait review already recorded"

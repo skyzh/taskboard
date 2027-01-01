@@ -294,13 +294,7 @@ class InboxBatchDelivery:
         if self._observed is None and self.portable:
             self._observed = self.portable.observed_in_transaction()
         if self._observed is None:
-            self._observed = {(row[0], row[1]) for row in self.state.execute("""
-                SELECT json_extract(member.value, '$.kind'), json_extract(member.value, '$.key')
-                FROM inbox_batch_history
-                LEFT JOIN inbox_batch_lanes AS batch ON batch.event_key = inbox_batch_history.event_key,
-                     json_each(inbox_batch_history.members) AS member
-                WHERE batch.lane IS NULL OR batch.lane = 'quiet'
-            """)}
+            self._observed = tasks_storage.observed_local_members(self.state)
         return (kind, key) in self._observed
 
     @timed("inbox_selection")
@@ -515,10 +509,10 @@ class InboxBatchDelivery:
         if self.portable:
             if saved["last_recovery"] is None or saved["last_recovery"] <= cutoff:
                 return set()
-            rows = self.db.execute("""
+            rows = self.db.execute(f"""
                 SELECT members FROM sender_journal WHERE scope = ? AND slot IS NULL
-                AND json_extract(metadata, '$.lane') = 'recovery'
-                AND CAST(json_extract(metadata, '$.submitted_at') AS DOUBLE PRECISION) > ?
+                AND {tasks_storage.json_value('metadata', 'lane')} = 'recovery'
+                AND CAST({tasks_storage.json_value('metadata', 'submitted_at')} AS DOUBLE PRECISION) > ?
             """, (self.portable.scope, cutoff))
         else:
             rows = self.state.execute("""

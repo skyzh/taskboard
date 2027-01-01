@@ -1,5 +1,6 @@
 """One normalized PNG per project, with an address that changes on replacement."""
 
+import tasks_storage
 from base64 import b64decode, b64encode
 from hashlib import sha256
 import json
@@ -8,7 +9,7 @@ import tasks_profiles as profiles
 
 
 SETTING = "project-icon:"
-DIGEST_SQL = f"""(SELECT json_extract(value, '$.digest') FROM board_settings
+DIGEST_SQL = f"""(SELECT {tasks_storage.json_value('value', 'digest')} FROM board_settings
                   WHERE key = '{SETTING}' || projects.prefix)"""
 
 

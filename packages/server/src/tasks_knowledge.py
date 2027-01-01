@@ -1,5 +1,6 @@
 """Organize maintained ticket briefs and reconcile explicit, source-backed changes."""
 
+import tasks_storage
 from argparse import Namespace
 
 import tasks_activity_deletions as activity_deletions
@@ -89,29 +90,29 @@ def ensure_schema(db):
 
 STAGE_FIELDS = """entry_id, source_id, base_brief, proposed_brief, source_event_id, staged_at,
                   staged_event_id, applied_event_id, conflict"""
-RECURRING_REVIEW = """source_event.action = 'park'
-    AND CAST(json_extract(source_event.context, '$.recurring_review_completed') AS TEXT) IN ('1', 'true')"""
-GOAL_REVIEW = """source_event.action = 'log' AND (
-    substr(json_extract(source_event.context, '$.goal_occurrence'), 1, 7) = 'review:'
-    OR (substr(json_extract(source_event.context, '$.goal_run.key'), 1, 7) = 'review:'
-        AND json_extract(source_event.context, '$.goal_run.action') = 'review'
-        AND json_extract(source_event.context, '$.goal_run.stage') = 'complete')
+RECURRING_REVIEW = f"""source_event.action = 'park'
+    AND CAST({tasks_storage.json_value('source_event.context', 'recurring_review_completed')} AS TEXT) IN ('1', 'true')"""
+GOAL_REVIEW = f"""source_event.action = 'log' AND (
+    substr({tasks_storage.json_value('source_event.context', 'goal_occurrence')}, 1, 7) = 'review:'
+    OR (substr({tasks_storage.json_value('source_event.context', 'goal_run.key')}, 1, 7) = 'review:'
+        AND {tasks_storage.json_value('source_event.context', 'goal_run.action')} = 'review'
+        AND {tasks_storage.json_value('source_event.context', 'goal_run.stage')} = 'complete')
 )"""
 REVIEW_MARKER = f"({RECURRING_REVIEW}) OR ({GOAL_REVIEW})"
 # A stage saved before exact Review support can already reference its completion.
 REVIEW_EVENT = f"COALESCE(stage.review_event_id, CASE WHEN {REVIEW_MARKER} THEN stage.source_event_id END)"
 APPLIED_STAGE = "knowledge_stage_application"
-SOURCE_REOPENED = """EXISTS (SELECT 1 FROM events AS later WHERE later.task_id = stage.source_id
+SOURCE_REOPENED = f"""EXISTS (SELECT 1 FROM events AS later WHERE later.task_id = stage.source_id
     AND later.id > stage.source_event_id
-    AND json_extract(later.context, '$.ownership_action') = 'reopen')"""
+    AND {tasks_storage.json_value('later.context', 'ownership_action')} = 'reopen')"""
 ACKNOWLEDGMENT = "knowledge_stage_acknowledgment"
 WITHDRAWAL = "knowledge_stage_withdrawal"
 
 NON_STAGE_ACTIVITY_SQL = " AND ".join(
-    f"json_type(events.context, '$.{field}') IS NULL"
+    f"{tasks_storage.json_kind('events.context', field)} IS NULL"
     for field in ("knowledge_stage", APPLIED_STAGE, ACKNOWLEDGMENT, WITHDRAWAL, "knowledge_source_event")
 )
-ACKNOWLEDGED = f"CASE WHEN resolution.action = 'log' THEN json_type(resolution.context, '$.{ACKNOWLEDGMENT}') = 'object' ELSE FALSE END"
+ACKNOWLEDGED = f"CASE WHEN resolution.action = 'log' THEN {tasks_storage.json_kind('resolution.context', ACKNOWLEDGMENT)} = 'object' ELSE FALSE END"
 
 
 def stage_rows(db):
@@ -148,13 +149,13 @@ def stage_activity_scope(db, principal=None):
     ) OR EXISTS (
         SELECT 1 FROM events AS staged
         JOIN tasks AS source ON source.id = staged.task_id
-        WHERE staged.id = CAST(json_extract(events.context, '$.{WITHDRAWAL}.staged_event_id') AS BIGINT)
+        WHERE staged.id = CAST({tasks_storage.json_value('events.context', f'{WITHDRAWAL}.staged_event_id')} AS BIGINT)
           AND {source_scope}
     ) OR (
-        json_type(events.context, '$.knowledge_stage') IS NOT NULL AND EXISTS (
+        {tasks_storage.json_kind('events.context', 'knowledge_stage')} IS NOT NULL AND EXISTS (
             SELECT 1 FROM tasks AS entry WHERE {entry_scope} AND (
-                entry.id = CAST(json_extract(events.context, '$.knowledge_stage_entry_id') AS BIGINT)
-                OR (json_type(events.context, '$.knowledge_stage_entry_id') IS NULL AND (
+                entry.id = CAST({tasks_storage.json_value('events.context', 'knowledge_stage_entry_id')} AS BIGINT)
+                OR ({tasks_storage.json_kind('events.context', 'knowledge_stage_entry_id')} IS NULL AND (
                     events.note = 'Staged work for Knowledge entry ' || entry.project_prefix || '-' ||
                                   COALESCE(entry.project_number, entry.id) || '.'
                     OR EXISTS (
@@ -183,7 +184,7 @@ def exact_stage(db, entry, staged_event):
     """, (entry, staged_event)).fetchone()
 
 
-CONTENT_EVENT = "(action = 'add' OR (action = 'log' AND json_extract(context, '$.audit.action') = 'edit-task-details'))"
+CONTENT_EVENT = f"(action = 'add' OR (action = 'log' AND {tasks_storage.json_value('context', 'audit.action')} = 'edit-task-details'))"
 
 
 def entry_revision(db, entry):
@@ -261,7 +262,7 @@ def stage_withdrawal(db, entry, staged_event):
         SELECT withdrawal.id, withdrawal.context, staged.task_id AS source_id
         FROM events AS withdrawal JOIN events AS staged ON staged.id = ?
         WHERE withdrawal.task_id = ? AND withdrawal.action = 'log'
-          AND CAST(json_extract(withdrawal.context, '$.{WITHDRAWAL}.staged_event_id') AS TEXT) = ?
+          AND CAST({tasks_storage.json_value('withdrawal.context', f'{WITHDRAWAL}.staged_event_id')} AS TEXT) = ?
     """, (staged_event, entry, str(staged_event))).fetchone()
 
 

@@ -1,5 +1,6 @@
 """Read the ticket-visible Question and Decision list for a signed viewer."""
 
+import tasks_storage
 import json
 
 import tasks_activity_deletions as activity_deletions
@@ -54,9 +55,9 @@ def listing(board, *, project, kind, request_id, before, limit, count, open_reci
                            SELECT 1 FROM events AS answer
                            WHERE answer.task_id = original.task_id AND answer.action = 'decide'
                              AND answer.id > original.id
-                             AND json_extract(answer.context, '$.request_event_id') = original.id
+                             AND {tasks_storage.json_value('answer.context', 'request_event_id')} = original.id
                              AND (answer.actor = original.waiting_on
-                                  OR json_extract(answer.context, '$.routed_to') = original.waiting_on)
+                                  OR {tasks_storage.json_value('answer.context', 'routed_to')} = original.waiting_on)
                              AND {answer_visible}
                        ) THEN 'answered'
                        ELSE 'closed'

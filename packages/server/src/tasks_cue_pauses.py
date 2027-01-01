@@ -1,5 +1,6 @@
 """Temporary suppression of an owned watcher cue, independent of ticket state."""
 
+import tasks_storage
 import json
 
 import tasks_projects as projects
@@ -32,7 +33,7 @@ def explore_paused_sql(task, now_sql):
     # Only the matched setting contains JSON. PostgreSQL may reorder WHERE predicates.
     matches = f"pause.key = {_explore_key(task)}"
     return f"""EXISTS (SELECT 1 FROM board_settings AS pause WHERE {matches}
-                AND CASE WHEN {matches} THEN json_extract(pause.value, '$.until_at') > {now_sql} ELSE FALSE END)"""
+                AND CASE WHEN {matches} THEN {tasks_storage.json_value('pause.value', 'until_at')} > {now_sql} ELSE FALSE END)"""
 
 
 def active_explore(db, owner, now):

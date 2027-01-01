@@ -38,18 +38,18 @@ def _github_counts(db, bounds, project, actor):
     rows = db.execute(
         f"""
         WITH activity AS (
-            SELECT tasks.project_prefix AS project, json_extract(context, '$.provider_at') AS provider_at,
-                   json_extract(context, '$.github_repository') AS repository,
-                   json_extract(context, '$.github_activity_id') AS activity_id,
-                   COALESCE(json_extract(context, '$.github_event'), json_extract(context, '$.event_kind')) AS kind,
-                   json_extract(context, '$.github_source') AS target
+            SELECT tasks.project_prefix AS project, {tasks_storage.json_value('context', 'provider_at')} AS provider_at,
+                   {tasks_storage.json_value('context', 'github_repository')} AS repository,
+                   {tasks_storage.json_value('context', 'github_activity_id')} AS activity_id,
+                   COALESCE({tasks_storage.json_value('context', 'github_event')}, {tasks_storage.json_value('context', 'event_kind')}) AS kind,
+                   {tasks_storage.json_value('context', 'github_source')} AS target
             -- Start at the indexed log and source-event actions before looking up visible tasks.
             -- A late receipt can have a provider time outside the ledger window.
             FROM events CROSS JOIN tasks
             WHERE tasks.id = events.task_id AND (
                 (action = 'log' AND (actor = ? OR actor LIKE 'watcher:%' OR actor LIKE 'external-agent:%')
-                 AND json_extract(context, '$.extension') = ?)
-                OR (action = 'source-event' AND actor = 'GitHub' AND json_extract(context, '$.source_kind') = 'github')
+                 AND {tasks_storage.json_value('context', 'extension')} = ?)
+                OR (action = 'source-event' AND actor = 'GitHub' AND {tasks_storage.json_value('context', 'source_kind')} = 'github')
             ) AND {scope}
         )
         SELECT DISTINCT project, repository, activity_id, kind, target FROM activity
@@ -76,7 +76,7 @@ def _github_counts(db, bounds, project, actor):
 def _pull_request_projects(db, project, actor, github_enabled, project_extensions, pull_requests, covered_projects):
     scope, bindings = _project_scope(db, "projects.prefix", project, actor)
     rows = db.execute(
-        f"SELECT prefix, title FROM projects WHERE {scope} ORDER BY title COLLATE NOCASE, prefix",
+        f"SELECT prefix, title FROM projects WHERE {scope} ORDER BY {tasks_storage.case_insensitive('title')}, prefix",
         bindings,
     )
 
