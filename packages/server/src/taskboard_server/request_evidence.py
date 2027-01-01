@@ -1,5 +1,6 @@
 """Opt-in, sender-scoped local snapshots for private request rechecks."""
 
+import tasks_storage
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
@@ -54,12 +55,12 @@ def notices(board, requester, project, exact, now):
         rows = board.db.execute(f"""
             WITH live AS ({current} AND tasks.project_prefix = ?)
             SELECT 'question_evidence' AS kind, q.id AS request_id, q.task_id, q.links, q.raised_at AS at,
-                   json_extract(q.question, '$.{policy.PROJECT_FIELD}') AS original_project
+                   {tasks_storage.json_value('q.question', policy.PROJECT_FIELD)} AS original_project
             FROM attention_requests q JOIN live ON live.id = q.task_id
             WHERE q.sender = ? AND q.handled_at IS NULL AND q.canceled_at IS NULL
               AND q.links <> '[]' AND q.intent = 'ask'
             UNION ALL
-            SELECT 'decision_evidence', e.id, e.task_id, e.links, e.at, json_extract(e.context, '$.{policy.PROJECT_FIELD}')
+            SELECT 'decision_evidence', e.id, e.task_id, e.links, e.at, {tasks_storage.json_value('e.context', policy.PROJECT_FIELD)}
             FROM events e JOIN live ON live.event_id = e.id
             WHERE e.actor = ? AND live.state = 'human_review' AND e.links <> '[]'
               AND e.action IN ('assign-human', 'redirect-decision') AND {deletions.visible_sql(board.db, "e.id")}

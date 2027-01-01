@@ -485,11 +485,11 @@ def listing(db, project, recipient, state, kind, *, before, limit, before_wake=F
     triggers = f"""
             UNION ALL
             SELECT events.id, 'wake',
-                   COALESCE(json_extract(events.context, '$.next_dri'), (
-                       SELECT json_extract(change.context, '$.previous_dri')
+                   COALESCE({tasks_storage.json_value('events.context', 'next_dri')}, (
+                       SELECT {tasks_storage.json_value('change.context', 'previous_dri')}
                        FROM events AS change
                        WHERE change.task_id = events.task_id AND change.id > events.id
-                         AND json_extract(change.context, '$.previous_dri') IS NOT NULL
+                         AND {tasks_storage.json_value('change.context', 'previous_dri')} IS NOT NULL
                        ORDER BY change.id LIMIT 1
                    ), tasks.dri),
                    0, NULL, 'unknown',
@@ -536,7 +536,7 @@ def listing(db, project, recipient, state, kind, *, before, limit, before_wake=F
                CASE WHEN peer_asks.result_event_id = events.id THEN 'review_result'
                     WHEN peer_asks.review_run_id IS NOT NULL THEN 'review_request'
                     WHEN peer_asks.task_id IS NOT NULL THEN 'follow_up'
-                    WHEN events.action = 'unpark' AND json_extract(events.context, '$.deferred_event_id') IS NOT NULL
+                    WHEN events.action = 'unpark' AND {tasks_storage.json_value('events.context', 'deferred_event_id')} IS NOT NULL
                          THEN 'timed_ready'
                     ELSE 'ready' END AS wake_reason,
                acknowledged.id AS request_ack_event_id, acknowledged.at AS request_ack_at {pickup_fields}

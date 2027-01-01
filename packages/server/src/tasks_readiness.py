@@ -1,5 +1,6 @@
 """Project work that needs an owner review after a recorded dependency change."""
 
+import tasks_storage
 import tasks_merges as merges
 import tasks_projects as projects
 
@@ -23,22 +24,22 @@ CANDIDATES = f"""
     {merges.ACCEPTED_SQUASHES},
     readiness_pending AS (
         SELECT task.id, task.title, task.project_prefix, task.project_number,
-               json_extract(task.context, '$.readiness.criteria') AS criteria,
+               {tasks_storage.json_value('task.context', 'readiness.criteria')} AS criteria,
                source.id AS source_id, source.title AS source_title,
                source.project_prefix AS source_prefix, source.project_number AS source_number,
                evidence.id AS event_id, evidence.at,
                CASE evidence.action WHEN 'done' THEN 'completed'
                     WHEN 'park' THEN 'deferred' ELSE 'merged' END AS event_kind
         FROM current_tasks AS task
-        JOIN current_tasks AS source ON source.id = json_extract(task.context, '$.readiness.source_id')
+        JOIN current_tasks AS source ON source.id = {tasks_storage.json_value('task.context', 'readiness.source_id')}
         JOIN events AS evidence ON evidence.id = (
             SELECT MAX(change.id)
             FROM events AS change
             WHERE change.task_id = source.id
-              AND change.id > json_extract(task.context, '$.readiness.after_event')
+              AND change.id > {tasks_storage.json_value('task.context', 'readiness.after_event')}
               AND (
                   change.action = 'done'
-                  OR (change.action = 'park' AND json_extract(change.context, '$.feature_deferred') = 1)
+                  OR (change.action = 'park' AND {tasks_storage.json_value('change.context', 'feature_deferred')} = 1)
                   OR EXISTS (
                       SELECT 1 FROM accepted_squashes AS squash
                       WHERE squash.task_id = source.id AND squash.merged_event = change.id

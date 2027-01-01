@@ -1,5 +1,6 @@
 """One receipt check for imported reviews, independent of current project visibility."""
 
+import tasks_storage
 from tasks_core import event_time_sql
 
 
@@ -8,10 +9,10 @@ NATIVE = "native.key NOT LIKE 'recurring-review:R-%'"
 
 def completion(alias):
     return f"""({alias}.action = 'park' AND {alias}.state = 'parked' AND NOT {alias}.backfill AND {alias}.actor <> ''
-      AND json_type({alias}.context, '$.recurring_review_completed') IN ('true', 'boolean')
-      AND CAST(json_extract({alias}.context, '$.recurring_review_completed') AS TEXT) IN ('1', 'true')
-      AND json_extract({alias}.context, '$.recurring') = 'R-' || mapping.definition_id
-      AND json_extract({alias}.context, '$.due_at') = run.due_at)"""
+      AND {tasks_storage.json_kind(f'{alias}.context', 'recurring_review_completed')} IN ('true', 'boolean')
+      AND CAST({tasks_storage.json_value(f'{alias}.context', 'recurring_review_completed')} AS TEXT) IN ('1', 'true')
+      AND {tasks_storage.json_value(f'{alias}.context', 'recurring')} = 'R-' || mapping.definition_id
+      AND {tasks_storage.json_value(f'{alias}.context', 'due_at')} = run.due_at)"""
 
 
 def instant(column):
@@ -36,8 +37,8 @@ RECEIPT = f"""
       AND native.decision_answered_event_id IS NULL
       AND {instant("ready.at")} BETWEEN {instant("run.due_at")} AND {instant("event.at")}
       AND ready.id < event.id AND ready.action IN ('add', 'unpark') AND ready.state = 'ready' AND NOT ready.backfill
-      AND json_extract(ready.context, '$.recurring') = 'R-' || mapping.definition_id
-      AND json_extract(ready.context, '$.due_at') = run.due_at
+      AND {tasks_storage.json_value('ready.context', 'recurring')} = 'R-' || mapping.definition_id
+      AND {tasks_storage.json_value('ready.context', 'due_at')} = run.due_at
       AND {completion("event")}
       AND NOT EXISTS (
           SELECT 1 FROM events AS competing

@@ -116,11 +116,11 @@ def suggestion(row):
 
 
 def owner_suggestions(db, task, owner):
-    rows = db.execute("""
+    rows = db.execute(f"""
         SELECT question FROM attention_requests
         WHERE task_id = ? AND sender = ? AND intent = 'fyi' AND handled_at IS NOT NULL
-          AND question IS NOT NULL AND json_extract(question, '$.fyi_suggestion.ready_event_id') IS NOT NULL
-        ORDER BY CAST(json_extract(question, '$.fyi_suggestion.ready_event_id') AS BIGINT) DESC
+          AND question IS NOT NULL AND {tasks_storage.json_value('question', 'fyi_suggestion.ready_event_id')} IS NOT NULL
+        ORDER BY CAST({tasks_storage.json_value('question', 'fyi_suggestion.ready_event_id')} AS BIGINT) DESC
         LIMIT 10
     """, (task, owner))
     return [value for row in rows if (value := json.loads(row[0])["fyi_suggestion"])["owner"] == owner]

@@ -115,11 +115,11 @@ def ensure_run_columns(db):
 
 def reconcile_legacy_milestones(db):
     """Bind open migrated milestones to their exact current terminal Activity."""
-    return db.execute("""
+    return db.execute(f"""
         UPDATE goal_outcomes SET state = terminal.disposition, legacy_disposition_event_id = terminal.id
         FROM (
             SELECT goal.goal_id, event.id,
-                   CASE WHEN event.state = 'closed' OR json_type(event.context, '$.closure') = 'object'
+                   CASE WHEN event.state = 'closed' OR {tasks_storage.json_kind('event.context', 'closure')} = 'object'
                         THEN 'stopped' ELSE 'completed' END AS disposition
             FROM goal_outcomes AS goal
             JOIN tasks ON tasks.id = goal.legacy_task_id AND tasks.project_prefix = goal.project
@@ -130,7 +130,7 @@ def reconcile_legacy_milestones(db):
             )
             WHERE goal.state = 'open' AND goal.legacy_disposition_event_id IS NULL
               AND (event.state = 'closed' OR (event.state = 'done' AND
-                   (event.action = 'done' OR json_type(event.context, '$.closure') = 'object')))
+                   (event.action = 'done' OR {tasks_storage.json_kind('event.context', 'closure')} = 'object')))
         ) AS terminal WHERE goal_outcomes.goal_id = terminal.goal_id
     """).rowcount
 
@@ -481,9 +481,9 @@ def transfer_owner(db, goal, actor, recipient, *, expected_owner, note, at):
     transfer = {"goal_id": goal_id, "previous_owner": expected_owner, "owner": recipient}
     advisory = owner_transfer_advisory({"owner": expected_owner}, actor)
     if goal["owner"] != expected_owner:
-        event = db.execute("""
+        event = db.execute(f"""
             SELECT id, actor, context FROM events WHERE task_id = ? AND action = 'log'
-              AND json_extract(context, '$.goal_owner_transfer.goal_id') = ?
+              AND {tasks_storage.json_value('context', 'goal_owner_transfer.goal_id')} = ?
             ORDER BY id DESC LIMIT 1
         """, (anchor["id"], goal_id)).fetchone()
         if (goal["owner"] == recipient and event is not None and event["actor"] == actor
@@ -548,7 +548,7 @@ def linked_work(db, goal_id, principal, *, event_evidence=None, legacy_work_ids=
             SELECT events.* FROM tasks
             JOIN events ON events.id = (
                 SELECT MAX(id) FROM events WHERE task_id = tasks.id AND
-                    (action IN ('done', 'decide') OR json_type(context, '$.closure') = 'object')
+                    (action IN ('done', 'decide') OR {tasks_storage.json_kind('context', 'closure')} = 'object')
             )
             WHERE tasks.id IN ({selection}) AND {scope}
         """, (*parameters, *bindings)).fetchall()
@@ -886,13 +886,13 @@ def record_assessment(db, goal, assessment, links, request_key, at):
     filters = ""
     bindings = [anchor["id"], goal["owner"], subject]
     if request_key is not None:
-        filters = "AND json_extract(context, '$.goal_assessment_submission.request_key') = ?"
+        filters = f"AND {tasks_storage.json_value('context', 'goal_assessment_submission.request_key')} = ?"
         bindings.append(request_key)
     saved = db.execute(f"""
         SELECT id, at, context, links FROM events
         WHERE task_id = ? AND actor = ? AND action = 'log'
-          AND json_type(context, '$.goal_assessment') = 'object'
-          AND json_extract(context, '$.goal_assessment_submission.subject') = ?
+          AND {tasks_storage.json_kind('context', 'goal_assessment')} = 'object'
+          AND {tasks_storage.json_value('context', 'goal_assessment_submission.subject')} = ?
           {filters}
         ORDER BY {ledger.event_time_sql("at")} DESC, id DESC LIMIT 1
     """, bindings).fetchone()
@@ -1164,8 +1164,8 @@ def _receipt_before_transfer(goal_id):
     return f"""EXISTS (
         SELECT 1 FROM events AS transfer
         WHERE transfer.task_id = receipt.task_id AND transfer.action = 'log'
-          AND json_extract(transfer.context, '$.goal_owner_transfer.goal_id') = {goal_id}
-          AND json_extract(transfer.context, '$.goal_owner_transfer.previous_owner') = receipt.recipient
+          AND {tasks_storage.json_value('transfer.context', 'goal_owner_transfer.goal_id')} = {goal_id}
+          AND {tasks_storage.json_value('transfer.context', 'goal_owner_transfer.previous_owner')} = receipt.recipient
           AND {ledger.event_time_sql("receipt.observed_at")} <= {ledger.event_time_sql("transfer.at")}
     )"""
 
@@ -1187,10 +1187,10 @@ def _run_history(db, goal, principal, legacy_ticket, *, completed_event_id=None)
     if legacy_ticket is not None:
         # The legacy completion endpoint already records a durable, retry-safe receipt.
         # Use that receipt for gaps after migration and keep any stored run for its key.
-        legacy_key = "json_extract(events.context, '$.goal_occurrence')"
+        legacy_key = f"{tasks_storage.json_value('events.context', 'goal_occurrence')}"
         exact_key = "" if completed_event_id is None else f"""
                        AND {legacy_key} = (
-                           SELECT json_extract(completion.context, '$.goal_occurrence')
+                           SELECT {tasks_storage.json_value('completion.context', 'goal_occurrence')}
                            FROM events AS completion WHERE completion.id = ?
                        )"""
         exact_event = "AND receipt.id = ?" if completed_event_id is not None else ""
@@ -1340,7 +1340,7 @@ def review_progress(db, goal, principal, due_at):
         WHERE task.id IN ({selection}) AND task.project_prefix = ? AND {scope}
           AND {event_at} > ? AND {event_at} <= ? AND NOT activity.backfill
           AND (activity.action IN ('update', 'done', 'decide')
-               OR (activity.action = 'log' AND json_extract(activity.context, '$.checkpoint') IS NOT NULL))
+               OR (activity.action = 'log' AND {tasks_storage.json_value('activity.context', 'checkpoint')} IS NOT NULL))
         ORDER BY {event_at} DESC, activity.id DESC LIMIT 8
     """, (*parameters, goal["project"], *bindings, start_text, through_text))
     events = [{"ticket": projects.row_reference(row), "event_id": row["event_id"], "at": row["at"]} for row in rows]
@@ -1502,7 +1502,7 @@ def _stop_runs(db, goals, principal):
           AND run.key LIKE 'final-review:%' AND run.action = 'review'
           AND run.completed_at IS NOT NULL AND run.missed_at IS NULL
           AND run.decision_task_id = tasks.id AND tasks.id = goal.legacy_task_id AND {scope}
-          AND json_extract(answer.context, '$.goal_final_report_answer.choice') = 'Stop'
+          AND {tasks_storage.json_value('answer.context', 'goal_final_report_answer.choice')} = 'Stop'
         ORDER BY answer.id
     """, (*ids, *bindings))
     # Keep only the latest Stop response for each Goal, even when its binding is invalid.

@@ -131,13 +131,13 @@ def parse_submission(data):
 def merge_observation(db, number, source, item, commit, at):
     if not extensions.already_recorded(db, number, source, f"merged:{commit}"):
         return None
-    return db.execute("""
+    return db.execute(f"""
         SELECT id FROM events WHERE task_id = ? AND action = 'log'
           AND (actor = ? OR actor LIKE 'watcher:%' OR actor LIKE 'external-agent:%')
-          AND json_extract(context, '$.extension') = 'github-events'
-          AND json_extract(context, '$.github_event') = 'pull-merged'
-          AND json_extract(context, '$.github_source') = ?
-          AND json_extract(context, '$.merge_commit') = ? AND json_extract(context, '$.provider_at') = ?
+          AND {storage.json_value('context', 'extension')} = 'github-events'
+          AND {storage.json_value('context', 'github_event')} = 'pull-merged'
+          AND {storage.json_value('context', 'github_source')} = ?
+          AND {storage.json_value('context', 'merge_commit')} = ? AND {storage.json_value('context', 'provider_at')} = ?
         ORDER BY id LIMIT 1
     """, (number, extensions.ACTOR, item.url, commit, at)).fetchone()
 

@@ -1,5 +1,6 @@
 """Reconstruct available record fields at a recorded Activity event."""
 
+import tasks_storage
 import tasks_activity_deletions as activity_deletions
 import tasks_core as ledger
 import tasks_knowledge as knowledge
@@ -8,12 +9,12 @@ import tasks_projects as projects
 import watches
 
 
-BRIEF_CHANGE_SQL = """(
+BRIEF_CHANGE_SQL = f"""(
     events.action = 'log'
-    AND json_extract(events.context, '$.audit.action') = 'edit-task-details'
-    AND json_type(events.context, '$.audit.previous.brief') = 'text'
-    AND json_type(events.context, '$.audit.current.brief') = 'text'
-    AND json_extract(events.context, '$.audit.previous.brief') <> json_extract(events.context, '$.audit.current.brief')
+    AND {tasks_storage.json_value('events.context', 'audit.action')} = 'edit-task-details'
+    AND {tasks_storage.json_kind('events.context', 'audit.previous.brief')} = 'text'
+    AND {tasks_storage.json_kind('events.context', 'audit.current.brief')} = 'text'
+    AND {tasks_storage.json_value('events.context', 'audit.previous.brief')} <> {tasks_storage.json_value('events.context', 'audit.current.brief')}
 )"""
 
 def public_knowledge_sql(db):
@@ -32,7 +33,7 @@ def previous_content(db, task, event_id, *, has_backfill=False):
         f"""
         SELECT id, note, context FROM events
         WHERE task_id = ? AND id > ? AND action = 'log' {live}
-          AND (json_extract(context, '$.audit.action') = 'edit-task-details' OR note = 'Updated this goal.')
+          AND ({tasks_storage.json_value('context', 'audit.action')} = 'edit-task-details' OR note = 'Updated this goal.')
         ORDER BY id DESC
         """,
         (task["id"], event_id),
@@ -53,10 +54,10 @@ def previous_content(db, task, event_id, *, has_backfill=False):
     if watches.has_table(db, "peer_asks") and peer_asks.find(db, task["id"]) is not None:
         # Generated peer-request titles could change before the first explicit title edit.
         authored_title = db.execute(
-            """
+            f"""
             SELECT 1 FROM events WHERE task_id = ? AND id <= ? AND action = 'log'
-              AND json_extract(context, '$.audit.action') = 'edit-task-details'
-              AND json_type(context, '$.audit.current.title') = 'text'
+              AND {tasks_storage.json_value('context', 'audit.action')} = 'edit-task-details'
+              AND {tasks_storage.json_kind('context', 'audit.current.title')} = 'text'
             LIMIT 1
             """,
             (task["id"], event_id),

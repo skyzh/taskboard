@@ -49,7 +49,7 @@ class EditConflict(ValueError):
 def track_new_answer(db, task_id, request_id, answer_id):
     """Register an eligible answer within its original ledger write transaction."""
     return bool(db.execute(
-        """
+        f"""
         INSERT INTO decision_answer_tracking (answer_event_id, request_event_id, project)
         SELECT answer.id, original.id, tasks.project_prefix
         FROM events AS answer
@@ -58,9 +58,9 @@ def track_new_answer(db, task_id, request_id, answer_id):
         WHERE answer.task_id = ? AND original.id = ? AND answer.id = ?
           AND original.action IN ('assign-human', 'redirect-decision')
           AND answer.action = 'decide' AND answer.state = 'ready' AND answer.id > original.id
-          AND (answer.actor = original.waiting_on OR json_extract(answer.context, '$.routed_to') = original.waiting_on)
+          AND (answer.actor = original.waiting_on OR {tasks_storage.json_value('answer.context', 'routed_to')} = original.waiting_on)
           AND tasks.record_kind = 'work'
-          AND json_extract(answer.context, '$.request_event_id') = original.id
+          AND {tasks_storage.json_value('answer.context', 'request_event_id')} = original.id
           AND NOT EXISTS (
               SELECT 1 FROM events AS newer
               WHERE newer.task_id = answer.task_id AND newer.id > answer.id
@@ -70,8 +70,8 @@ def track_new_answer(db, task_id, request_id, answer_id):
               SELECT 1 FROM events AS prior
               WHERE prior.task_id = answer.task_id AND prior.action = 'decide'
                 AND prior.id > original.id AND prior.id < answer.id
-                AND (prior.actor = original.waiting_on OR json_extract(prior.context, '$.routed_to') = original.waiting_on)
-                AND json_extract(prior.context, '$.request_event_id') = original.id
+                AND (prior.actor = original.waiting_on OR {tasks_storage.json_value('prior.context', 'routed_to')} = original.waiting_on)
+                AND {tasks_storage.json_value('prior.context', 'request_event_id')} = original.id
           )
         ON CONFLICT DO NOTHING
         """, (task_id, request_id, answer_id),

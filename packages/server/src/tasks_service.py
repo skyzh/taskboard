@@ -2818,9 +2818,9 @@ def create_app(
             if task["dri"] != args.by:
                 raise RequestError("Only the ticket owner can retry a Decision send.", 403)
             saved = connection.execute(
-                """SELECT id, context FROM events WHERE task_id = ? AND actor = ?
+                f"""SELECT id, context FROM events WHERE task_id = ? AND actor = ?
                      AND action IN ('assign-human', 'redirect-decision')
-                     AND json_extract(context, '$.ask_submission.key') = ? LIMIT 1""",
+                     AND {tasks_storage.json_value('context', 'ask_submission.key')} = ? LIMIT 1""",
                 (args.id, args.by, key),
             ).fetchone()
             if saved is None:

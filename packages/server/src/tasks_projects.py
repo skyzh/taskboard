@@ -84,7 +84,7 @@ def lifecycle_value_sql(field):
     # PostgreSQL can evaluate predicates before joining on the exact setting key.
     # Other board settings can contain plain text.
     return (f"CASE WHEN lifecycle.key LIKE '{LIFECYCLE_SETTING}%' "
-            f"THEN json_extract(lifecycle.value, '$.{field}') END")
+            f"THEN {tasks_storage.json_value('lifecycle.value', field)} END")
 
 
 ARCHIVED_AT_SQL = lifecycle_value_sql("archived_at")

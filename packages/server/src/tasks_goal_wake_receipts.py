@@ -43,9 +43,9 @@ def restore(db, owner, key, previous):
 
 
 def outcome_key_matches(context, key):
-    return f"""(json_extract({context}, '$.goal_occurrence') = {key}
-        OR (json_extract({context}, '$.goal_run.stage') = 'complete'
-            AND json_extract({context}, '$.goal_run.key') = {key}))"""
+    return f"""({tasks_storage.json_value(context, 'goal_occurrence')} = {key}
+        OR ({tasks_storage.json_value(context, 'goal_run.stage')} = 'complete'
+            AND {tasks_storage.json_value(context, 'goal_run.key')} = {key}))"""
 
 
 def latest_signed_outcome(db, project, recipient):

@@ -1,5 +1,6 @@
 """Transfer one issued recurring review to a staged native Goal schedule."""
 
+import tasks_storage
 from hashlib import sha256
 import json
 
@@ -46,9 +47,9 @@ def original_activity(db, definition, source, due):
             raise ValueError("The saved Ready event no longer matches this slot.")
         event_id, actor = row["ready_event_id"], row["original_actor"]
     else:
-        candidates = db.execute("""
+        candidates = db.execute(f"""
             SELECT id, actor FROM events WHERE task_id = ? AND action = 'add' AND state = 'ready'
-              AND json_extract(context, '$.recurring') = ? AND json_extract(context, '$.due_at') = ?
+              AND {tasks_storage.json_value('context', 'recurring')} = ? AND {tasks_storage.json_value('context', 'due_at')} = ?
             ORDER BY id
         """, (source["id"], marker, due)).fetchall()
         if len(candidates) != 1:

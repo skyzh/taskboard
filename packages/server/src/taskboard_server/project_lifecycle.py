@@ -1,5 +1,6 @@
 """Project archive eligibility and history inside a board transaction."""
 
+import tasks_storage
 import json
 
 import tasks_audit as audit
@@ -27,9 +28,9 @@ def archive_blockers(db, project):
         FROM current LEFT JOIN peer_asks AS peer ON peer.task_id = current.id
         WHERE current.project_prefix = ? AND current.state <> 'done' AND NOT (
             current.state = 'parked'
-            AND json_extract(current.context, '$.defer_until') IS NULL
-            AND json_extract(current.context, '$.review_after') IS NULL
-            AND json_extract(current.context, '$.readiness') IS NULL
+            AND {tasks_storage.json_value('current.context', 'defer_until')} IS NULL
+            AND {tasks_storage.json_value('current.context', 'review_after')} IS NULL
+            AND {tasks_storage.json_value('current.context', 'readiness')} IS NULL
             AND EXISTS (
                 SELECT 1 FROM recurring_review_tickets AS review
                 JOIN recurring_definitions AS definition ON definition.id = review.definition_id
@@ -53,7 +54,7 @@ def archive_blockers(db, project):
     asks = db.execute(
         f"""SELECT COUNT(*) FROM attention_requests AS ask JOIN tasks ON tasks.id = ask.task_id
         WHERE tasks.project_prefix = ? AND ask.handled_at IS NULL AND ask.canceled_at IS NULL
-          AND (ask.recipient <> '' OR COALESCE(json_extract(ask.question, '$.{TEAM_ASK_PROJECT}'), tasks.project_prefix)
+          AND (ask.recipient <> '' OR COALESCE({tasks_storage.json_value('ask.question', TEAM_ASK_PROJECT)}, tasks.project_prefix)
                = tasks.project_prefix)
           AND COALESCE(ask.intent, 'ask') <> 'fyi'""", (project,),
     ).fetchone()[0]

@@ -1,5 +1,6 @@
 """Measure latency from exact, visible wake evidence in the Stats window."""
 
+import tasks_storage
 from datetime import datetime
 from math import ceil
 
@@ -115,7 +116,7 @@ def _legacy_ready(db, bounds, project, principal, shared):
           AND {scope} AND {observed} >= ? AND {observed} < ?
           AND NOT EXISTS (
             SELECT 1 FROM events AS move WHERE move.task_id = task.id AND move.id > source.id
-              AND json_extract(move.context, '$.audit.action') = 'move-project'
+              AND {tasks_storage.json_value('move.context', 'audit.action')} = 'move-project'
           )
           AND NOT EXISTS (
             SELECT 1 FROM inbox_wake_members AS member WHERE wake.carrier = 'raft_app'
@@ -160,7 +161,7 @@ def _legacy_goals(db, bounds, project, principal, shared):
         scope += f""" AND NOT EXISTS (
             SELECT 1 FROM events AS move WHERE move.task_id = task.id
               AND {event_time_sql('move.at')} >= {observed}
-              AND json_extract(move.context, '$.audit.action') = 'move-project'
+              AND {tasks_storage.json_value('move.context', 'audit.action')} = 'move-project'
         )"""
     return db.execute(
         f"""

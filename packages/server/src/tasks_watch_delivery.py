@@ -1,11 +1,12 @@
 """Match personal watches to their eligible Activity receipts."""
 
+import tasks_storage
 from urllib.parse import urlencode
 
 import watches
 
 
-LEGACY_OCCURRENCE = "json_extract(events.context, '$.goal_occurrence')"
+LEGACY_OCCURRENCE = f"{tasks_storage.json_value('events.context', 'goal_occurrence')}"
 LEGACY_TICKET = "goal_ticket.project_prefix || '-' || COALESCE(goal_ticket.project_number, goal_ticket.id)"
 
 GOAL_COMPLETION_SQL = f"""

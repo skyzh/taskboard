@@ -77,13 +77,13 @@ def decision_interactions(db, scope, bounds, event_columns):
             LEFT JOIN board_principals AS person ON person.ledger_key = CASE events.action
                 WHEN 'decide' THEN events.actor ELSE events.waiting_on END
             LEFT JOIN events AS request ON events.action = 'decide'
-                AND request.id = json_extract(events.context, '$.request_event_id')
+                AND request.id = {tasks_storage.json_value('events.context', 'request_event_id')}
                 AND request.task_id = events.task_id AND request.id < events.id
                 AND request.action IN ('assign-human', 'redirect-decision')
             WHERE {live}
               AND (events.action = 'decide' OR (events.action = 'assign-human'
-                AND json_extract(events.context, '$.human_wait') IS NULL
-                AND json_extract(events.context, '$.attention_escalation.request_id') IS NULL))
+                AND {tasks_storage.json_value('events.context', 'human_wait')} IS NULL
+                AND {tasks_storage.json_value('events.context', 'attention_escalation.request_id')} IS NULL))
         )
         SELECT COUNT(CASE WHEN action = 'decide' AND kind = 'human' AND answered_request IS NOT NULL THEN 1 END)
                    AS decisions,
@@ -105,7 +105,7 @@ def posted_attention(db, scope, bounds):
             FROM attention_requests AS request JOIN selected ON selected.id = request.task_id
             LEFT JOIN board_principals AS person ON person.ledger_key = request.recipient
             WHERE request.raised_at >= ? AND request.raised_at < ?
-              AND (request.recipient <> '' OR json_extract(request.question, '$.{TEAM_ASK_PROJECT}') IS NULL)
+              AND (request.recipient <> '' OR {tasks_storage.json_value('request.question', TEAM_ASK_PROJECT)} IS NULL)
               AND NOT (request.sender = 'Taskboard' AND COALESCE(request.request_key, '') LIKE 'rollout-%')
         )
         SELECT COUNT(CASE WHEN kind = 'human' AND intent = 'ask' THEN 1 END) AS questions,
@@ -335,7 +335,7 @@ def activity_counts(db, bounds, base, scope, context, bucket_starts, principal):
 
 
 def closure_sql(context):
-    return f"(action = 'update' AND state = 'done' AND json_type({context}, '$.closure') = 'object')"
+    return f"(action = 'update' AND state = 'done' AND {tasks_storage.json_kind(context, 'closure')} = 'object')"
 
 
 class Lifecycle:
@@ -408,11 +408,11 @@ def interval_transitions(db, bounds, scope, context, replay=()):
                CASE WHEN {boundary} THEN 1 ELSE 0 END AS boundary,
                tasks.dri, owner.kind AS owner_kind, COALESCE(NULLIF(owner.name, ''), owner.username) AS owner_name,
                CASE WHEN state = 'human_review'
-                         AND CAST(json_extract({context}, '$.human_wait') AS TEXT) IN ('1', 'true')
+                         AND CAST({tasks_storage.json_value(context, 'human_wait')} AS TEXT) IN ('1', 'true')
                     THEN 'waiting' ELSE state END AS pause_state,
                CASE WHEN state = 'waiting' AND (
-                         json_extract({context}, '$.wait_kind') IN ('automation', 'external', 'ticket-change', 'resource', 'feedback')
-                         OR json_extract({context}, '$.blocked_by') IS NOT NULL) THEN NULL
+                         {tasks_storage.json_value(context, 'wait_kind')} IN ('automation', 'external', 'ticket-change', 'resource', 'feedback')
+                         OR {tasks_storage.json_value(context, 'blocked_by')} IS NOT NULL) THEN NULL
                     ELSE person.kind END AS participant
         FROM relevant JOIN events ON relevant.id = events.id JOIN tasks ON tasks.id = events.task_id
         LEFT JOIN board_principals owner ON owner.ledger_key = tasks.dri
@@ -752,7 +752,7 @@ def ticket_flow(db, scope, context, bounds, first, width, count, totals, by_owne
             UNION
             SELECT events.id FROM completions {join} events ON events.task_id = completions.task_id
             WHERE events.id <= completions.last_done AND (action IN ('add', 'start', 'done') OR {closed}
-                OR (action = 'transfer' AND json_extract({context}, '$.ownership_action') = 'reopen'))
+                OR (action = 'transfer' AND {tasks_storage.json_value(context, 'ownership_action')} = 'reopen'))
         )
         SELECT selected.id, project_prefix, project_number, events.id AS event_id, at,
                selected.dri, owner.kind AS owner_kind, COALESCE(NULLIF(owner.name, ''), owner.username) AS owner_name,
@@ -809,8 +809,8 @@ def peer_timings(db, scope, context, bounds, first, end):
             )
             SELECT cohort.*, events.id AS event_id, at,
                    CASE WHEN {closure_sql(context)}
-                             THEN COALESCE(json_extract({context}, '$.closure.peer_outcome'), 'closed')
-                        WHEN action = 'done' AND json_extract({context}, '$.peer_correction') IS NOT NULL THEN 'corrected'
+                             THEN COALESCE({tasks_storage.json_value(context, 'closure.peer_outcome')}, 'closed')
+                        WHEN action = 'done' AND {tasks_storage.json_value(context, 'peer_correction')} IS NOT NULL THEN 'corrected'
                         WHEN action = 'transfer' AND events.id = cohort.result_event_id THEN 'result'
                         WHEN action = 'done' AND actor = requester THEN 'ack'
                         ELSE action END AS stage
@@ -934,9 +934,9 @@ def snapshot(db, period, now=None, *, base="", watcher_task=None, project=None, 
     measurements = None if watcher_task is None else db.execute(
         f"""
         WITH selected AS ({selection})
-        SELECT json_extract({context}, '$.watcher_measurements'), events.id, events.at
+        SELECT {tasks_storage.json_value(context, 'watcher_measurements')}, events.id, events.at
         FROM events JOIN selected ON selected.id = events.task_id
-        WHERE task_id = ? AND action = 'log' AND json_type({context}, '$.watcher_measurements') = 'object'
+        WHERE task_id = ? AND action = 'log' AND {tasks_storage.json_kind(context, 'watcher_measurements')} = 'object'
           AND {activity_deletions.visible_sql(db)}
         ORDER BY events.id DESC LIMIT 1
         """, (*params, watcher_task),

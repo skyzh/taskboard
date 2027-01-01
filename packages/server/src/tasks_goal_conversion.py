@@ -1,5 +1,6 @@
 """Change a ticket's Goal membership without changing its workflow state."""
 
+import tasks_storage
 import json
 
 import tasks_core as ledger
@@ -100,9 +101,9 @@ def retire_goal_reminder(db, task, actor, goal, at):
     goal_fields = ("goal_criterion_met", "goal_criterion_at", "goal_review_time")
     if task["state"] != "parked" or not (reminder or any(field in context for field in goal_fields)):
         return
-    enabled = db.execute("""
+    enabled = db.execute(f"""
         SELECT MAX(id) FROM events WHERE task_id = ? AND action = 'log'
-            AND json_extract(context, '$.goal_conversion.change') = 'enable'
+            AND {tasks_storage.json_value('context', 'goal_conversion.change')} = 'enable'
     """, (task["id"],)).fetchone()[0] or goal["creation_event_id"]
     predecessor = db.execute(f"""
         SELECT context FROM events WHERE task_id = ? AND id < ? AND {ledger.CURRENT_STATE_EVENT}

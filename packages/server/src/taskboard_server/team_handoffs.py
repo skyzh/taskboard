@@ -1,5 +1,6 @@
 """Project-ranked Goal cards, scoped requests and recent worker observations."""
 
+import tasks_storage
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 
@@ -86,7 +87,7 @@ def cards(board, current, args, now, waits, result, limit):
         SELECT v.*, link.goal_id, peer.review_run_id, peer.result_event_id,
                finished.id AS finished_id, finished.at AS finished_at,
                CASE WHEN finished.action = 'done' THEN finished.note END AS result_note,
-               json_extract(opening.context, '$.manual_review.pull') AS manual_review
+               {tasks_storage.json_value('opening.context', 'manual_review.pull')} AS manual_review
         FROM {goal_work.source(board.db)} AS link
         JOIN visible AS v ON v.id = link.task_id
         LEFT JOIN events AS finished ON finished.id = CASE WHEN v.display_state = 'done'

@@ -1,5 +1,6 @@
 """Optional ticket feedback stored in the ordinary Activity ledger."""
 
+import tasks_storage
 from hashlib import sha256
 
 import tasks_activity_deletions as activity_deletions
@@ -11,13 +12,13 @@ import tasks_projects as projects
 
 
 # Match the latest configuration, independent of later replies and state changes.
-PROMPT_CONDITION = "action = 'log' AND json_type(context, '$.feedback_prompt') = 'object'"
+PROMPT_CONDITION = f"action = 'log' AND {tasks_storage.json_kind('context', 'feedback_prompt')} = 'object'"
 # Build the candidate set once. A correlated lookup can scan the log index
 # backwards for every ticket without a prompt. Apply enabled only after MAX.
 OPEN_FOR_FEEDBACK = f"""tasks.dri <> '' AND tasks.id IN (
     SELECT task_id FROM events
     WHERE id IN (SELECT MAX(id) FROM events WHERE {PROMPT_CONDITION} GROUP BY task_id)
-      AND CAST(json_extract(context, '$.feedback_prompt.enabled') AS TEXT) IN ('1', 'true')
+      AND CAST({tasks_storage.json_value('context', 'feedback_prompt.enabled')} AS TEXT) IN ('1', 'true')
 )"""
 
 
@@ -56,7 +57,7 @@ def detail(db, task, base, *, can_submit):
     rows = db.execute(
         f"""SELECT id, actor, at, note, context FROM events
            WHERE task_id = ? AND action IN ('log', 'resume')
-             AND json_type(context, '$.ticket_feedback') = 'object'
+             AND {tasks_storage.json_kind('context', 'ticket_feedback')} = 'object'
              AND {activity_deletions.visible_sql(db)}
            ORDER BY id DESC""",
         (task["id"],),
@@ -123,9 +124,9 @@ def submit(db, task, actor, answer, request_key, base, *, human=False, choice=No
     number = task["id"]
     digest = sha256(request_key.encode()).hexdigest()
     prior = db.execute(
-        """SELECT id, actor, at, note, action, context FROM events
+        f"""SELECT id, actor, at, note, action, context FROM events
            WHERE task_id = ? AND actor = ? AND action IN ('log', 'resume')
-             AND json_extract(context, '$.ticket_feedback.request_digest') = ?
+             AND {tasks_storage.json_value('context', 'ticket_feedback.request_digest')} = ?
            ORDER BY id DESC LIMIT 1""",
         (number, actor, digest),
     ).fetchone()

@@ -1,5 +1,6 @@
 """Project Ask policy derived from saved receipts and current request state."""
 
+import tasks_storage
 from datetime import datetime, timedelta, timezone
 
 import tasks_core as ledger
@@ -71,9 +72,9 @@ def project_at(db, task, current, saved, *, event_id=None, at=None):
     # Legacy receipts have no explicit project stamp. Recover it from the
     # first subsequent move. Same-second legacy attention and moves cannot be ordered.
     row = db.execute(
-        f"""SELECT json_extract(context, '$.audit.previous') AS previous
+        f"""SELECT {tasks_storage.json_value('context', 'audit.previous')} AS previous
             FROM events WHERE task_id = ? AND {predicate}
-              AND action = 'log' AND json_extract(context, '$.audit.action') = 'move-project'
+              AND action = 'log' AND {tasks_storage.json_value('context', 'audit.action')} = 'move-project'
             ORDER BY id LIMIT 1""",
         (task, point),
     ).fetchone()
@@ -109,7 +110,7 @@ def charge_times(db, project, recipient, now, days):
     at = ledger.event_time_sql("request.raised_at", trim_fractional_zeros=True)
     requests = db.execute(
         f"""SELECT request.task_id, request.raised_at AS at, tasks.project_prefix,
-                   json_extract(request.question, '$.ask_quota_project') AS saved_project
+                   {tasks_storage.json_value('request.question', 'ask_quota_project')} AS saved_project
             FROM attention_requests AS request JOIN tasks ON tasks.id = request.task_id
             WHERE request.recipient = ? AND {at} > ? AND {at} <= ?
               AND {ASK_REQUEST}""",
@@ -124,7 +125,7 @@ def charge_times(db, project, recipient, now, days):
             FROM events AS event JOIN tasks ON tasks.id = event.task_id
             WHERE event.waiting_on = ? AND {at} > ? AND {at} <= ?
               AND event.action IN ('assign-human', 'redirect-decision')
-              AND json_extract(event.context, '$.human_wait') IS NULL""",
+              AND {tasks_storage.json_value('event.context', 'human_wait')} IS NULL""",
         (recipient, *bounds),
     ).fetchall()
     for row in decisions:

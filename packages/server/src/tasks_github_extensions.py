@@ -56,7 +56,7 @@ def _metadata_sources(db, configured, *, limit):
                     SELECT MAX(id) FROM events WHERE task_id = tasks.id AND {ledger.CURRENT_STATE_EVENT}
                 )
                 WHERE task_sources.source_id = sources.id AND ({scope}) AND current_wait.state = 'waiting'
-                  AND CAST(json_extract(current_wait.context, '$.external_wait.github_ci.source_id') AS TEXT)
+                  AND CAST({tasks_storage.json_value('current_wait.context', 'external_wait.github_ci.source_id')} AS TEXT)
                       = CAST(sources.id AS TEXT)
             )
             ORDER BY COALESCE(status.attempted_at, ''), sources.id LIMIT 2""", args,
@@ -122,7 +122,7 @@ def _link_times(db, missing):
         linked_at.update(db.execute(f"""
             SELECT ts.source_id, MIN(e.at) FROM task_sources ts JOIN events e ON e.task_id = ts.task_id
             WHERE ts.source_id IN ({",".join("?" for _ in ids)})
-              AND CAST(json_extract(e.context, '$.audit.source_id') AS TEXT) = CAST(ts.source_id AS TEXT)
+              AND CAST({tasks_storage.json_value('e.context', 'audit.source_id')} AS TEXT) = CAST(ts.source_id AS TEXT)
             GROUP BY ts.source_id
         """, ids).fetchall())
     return linked_at

@@ -51,16 +51,16 @@ from taskboard_server import local_dri, request_evidence, source_icons
 from tasks_evidence_preview import raster_path
 
 
-INBOX_READY_CLAIM_FILTER = f"""(json_extract(events.context, '$.resource_claim.claim_id') IS NULL OR EXISTS (
+INBOX_READY_CLAIM_FILTER = f"""({tasks_storage.json_value('events.context', 'resource_claim.claim_id')} IS NULL OR EXISTS (
         SELECT 1 FROM ({resources.CLAIM_HOLDERS}) AS resource
         WHERE resource.project = tasks.project_prefix
-          AND resource.project = json_extract(events.context, '$.resource_claim.project')
-          AND resource.resource_key = json_extract(events.context, '$.resource_claim.key')
-          AND json_extract(resource.holder, '$.claim_id') = json_extract(events.context, '$.resource_claim.claim_id')
-          AND json_extract(resource.holder, '$.queue_id') = json_extract(events.context, '$.resource_claim.queue_id')
-          AND CAST(json_extract(resource.holder, '$.ticket_id') AS TEXT) = CAST(tasks.id AS TEXT)
-          AND json_extract(resource.holder, '$.holder.id') = tasks.dri
-          AND json_extract(resource.holder, '$.expires_at') > ?
+          AND resource.project = {tasks_storage.json_value('events.context', 'resource_claim.project')}
+          AND resource.resource_key = {tasks_storage.json_value('events.context', 'resource_claim.key')}
+          AND {tasks_storage.json_value('resource.holder', 'claim_id')} = {tasks_storage.json_value('events.context', 'resource_claim.claim_id')}
+          AND {tasks_storage.json_value('resource.holder', 'queue_id')} = {tasks_storage.json_value('events.context', 'resource_claim.queue_id')}
+          AND CAST({tasks_storage.json_value('resource.holder', 'ticket_id')} AS TEXT) = CAST(tasks.id AS TEXT)
+          AND {tasks_storage.json_value('resource.holder', 'holder.id')} = tasks.dri
+          AND {tasks_storage.json_value('resource.holder', 'expires_at')} > ?
     ))"""
 
 
@@ -114,10 +114,10 @@ def subagent_receipt(db, *, indexed=False):
     if indexed and has_context:
         action = ledger.WORKER_START_RECEIPT.format(event="launch.")
     else:
-        action = f"launch.action = 'log' AND json_extract({context}, '$.audit.action') = 'worker-start'"
+        action = f"launch.action = 'log' AND {tasks_storage.json_value(context, 'audit.action')} = 'worker-start'"
     return (
-        f"CAST(json_extract({context}, '$.audit.run_id') AS BIGINT)",
-        f"({action}) AND CAST(json_extract({context}, '$.audit.subagent') AS TEXT) IN ('1', 'true')",
+        f"CAST({tasks_storage.json_value(context, 'audit.run_id')} AS BIGINT)",
+        f"({action}) AND CAST({tasks_storage.json_value(context, 'audit.subagent')} AS TEXT) IN ('1', 'true')",
     )
 
 
@@ -228,7 +228,7 @@ request_tag_match = tasks_storage.json_array_contains
 
 
 def team_ask_scope(alias, project):
-    return f"{alias}.recipient = '' AND json_extract({alias}.question, '$.{TEAM_ASK_PROJECT}') = {project}"
+    return f"{alias}.recipient = '' AND {tasks_storage.json_value(f'{alias}.question', TEAM_ASK_PROJECT)} = {project}"
 
 
 TICKET_ASK_VISIBLE = """
@@ -253,12 +253,12 @@ WORKER_STATE = f"""
     CASE WHEN worker_runs.status = 'running' AND NOT ({RECORDED_START}) THEN 'start_unconfirmed'
          ELSE worker_runs.status END
 """
-REVIEW_REQUESTER = """
+REVIEW_REQUESTER = f"""
     SELECT events.actor FROM events
     WHERE events.task_id = worker_runs.task_id
       AND CASE WHEN events.action = 'log' THEN
-          json_extract(events.context, '$.audit.action') = 'worker-delegate'
-          AND CAST(json_extract(events.context, '$.audit.run_id') AS BIGINT) = worker_runs.id
+          {tasks_storage.json_value('events.context', 'audit.action')} = 'worker-delegate'
+          AND CAST({tasks_storage.json_value('events.context', 'audit.run_id')} AS BIGINT) = worker_runs.id
           ELSE FALSE END
     ORDER BY events.id DESC LIMIT 1
 """
@@ -292,27 +292,27 @@ def report_activity_sql(acknowledge, *, project_scoped, action_scoped):
              SELECT 1 FROM peer_asks WHERE task_id = events.task_id AND requester = events.actor
          ))
          OR (events.action = 'transfer'
-             AND (json_extract(events.context, '$.manual_review_result') IS NOT NULL OR EXISTS (
+             AND ({tasks_storage.json_value('events.context', 'manual_review_result')} IS NOT NULL OR EXISTS (
                  SELECT 1 FROM peer_asks AS ask
                  WHERE ask.task_id = events.task_id AND ask.review_run_id IS NULL
-                   AND (ask.result_event_id = events.id OR json_extract(events.context, '$.stamp_verdict') IS NOT NULL)
+                   AND (ask.result_event_id = events.id OR {tasks_storage.json_value('events.context', 'stamp_verdict')} IS NOT NULL)
              )))
          OR (events.action IN ('log', 'update') AND TRIM(events.note) <> ''
-             AND json_extract(events.context, '$.audit') IS NULL
-             AND json_extract(events.context, '$.watcher_measurements') IS NULL
-             AND json_extract(events.context, '$.worker_disposition_id') IS NULL
-             AND json_extract(events.context, '$.stamp_review') IS NULL
-             AND json_extract(events.context, '$.manual_review') IS NULL
+             AND {tasks_storage.json_value('events.context', 'audit')} IS NULL
+             AND {tasks_storage.json_value('events.context', 'watcher_measurements')} IS NULL
+             AND {tasks_storage.json_value('events.context', 'worker_disposition_id')} IS NULL
+             AND {tasks_storage.json_value('events.context', 'stamp_review')} IS NULL
+             AND {tasks_storage.json_value('events.context', 'manual_review')} IS NULL
              AND NOT {acknowledge}))
         AND events.note <> 'The peer result is ready for acknowledgment.'
         AND events.note NOT LIKE 'Opened peer request %.'
         AND events.note NOT LIKE 'Peer result acknowledged in %. Continue the original work.'
         AND events.note NOT LIKE 'Peer request % was %. Check the next step.'
-        AND (json_extract(events.context, '$.stamp_verdict.id') IS NULL OR NOT EXISTS (
+        AND ({tasks_storage.json_value('events.context', 'stamp_verdict.id')} IS NULL OR NOT EXISTS (
             SELECT 1 FROM events AS receipt JOIN tasks AS receipt_task ON receipt_task.id = receipt.task_id
-            WHERE json_extract(receipt.context, '$.stamp_verdict.id') = json_extract(events.context, '$.stamp_verdict.id')
-              AND COALESCE(json_extract(receipt.context, '$.stamp_verdict.reviewer'), receipt.actor)
-                  = COALESCE(json_extract(events.context, '$.stamp_verdict.reviewer'), events.actor)
+            WHERE {tasks_storage.json_value('receipt.context', 'stamp_verdict.id')} = {tasks_storage.json_value('events.context', 'stamp_verdict.id')}
+              AND COALESCE({tasks_storage.json_value('receipt.context', 'stamp_verdict.reviewer')}, receipt.actor)
+                  = COALESCE({tasks_storage.json_value('events.context', 'stamp_verdict.reviewer')}, events.actor)
               AND (({receipt_import} AND NOT {event_import})
                    OR ({receipt_import} = {event_import} AND receipt.id < events.id))
               {project_match} {action_match}
@@ -426,10 +426,10 @@ def activity_action_filter(action):
     if action == "outcome":
         return OUTCOME_ACTIONS, ()
     if action == "checkpoint":
-        return "events.action = 'log' AND json_extract(events.context, '$.checkpoint') IS NOT NULL", ()
+        return f"events.action = 'log' AND {tasks_storage.json_value('events.context', 'checkpoint')} IS NOT NULL", ()
     if action == "decision":
         return ("(events.action = 'decide' OR "
-                "(events.action = 'log' AND json_extract(events.context, '$.decision') IS NOT NULL))"), ()
+                f"(events.action = 'log' AND {tasks_storage.json_value('events.context', 'decision')} IS NOT NULL))"), ()
     return "events.action = ?", ("decide" if action == "decision_answered" else action,)
 
 
@@ -667,9 +667,9 @@ class BoardQueries:
             focal_id = focal["id"]
             legacy_ref = f"T-{focal_id}" if projects.row_project(focal) == projects.DEFAULT else None
             # Match modern ticket and checklist waits, moved legacy references and exact peer waits.
-            scope += """ AND state = 'waiting' AND (
-                id = ? OR CAST(json_extract(context, '$.blocked_by') AS TEXT) = ?
-                OR CAST(json_extract(context, '$.ticket_change_wait.source_id') AS TEXT) = ?
+            scope += f""" AND state = 'waiting' AND (
+                id = ? OR CAST({tasks_storage.json_value('context', 'blocked_by')} AS TEXT) = ?
+                OR CAST({tasks_storage.json_value('context', 'ticket_change_wait.source_id')} AS TEXT) = ?
                 OR UPPER(waiting_on) IN (
                     SELECT 'T-' || project_number FROM task_project_aliases
                     WHERE task_id = ? AND project_prefix = 'T'
@@ -866,9 +866,9 @@ class BoardQueries:
     def maintenance_report(self, row, project, as_of):
         report = self.schedule_report(row["id"], row["owner"], as_of, project)
         choices = [dict(person) for person in self.db.execute(
-            """
+            f"""
             SELECT ledger_key AS id, COALESCE(NULLIF(name, ''), NULLIF(username, ''), 'Unknown owner') AS name
-            FROM board_principals ORDER BY name COLLATE NOCASE, ledger_key
+            FROM board_principals ORDER BY {tasks_storage.case_insensitive('name')}, ledger_key
             """,
         )]
         return {**report, **maintenance.describe(row, project)["schedule"]}, choices
@@ -1184,7 +1184,7 @@ class BoardQueries:
                    WHEN events.state = 'done' THEN (
                        SELECT at FROM events
                        WHERE events.task_id = history.task_id AND state = 'done'
-                         AND (action = 'done' OR json_type(events.context, '$.closure') = 'object')
+                         AND (action = 'done' OR {tasks_storage.json_kind('events.context', 'closure')} = 'object')
                        ORDER BY id DESC LIMIT 1
                    ) END AS terminal_at
             FROM history
@@ -1663,7 +1663,7 @@ class BoardQueries:
                 SELECT 1 FROM events AS deferral
                 WHERE deferral.task_id = ready.id AND deferral.state = 'parked'
                   AND deferral.id < ready.event_id
-                  AND CAST(deferral.id AS TEXT) = CAST(json_extract(ready.context, '$.deferred_event_id') AS TEXT)
+                  AND CAST(deferral.id AS TEXT) = CAST({tasks_storage.json_value('ready.context', 'deferred_event_id')} AS TEXT)
             ) THEN 0
             WHEN ready.current_action = 'update' AND EXISTS (
                 SELECT 1 FROM peer_asks AS ask
@@ -1671,10 +1671,10 @@ class BoardQueries:
                 JOIN events AS result ON result.id = ask.result_event_id
                 WHERE ask.source_task_id = ready.id AND ask.requester = ready.dri
                   AND request.project_prefix || '-' || COALESCE(request.project_number, request.id)
-                      = json_extract(ready.context, '$.peer_ask_ticket')
+                      = {tasks_storage.json_value('ready.context', 'peer_ask_ticket')}
                   AND (ask.review_run_id IS NOT NULL
-                       OR json_extract(result.context, '$.manual_review_result') IS NOT NULL
-                       OR json_extract(result.context, '$.stamp_verdict') IS NOT NULL)
+                       OR {tasks_storage.json_value('result.context', 'manual_review_result')} IS NOT NULL
+                       OR {tasks_storage.json_value('result.context', 'stamp_verdict')} IS NOT NULL)
                   AND EXISTS (
                       SELECT 1 FROM events AS acknowledgment
                       WHERE acknowledgment.task_id = ask.task_id
@@ -1825,13 +1825,13 @@ class BoardQueries:
             terms.append("tasks.dri <> ''")
             terms.append(
                 "(events.state = 'in_progress' OR "
-                "(events.state = 'waiting' AND json_extract(events.context, '$.wait_kind') = 'automation'))"
+                f"(events.state = 'waiting' AND {tasks_storage.json_value('events.context', 'wait_kind')} = 'automation'))"
             )
         if decided_by is not None:
             terms.append("events.state = 'ready' AND events.action = 'decide' AND events.actor = ?")
             args.append(decided_by)
         if request_tag is not None:
-            terms.append(request_tag_match(self.db, "json_extract(events.context, '$.tags')"))
+            terms.append(request_tag_match(self.db, f"{tasks_storage.json_value('events.context', 'tags')}"))
             args.append(request_tag)
         if decision_reminder_day is not None:
             predicate = decision_deferred_sql("events.id")
@@ -1839,7 +1839,7 @@ class BoardQueries:
             args.extend(reminder_clock(decision_reminder_day))
         if review_due is not None:
             terms.extend((
-                "json_extract(events.context, '$.review_after') <= ?",
+                f"{tasks_storage.json_value('events.context', 'review_after')} <= ?",
                 "NOT EXISTS (SELECT 1 FROM goal_review_times WHERE task_id = tasks.id)",
                 "NOT EXISTS (SELECT 1 FROM board_settings WHERE key = ? || CAST(tasks.id AS TEXT))",
             ))
@@ -2612,7 +2612,7 @@ class BoardQueries:
         if recipient is None:
             recipient_scope = (
                 activity_deletions.visible_sql(self.db, "original.id")
-                + " AND json_extract(original.context, '$.human_wait') IS NULL"
+                + f" AND {tasks_storage.json_value('original.context', 'human_wait')} IS NULL"
             )
             recipient_args = ()
         else:
@@ -2621,16 +2621,16 @@ class BoardQueries:
         answer = self.db.execute(
             f"""
             SELECT answer.id AS event_id, answer.at, answer.note,
-                   json_extract(answer.context, '$.choice') AS choice, answer.actor AS actual_resolver,
-                   json_extract(answer.context, '$.routed_to') AS resolved_route,
-                   json_extract(original.context, '$.selection_mode') AS selection_mode,
+                   {tasks_storage.json_value('answer.context', 'choice')} AS choice, answer.actor AS actual_resolver,
+                   {tasks_storage.json_value('answer.context', 'routed_to')} AS resolved_route,
+                   {tasks_storage.json_value('original.context', 'selection_mode')} AS selection_mode,
                    answer.context AS answer_context
             FROM events AS original
             LEFT JOIN events AS answer
               ON answer.task_id = original.task_id
-             AND (answer.actor = original.waiting_on OR json_extract(answer.context, '$.routed_to') = original.waiting_on)
+             AND (answer.actor = original.waiting_on OR {tasks_storage.json_value('answer.context', 'routed_to')} = original.waiting_on)
              AND answer.id > original.id AND answer.action = 'decide'
-             AND json_extract(answer.context, '$.request_event_id') = original.id
+             AND {tasks_storage.json_value('answer.context', 'request_event_id')} = original.id
             WHERE original.task_id = ? AND original.id = ? AND {recipient_scope}
               AND original.action IN ('assign-human', 'redirect-decision')
             ORDER BY answer.id LIMIT 1
@@ -2694,17 +2694,17 @@ class BoardQueries:
                 SELECT answer.at, 'decision' AS kind, original.id AS request_id,
                        task.id, task.title, task.project_prefix, task.project_number,
                        original.note AS question, answer.note AS outcome,
-                       json_extract(answer.context, '$.choice') AS choice, answer.id AS answer_id,
-                       json_extract(original.context, '$.selection_mode') AS selection_mode,
+                       {tasks_storage.json_value('answer.context', 'choice')} AS choice, answer.id AS answer_id,
+                       {tasks_storage.json_value('original.context', 'selection_mode')} AS selection_mode,
                        answer.context AS answer_context
                 FROM visible_tasks AS task
                 JOIN events AS original ON original.task_id = task.id
                 JOIN events AS answer
                   ON answer.task_id = original.task_id
                  AND (answer.actor = original.waiting_on
-                      OR json_extract(answer.context, '$.routed_to') = original.waiting_on)
+                      OR {tasks_storage.json_value('answer.context', 'routed_to')} = original.waiting_on)
                  AND answer.id > original.id AND answer.action = 'decide'
-                 AND json_extract(answer.context, '$.request_event_id') = original.id
+                 AND {tasks_storage.json_value('answer.context', 'request_event_id')} = original.id
                 WHERE original.waiting_on = ?
                   AND original.action IN ('assign-human', 'redirect-decision')
                 UNION ALL
@@ -2712,8 +2712,8 @@ class BoardQueries:
                        task.id, task.title, task.project_prefix, task.project_number,
                        request.reason,
                        CASE WHEN request.canceled_at IS NOT NULL THEN 'Canceled' ELSE COALESCE(request.answer, 'Handled') END,
-                       json_extract(request.question, '$.choice'), NULL,
-                       json_extract(request.question, '$.selection_mode'), request.question
+                       {tasks_storage.json_value('request.question', 'choice')}, NULL,
+                       {tasks_storage.json_value('request.question', 'selection_mode')}, request.question
                 FROM visible_tasks AS task
                 JOIN attention_requests AS request ON request.task_id = task.id
                 WHERE request.recipient = ? AND (request.handled_at IS NOT NULL OR request.canceled_at IS NOT NULL)
@@ -2916,7 +2916,7 @@ class BoardQueries:
             FROM events AS acknowledgment
             JOIN peer_asks AS ask ON ask.task_id = acknowledgment.task_id
             JOIN events ON events.id = COALESCE(
-                CAST(json_extract(acknowledgment.context, '$.peer_correction.response_event') AS BIGINT),
+                CAST({tasks_storage.json_value('acknowledgment.context', 'peer_correction.response_event')} AS BIGINT),
                 ask.result_event_id
             ) AND events.task_id IN (ask.task_id, ask.source_task_id)
               AND events.id < acknowledgment.id AND events.actor = ask.recipient
@@ -3104,14 +3104,14 @@ class BoardQueries:
             matches = []
             projects.filter_dri_group(matches, args, dri_group, "tasks.project_prefix", "events.actor")
             if feed == "reports":
-                reviewer = "json_extract(events.context, '$.stamp_verdict.reviewer')"
+                reviewer = f"{tasks_storage.json_value('events.context', 'stamp_verdict.reviewer')}"
                 projects.filter_dri_group(matches, args, dri_group, "tasks.project_prefix", reviewer)
                 matches[1] = f"({stamp_receipt_sql('events')} AND {matches[1]})"
             terms.append("(" + " OR ".join(matches) + ")")
         if actor is not None and feed == "reports":
             terms.append(
                 f"(events.actor = ? OR ({stamp_receipt_sql('events')} "
-                "AND json_extract(events.context, '$.stamp_verdict.reviewer') = ?))"
+                f"AND {tasks_storage.json_value('events.context', 'stamp_verdict.reviewer')} = ?))"
             )
             args.extend((actor, actor))
             actor = None
@@ -3148,14 +3148,14 @@ class BoardQueries:
                     "(events.action IN ('done', 'decide', 'wait', 'resume', 'assign-human', "
                     "'redirect-decision', 'withdraw-decision', 'transfer', 'park', 'unpark', 'source-event') "
                     "OR (events.action IN ('log', 'update') AND ("
-                    "json_extract(events.context, '$.ownership_action') IS NOT NULL "
-                    "OR json_type(events.context, '$.closure') = 'object' "
-                    "OR json_extract(events.context, '$.worker_report_id') IS NOT NULL "
-                    "OR json_extract(events.context, '$.worker_disposition_id') IS NOT NULL "
+                    f"{tasks_storage.json_value('events.context', 'ownership_action')} IS NOT NULL "
+                    f"OR {tasks_storage.json_kind('events.context', 'closure')} = 'object' "
+                    f"OR {tasks_storage.json_value('events.context', 'worker_report_id')} IS NOT NULL "
+                    f"OR {tasks_storage.json_value('events.context', 'worker_disposition_id')} IS NOT NULL "
                     "OR EXISTS (SELECT 1 FROM merge_candidates AS merge "
                     "WHERE merge.review_event_id = events.id OR (merge.status = 'merged' AND merge.status_event_id = events.id)) "
-                    "OR ((json_array_length(events.links) > 0 "
-                    "OR json_type(events.context, '$.activity_details') = 'text') "
+                    f"OR (({tasks_storage.array_length('events.links')} > 0 "
+                    f"OR {tasks_storage.json_kind('events.context', 'activity_details')} = 'text') "
                     f"AND NOT {acknowledge}))))"
                 )
         elif (feed != "all" and action is None and number is None and event_id is None
@@ -3163,7 +3163,7 @@ class BoardQueries:
             routine = ", ".join("?" for _ in ledger.ROUTINE_AUDIT_ACTIONS)
             terms.append(
                 "events.action NOT IN ('add', 'start') "
-                f"AND COALESCE(json_extract(events.context, '$.audit.action'), '') NOT IN ({routine})"
+                f"AND COALESCE({tasks_storage.json_value('events.context', 'audit.action')}, '') NOT IN ({routine})"
             )
             args.extend(ledger.ROUTINE_AUDIT_ACTIONS)
         occurrence_order = brief_changes
@@ -3556,8 +3556,8 @@ class BoardQueries:
 
     def wake_workers(self, person, status, *, before, limit, project=None, wake_at=None):
         """Return minimal wake routing for the signed worker, using current task state."""
-        mode = "json_extract(wake.context, '$.audit.mode')"
-        check_at = "json_extract(wake.context, '$.audit.at')"
+        mode = f"{tasks_storage.json_value('wake.context', 'audit.mode')}"
+        check_at = f"{tasks_storage.json_value('wake.context', 'audit.at')}"
         assigned = "worker_runs.worker = ?"
         if status == "planned":
             eligible = f"{assigned} AND worker_runs.status = 'planned' AND worker_runs.role = 'review'"
@@ -3632,11 +3632,11 @@ class BoardQueries:
     _PEER_WAIT_JOIN = f"""
         JOIN board_principals AS peer ON peer.ledger_key = {peer_asks.legacy_recipient_sql('tasks.waiting_on')}
     """
-    _PEER_WAIT_CONDITIONS = """
+    _PEER_WAIT_CONDITIONS = f"""
         tasks.state = 'waiting' AND peer.kind = 'agent' AND peer.ledger_key <> tasks.dri
-        AND COALESCE(json_extract(tasks.context, '$.wait_kind'), '') <> 'automation'
-        AND json_extract(tasks.context, '$.blocked_by') IS NULL
-        AND (json_extract(tasks.context, '$.named_peer_wait') IS NOT NULL OR NOT EXISTS (
+        AND COALESCE({tasks_storage.json_value('tasks.context', 'wait_kind')}, '') <> 'automation'
+        AND {tasks_storage.json_value('tasks.context', 'blocked_by')} IS NULL
+        AND ({tasks_storage.json_value('tasks.context', 'named_peer_wait')} IS NOT NULL OR NOT EXISTS (
             SELECT 1 FROM worker_runs
             WHERE task_id = tasks.id AND worker = peer.ledger_key AND role = 'review'
               AND status IN ('planned', 'running')
@@ -3645,7 +3645,7 @@ class BoardQueries:
 
     def queued_peer_waits(self, *, before, limit, project=projects.DEFAULT, legacy_recipient=None, watcher=None):
         legacy = "" if legacy_recipient is None else (
-            "AND peer.ledger_key = ? AND json_extract(tasks.context, '$.peer_ask_ticket') IS NULL"
+            f"AND peer.ledger_key = ? AND {tasks_storage.json_value('tasks.context', 'peer_ask_ticket')} IS NULL"
         )
         args = () if legacy_recipient is None else (legacy_recipient,)
         if watcher:
@@ -3656,9 +3656,9 @@ class BoardQueries:
             WITH current AS ({ledger.current_tasks_sql(self.db)} WHERE tasks.project_prefix = ?)
             SELECT tasks.event_id AS id, tasks.id AS task_id, tasks.title AS task_title,
                    {TASK_REFERENCE} AS task_key, tasks.at, request_event.actor AS requester,
-                   json_extract(tasks.context, '$.peer_ask_ticket') AS linked_request,
+                   {tasks_storage.json_value('tasks.context', 'peer_ask_ticket')} AS linked_request,
                    (SELECT task_id FROM peer_asks WHERE source_wait_event_id = tasks.event_id
-                    AND json_extract(tasks.context, '$.named_peer_wait') IS NOT NULL) AS linked_request_id,
+                    AND {tasks_storage.json_value('tasks.context', 'named_peer_wait')} IS NOT NULL) AS linked_request_id,
                    COALESCE(NULLIF(peer.name, ''), NULLIF(peer.username, ''), peer.ledger_key) AS recipient
             FROM current AS tasks
             JOIN events AS request_event ON request_event.id = tasks.event_id
@@ -3769,10 +3769,10 @@ class BoardQueries:
                 SELECT MIN(CASE WHEN action = 'add' THEN id END) FROM events WHERE task_id = request.id)
         """
         # Keep action checks inside each ticket's indexed history.
-        peer_is_review = """
-            (ask.review_run_id IS NOT NULL OR json_extract(created.context, '$.manual_review') IS NOT NULL OR (
+        peer_is_review = f"""
+            (ask.review_run_id IS NOT NULL OR {tasks_storage.json_value('created.context', 'manual_review')} IS NOT NULL OR (
                 SELECT COUNT(*) FILTER (
-                    WHERE action = 'log' AND json_extract(context, '$.stamp_review') IS NOT NULL
+                    WHERE action = 'log' AND {tasks_storage.json_value('context', 'stamp_review')} IS NOT NULL
                 ) > 0 FROM events WHERE task_id = request.id))
         """
         review_state = f"""
@@ -3791,7 +3791,7 @@ class BoardQueries:
             FROM current AS tasks
             JOIN events AS event ON event.id = tasks.event_id
             {self._PEER_WAIT_JOIN}
-            WHERE {self._PEER_WAIT_CONDITIONS} AND json_extract(tasks.context, '$.peer_ask_ticket') IS NULL
+            WHERE {self._PEER_WAIT_CONDITIONS} AND {tasks_storage.json_value('tasks.context', 'peer_ask_ticket')} IS NULL
         """
         if actionable_reviewer is not None:
             peer_filter = f"""
@@ -3863,7 +3863,7 @@ class BoardQueries:
                        COALESCE(ack.id, request.event_id) AS resolution_id, COALESCE(ack.at, request.at) AS resolution_at,
                        request.project_prefix || '-' || COALESCE(request.project_number, request.id) AS request_key,
                        request.title AS request_title, created.note AS request_note, created.links AS request_links,
-                       json_extract(created.context, '$.manual_review.pull') AS manual_pull,
+                       {tasks_storage.json_value('created.context', 'manual_review.pull')} AS manual_pull,
                        {peer_is_review} AS is_review, ack.id AS review_ack
                 FROM page_asks AS ask
                 JOIN page_current AS request ON request.id = ask.task_id
@@ -3889,11 +3889,11 @@ class BoardQueries:
                 LEFT JOIN events AS response ON response.id = (
                     SELECT MAX(id) FROM events WHERE task_id = tasks.id
                     AND CASE WHEN action = 'log' THEN
-                        json_extract(context, '$.worker_report_id') = worker_runs.id ELSE FALSE END)
+                        {tasks_storage.json_value('context', 'worker_report_id')} = worker_runs.id ELSE FALSE END)
                 LEFT JOIN events AS resolved ON resolved.id = (
                     SELECT MAX(id) FROM events WHERE task_id = tasks.id
                     AND CASE WHEN action = 'log' THEN
-                        json_extract(context, '$.worker_disposition_id') = worker_runs.id ELSE FALSE END)
+                        {tasks_storage.json_value('context', 'worker_disposition_id')} = worker_runs.id ELSE FALSE END)
             )
             SELECT * FROM hydrated ORDER BY at DESC, kind DESC, id DESC
             """, (*args, limit + 1),
@@ -4604,7 +4604,7 @@ class BoardQueries:
             ).replace("+00:00", "Z")
             linked_reviews = ""
             if peer_work and not hide_requests:
-                linked_reviews = """
+                linked_reviews = f"""
                     UNION SELECT current.dri
                     FROM current JOIN peer_asks ON peer_asks.task_id = current.id
                     JOIN tasks AS source ON source.id = peer_asks.source_task_id
@@ -4612,8 +4612,8 @@ class BoardQueries:
                     WHERE current.state IN ('ready', 'waiting', 'in_progress', 'parked')
                       AND (peer_asks.review_run_id IS NOT NULL OR (
                           SELECT COUNT(*) FILTER (
-                              WHERE (action = 'add' AND json_extract(context, '$.manual_review') IS NOT NULL)
-                                 OR (action = 'log' AND json_extract(context, '$.stamp_review') IS NOT NULL)
+                              WHERE (action = 'add' AND {tasks_storage.json_value('context', 'manual_review')} IS NOT NULL)
+                                 OR (action = 'log' AND {tasks_storage.json_value('context', 'stamp_review')} IS NOT NULL)
                           ) > 0 FROM events WHERE task_id = current.id))
                 """
             recent_cte = f"""recent_signals AS (
@@ -4693,7 +4693,7 @@ class BoardQueries:
                      SELECT peer.ledger_key AS recipient, MAX(tasks.at) AS updated
                      FROM current AS tasks {self._PEER_WAIT_JOIN}
                      WHERE {self._PEER_WAIT_CONDITIONS}
-                       AND json_extract(tasks.context, '$.peer_ask_ticket') IS NULL
+                       AND {tasks_storage.json_value('tasks.context', 'peer_ask_ticket')} IS NULL
                        {exclude_watched_waits}
                      GROUP BY peer.ledger_key
                  ),
@@ -4998,8 +4998,8 @@ class BoardQueries:
             LEFT JOIN events ON events.task_id = tasks.id AND (
                 events.action NOT IN ('source-event', 'log')
                 OR (events.action = 'log' AND (
-                    json_extract({context}, '$.goal_occurrence') LIKE 'explore:%'
-                    OR json_extract({context}, '$.goal_occurrence') LIKE 'review:%'
+                    {tasks_storage.json_value(context, 'goal_occurrence')} LIKE 'explore:%'
+                    OR {tasks_storage.json_value(context, 'goal_occurrence')} LIKE 'review:%'
                 ))
             )
             WHERE tasks.project_prefix = ? AND goal.retired = 0 {goal_filter}
@@ -5242,10 +5242,10 @@ class BoardQueries:
         candidates = {run["id"]: [] for run in runs}
         for start in range(0, len(runs), 100):
             chunk = runs[start:start + 100]
-            query = """
+            query = f"""
                 SELECT CAST(? AS BIGINT) AS matched_run, events.* FROM events
                 WHERE task_id = ? AND action = 'log' AND actor = ?
-                    AND (json_extract(context, '$.worker_report_id') = ? OR note = ?)
+                    AND ({tasks_storage.json_value('context', 'worker_report_id')} = ? OR note = ?)
             """
             args = [arg for run in chunk for arg in (
                 run["id"], run["task_id"], run["worker"], run["id"], workers.report_note(run),
@@ -5292,10 +5292,10 @@ class BoardQueries:
                 event, deleted = receipts[run["id"]]
             else:
                 events = self.db.execute(
-                    """
+                    f"""
                     SELECT * FROM events
                     WHERE task_id = ? AND action = 'log' AND actor = ?
-                        AND (json_extract(context, '$.worker_report_id') = ? OR note = ?)
+                        AND ({tasks_storage.json_value('context', 'worker_report_id')} = ? OR note = ?)
                     ORDER BY id DESC
                     """, (run["task_id"], run["worker"], run["id"], workers.report_note(run)),
                 )
@@ -5359,11 +5359,11 @@ class BoardQueries:
             recheck_source = f"""
                 UNION ALL
                 SELECT 'feedback', original.id, task.id, task.project_prefix, task.project_number,
-                       COALESCE(json_extract(original.context, '$.activity_details'), original.note),
+                       COALESCE({tasks_storage.json_value('original.context', 'activity_details')}, original.note),
                        original.at, TRUE, NULL, NULL
                 FROM visible_tasks AS task CROSS JOIN events AS original
                 WHERE task.dri = ? AND original.task_id = task.id AND original.action IN ('log', 'resume')
-                  AND json_type(original.context, '$.ticket_feedback.owner_recheck') IS NOT NULL
+                  AND {tasks_storage.json_kind('original.context', 'ticket_feedback.owner_recheck')} IS NOT NULL
                   AND {activity_deletions.visible_sql(self.db, 'original.id')}
                   AND {projects.cue_event_sql('task.project_prefix', 'original.id')}
                 """
@@ -5375,7 +5375,7 @@ class BoardQueries:
                        original.answer, answer.at, TRUE, original.question, NULL
                 FROM attention_requests AS original
                 JOIN events AS answer ON answer.task_id = original.task_id
-                  AND answer.id = CAST(json_extract(original.question, '$.team_answer_event') AS BIGINT)
+                  AND answer.id = CAST({tasks_storage.json_value('original.question', 'team_answer_event')} AS BIGINT)
                 JOIN visible_tasks AS task ON task.id = original.task_id
                 WHERE original.sender = ? AND {team_ask_scope("original", "task.project_prefix")}
                   AND {activity_deletions.visible_sql(self.db, 'answer.id')}
@@ -5390,9 +5390,9 @@ class BoardQueries:
                        answer.note, answer.at, TRUE, answer.context, NULL
                 FROM events AS original
                 JOIN events AS answer ON answer.task_id = original.task_id AND answer.action = 'decide'
-                  AND json_extract(answer.context, '$.request_event_id') = original.id
+                  AND {tasks_storage.json_value('answer.context', 'request_event_id')} = original.id
                 JOIN visible_tasks AS task ON task.id = original.task_id
-                  AND task.project_prefix = json_extract(answer.context, '$.goal_answer_project')
+                  AND task.project_prefix = {tasks_storage.json_value('answer.context', 'goal_answer_project')}
                 WHERE original.actor = ? AND original.action IN ('assign-human', 'redirect-decision')
                   AND {activity_deletions.visible_sql(self.db, 'original.id')}
                   AND {activity_deletions.visible_sql(self.db, 'answer.id')}
@@ -5417,7 +5417,7 @@ class BoardQueries:
                     JOIN github_pull_conflicts pr ON pr.source_id = link.source_id
                         AND pr.project = task.project_prefix AND pr.state = 'conflict'
                     JOIN events original ON original.task_id = task.id AND original.id > subscribed.column2
-                    WHERE json_extract(original.context, '$.conflict_episode') =
+                    WHERE {tasks_storage.json_value('original.context', 'conflict_episode')} =
                           CAST(pr.source_id AS TEXT) || ':' || CAST(pr.episode AS TEXT)
                       AND {activity_deletions.visible_sql(self.db, 'original.id')}
                       AND {projects.cue_event_sql('task.project_prefix', 'original.id')}
@@ -5440,11 +5440,11 @@ class BoardQueries:
                   AND events.action = 'log' AND NOT events.backfill
                   AND NOT EXISTS (SELECT 1 FROM project_ring1 WHERE project = task.project_prefix)
                   AND events.actor = 'watcher:' || task.project_prefix || ':github-events'
-                  AND json_extract(events.context, '$.extension') = 'github-events'
-                  AND json_extract(events.context, '$.release_watch.condition') = registration.condition
-                  AND CAST(json_extract(events.context, '$.release_watch.source_id') AS BIGINT) = registration.source_id
-                  AND CAST(json_extract(events.context, '$.release_watch.generation') AS BIGINT) = registration.generation
-                  AND COALESCE(json_extract(events.context, '$.release_watch.ready_owner'), '') <> task_watches.watcher
+                  AND {tasks_storage.json_value('events.context', 'extension')} = 'github-events'
+                  AND {tasks_storage.json_value('events.context', 'release_watch.condition')} = registration.condition
+                  AND CAST({tasks_storage.json_value('events.context', 'release_watch.source_id')} AS BIGINT) = registration.source_id
+                  AND CAST({tasks_storage.json_value('events.context', 'release_watch.generation')} AS BIGINT) = registration.generation
+                  AND COALESCE({tasks_storage.json_value('events.context', 'release_watch.ready_owner')}, '') <> task_watches.watcher
                   AND NOT EXISTS (SELECT 1 FROM project_dri_removals removed
                                   WHERE removed.project = task.project_prefix AND removed.principal = events.actor)
                   AND {activity_deletions.visible_sql(self.db, 'events.id')}
@@ -5466,7 +5466,7 @@ class BoardQueries:
         reviews = tasks_storage.has_table(self.db, "requester_reviews")
         # Reuse exact signed selection and delivery. A recipient reminder is not
         # the requester's deadline. Team deadlines previously lived in JSON.
-        team_due = f"json_extract(original.question, '$.{TEAM_ASK_RECHECK_ON}')"
+        team_due = f"{tasks_storage.json_value('original.question', TEAM_ASK_RECHECK_ON)}"
         if reviews:
             team_due = f"""CASE WHEN NOT EXISTS (
                 SELECT 1 FROM requester_reviews WHERE kind = 'attention' AND request_id = original.id
@@ -5516,8 +5516,8 @@ class BoardQueries:
                 LEFT JOIN decision_reminders AS reminder ON reminder.request_event_id = original.id
                 LEFT JOIN events AS answer ON answer.task_id = original.task_id AND answer.action = 'decide'
                      AND (answer.actor = original.waiting_on
-                          OR json_extract(answer.context, '$.routed_to') = original.waiting_on)
-                     AND json_extract(answer.context, '$.request_event_id') = original.id
+                          OR {tasks_storage.json_value('answer.context', 'routed_to')} = original.waiting_on)
+                     AND {tasks_storage.json_value('answer.context', 'request_event_id')} = original.id
                 WHERE original.task_id = task.id AND original.actor = ?
                   AND original.action IN ('assign-human', 'redirect-decision')
                 UNION ALL
@@ -5786,22 +5786,22 @@ class BoardQueries:
                 SELECT current.id, current.dri, current.title, current.event_id, current.project_prefix,
                        current.project_number, current.waiting_on, current.note, current.at,
                        blocker.event_id AS blocker_event, series.definition_id,
-                       CASE WHEN json_extract(current.context, '$.defer_until') IS NULL
-                             AND json_extract(current.context, '$.review_after') IS NULL
-                             AND json_extract(current.context, '$.external_wait.recheck_at') IS NULL
+                       CASE WHEN {tasks_storage.json_value('current.context', 'defer_until')} IS NULL
+                             AND {tasks_storage.json_value('current.context', 'review_after')} IS NULL
+                             AND {tasks_storage.json_value('current.context', 'external_wait.recheck_at')} IS NULL
                             THEN (SELECT MIN(slot.due_at) FROM recurring_occurrences AS slot
                                   JOIN recurring_definitions AS definition ON definition.id = slot.definition_id
                                   WHERE slot.definition_id = series.definition_id AND definition.state = 'active'
                                     AND slot.due_at > current.at AND slot.issued_at IS NULL)
                        END AS recurring_due,
-                       json_extract(current.context, '$.external_wait') IS NOT NULL AS external_wait,
+                       {tasks_storage.json_value('current.context', 'external_wait')} IS NOT NULL AS external_wait,
                        CASE WHEN peer.kind = 'agent' THEN peer.ledger_key END AS recipient,
                        CASE WHEN current.state = 'waiting'
-                           AND COALESCE(json_extract(current.context, '$.wait_kind'), '') NOT IN ('external', 'ticket-change', 'resource', 'feedback')
-                           AND (json_extract(current.context, '$.blocked_by') IS NULL OR blocker.event_id > current.event_id)
+                           AND COALESCE({tasks_storage.json_value('current.context', 'wait_kind')}, '') NOT IN ('external', 'ticket-change', 'resource', 'feedback')
+                           AND ({tasks_storage.json_value('current.context', 'blocked_by')} IS NULL OR blocker.event_id > current.event_id)
                            AND (NOT ? OR peer.ledger_key IS NOT NULL OR blocker.id IS NOT NULL)
                            AND (NOT ? OR (
-                               COALESCE(json_extract(current.context, '$.wait_kind'), '') <> 'automation'
+                               COALESCE({tasks_storage.json_value('current.context', 'wait_kind')}, '') <> 'automation'
                                AND NOT EXISTS (
                                    SELECT 1 FROM worker_runs WHERE worker_runs.task_id = current.id AND ({RUNNING})
                                )
@@ -5812,14 +5812,14 @@ class BoardQueries:
                        THEN 'wait-review:' || current.event_id ||
                            CASE WHEN blocker.id IS NULL THEN '' ELSE ':' || blocker.event_id END END AS legacy_key,
                        CASE WHEN current.state = 'waiting' AND cadence.value IS NOT NULL
-                           AND json_extract(current.context, '$.blocked_by') IS NULL
-                           AND json_extract(current.context, '$.prerequisite_ticket') IS NULL
-                           AND json_extract(current.context, '$.defer_until') IS NULL
-                           AND json_extract(current.context, '$.review_after') IS NULL
-                           AND json_extract(current.context, '$.reviewed_wait') IS NULL
-                           AND json_extract(current.context, '$.external_wait.trigger') IS NULL
-                           AND json_extract(current.context, '$.external_wait.github') IS NULL
-                           AND COALESCE(json_extract(current.context, '$.wait_kind'), '')
+                           AND {tasks_storage.json_value('current.context', 'blocked_by')} IS NULL
+                           AND {tasks_storage.json_value('current.context', 'prerequisite_ticket')} IS NULL
+                           AND {tasks_storage.json_value('current.context', 'defer_until')} IS NULL
+                           AND {tasks_storage.json_value('current.context', 'review_after')} IS NULL
+                           AND {tasks_storage.json_value('current.context', 'reviewed_wait')} IS NULL
+                           AND {tasks_storage.json_value('current.context', 'external_wait.trigger')} IS NULL
+                           AND {tasks_storage.json_value('current.context', 'external_wait.github')} IS NULL
+                           AND COALESCE({tasks_storage.json_value('current.context', 'wait_kind')}, '')
                                NOT IN ('automation', 'ticket-change', 'resource', 'feedback')
                            AND NOT EXISTS (
                                SELECT 1 FROM worker_runs WHERE worker_runs.task_id = current.id AND ({RUNNING})
@@ -5832,12 +5832,12 @@ class BoardQueries:
                                JOIN recurring_definitions AS definition ON definition.id = series.definition_id
                                WHERE series.task_id = current.id AND definition.state <> 'canceled'
                            )
-                       THEN CAST(json_extract(cadence.value, '$.settings.waiting_review_hours') AS BIGINT)
+                       THEN CAST({tasks_storage.json_value('cadence.value', 'settings.waiting_review_hours')} AS BIGINT)
                        END AS review_hours
                 FROM current
                 LEFT JOIN recurring_review_tickets AS series ON series.task_id = current.id
                 LEFT JOIN current AS blocker
-                    ON CAST(blocker.id AS TEXT) = CAST(json_extract(current.context, '$.blocked_by') AS TEXT)
+                    ON CAST(blocker.id AS TEXT) = CAST({tasks_storage.json_value('current.context', 'blocked_by')} AS TEXT)
                    AND blocker.display_state = 'parked'
                 LEFT JOIN board_principals AS peer ON peer.ledger_key = COALESCE(
                     (SELECT ledger_key FROM board_principals WHERE ledger_key = current.waiting_on),
@@ -5845,12 +5845,12 @@ class BoardQueries:
                      WHERE username <> '' AND LOWER(username) = LOWER(current.waiting_on)
                      HAVING COUNT(*) = 1)
                 ) AND peer.kind IN ('agent', 'human') AND peer.ledger_key <> current.dri
-                  AND COALESCE(json_extract(current.context, '$.wait_kind'), '') <> 'automation'
+                  AND COALESCE({tasks_storage.json_value('current.context', 'wait_kind')}, '') <> 'automation'
                 LEFT JOIN board_settings AS cadence
                     ON cadence.key = 'project:' || current.project_prefix || ':advanced_settings'
                 WHERE current.dri = ? AND current.event_id > ?
                   AND (current.state = 'waiting' OR (current.state = 'human_review' AND series.task_id IS NOT NULL))
-                  AND json_extract(current.context, '$.peer_ask_ticket') IS NULL
+                  AND {tasks_storage.json_value('current.context', 'peer_ask_ticket')} IS NULL
                   AND NOT EXISTS (
                       SELECT 1 FROM attention_wait_links AS link
                       WHERE link.event_id = current.event_id AND link.ready_event_id IS NULL
@@ -5863,7 +5863,7 @@ class BoardQueries:
                     SELECT 1 FROM events AS review
                     WHERE review.task_id = candidates.id AND review.actor = candidates.dri
                       AND review.action = 'log' AND review.id > candidates.event_id
-                      AND json_extract(review.context, '$.wait_review_key') = candidates.legacy_key
+                      AND {tasks_storage.json_value('review.context', 'wait_review_key')} = candidates.legacy_key
                 ))
                 ORDER BY event_id""",
             (*scope, verified_only, for_delivery, owner, after, project, project, ticket, ticket, include_reviewed),
@@ -5881,9 +5881,9 @@ class BoardQueries:
             if not key:
                 continue
             if not include_reviewed and (row["review_hours"] or row["recurring_due"]) and self.db.execute(
-                """SELECT 1 FROM events
+                f"""SELECT 1 FROM events
                    WHERE task_id = ? AND actor = ? AND action = 'log' AND id > ?
-                     AND json_extract(context, '$.wait_review_key') = ?""",
+                     AND {tasks_storage.json_value('context', 'wait_review_key')} = ?""",
                 (row["id"], owner, row["event_id"], key),
             ).fetchone():
                 continue
@@ -5941,11 +5941,11 @@ class BoardQueries:
                                AND ack.source_event_id = owned.event_id
                          ) THEN 1
                         WHEN owned.state = 'waiting'
-                         AND json_extract(owned.context, '$.peer_ask_ticket') IS NULL
-                         AND json_extract(owned.context, '$.blocked_by_step.position') IS NULL
+                         AND {tasks_storage.json_value('owned.context', 'peer_ask_ticket')} IS NULL
+                         AND {tasks_storage.json_value('owned.context', 'blocked_by_step.position')} IS NULL
                          AND EXISTS (
                              SELECT 1 FROM current AS blocker
-                             WHERE CAST(blocker.id AS TEXT) = CAST(json_extract(owned.context, '$.blocked_by') AS TEXT)
+                             WHERE CAST(blocker.id AS TEXT) = CAST({tasks_storage.json_value('owned.context', 'blocked_by')} AS TEXT)
                                AND blocker.state = 'done'
                          ) THEN 2
                         WHEN owned.state = 'ready' AND EXISTS (
@@ -5957,7 +5957,7 @@ class BoardQueries:
                                AND source.event_id = ask.source_wait_event_id
                          ) THEN 3
                         WHEN owned.state = 'ready'
-                         AND json_extract(owned.context, '$.confirmed_blocker_event') IS NOT NULL THEN 4
+                         AND {tasks_storage.json_value('owned.context', 'confirmed_blocker_event')} IS NOT NULL THEN 4
                         WHEN owned.state = 'ready' THEN 5
                     END AS cue_rank, {priority} AS priority_rank
                     FROM owned
@@ -6047,7 +6047,7 @@ class BoardQueries:
                 JOIN board_settings AS setup ON {matches}
                 WHERE goal.legacy_task_id = {task}.id AND goal.project = {task}.project_prefix
                   AND CASE WHEN {matches}
-                           THEN COALESCE(json_extract(setup.value, '$.advance_mode'), '') <> 'idle'
+                           THEN COALESCE({tasks_storage.json_value('setup.value', 'advance_mode')}, '') <> 'idle'
                            ELSE FALSE END
             )"""
         return f"""EXISTS (
@@ -6618,11 +6618,11 @@ class BoardQueries:
                    answer.context AS answer_context
             FROM events AS original
             JOIN events AS answer ON answer.task_id = original.task_id AND answer.action = 'decide'
-              AND answer.id > original.id AND json_extract(answer.context, '$.request_event_id') = original.id
-              AND (answer.actor = original.waiting_on OR json_extract(answer.context, '$.routed_to') = original.waiting_on)
+              AND answer.id > original.id AND {tasks_storage.json_value('answer.context', 'request_event_id')} = original.id
+              AND (answer.actor = original.waiting_on OR {tasks_storage.json_value('answer.context', 'routed_to')} = original.waiting_on)
             WHERE original.task_id = ? AND original.actor = ?
               AND original.action IN ('assign-human', 'redirect-decision')
-              AND json_extract(original.context, '$.human_wait') IS NULL
+              AND {tasks_storage.json_value('original.context', 'human_wait')} IS NULL
               AND {activity_deletions.visible_sql(self.db, "original.id")}
               AND {activity_deletions.visible_sql(self.db, "answer.id")}
               {"AND (original.at, 'decision', original.id) < (?, ?, ?)" if before else ""}
@@ -6755,8 +6755,8 @@ class BoardQueries:
                   AND (blocked.id IS NULL OR ({visibility}))
                 UNION ALL
                 SELECT id, at FROM events WHERE actor = ? AND task_id = ? AND action = 'assign-human'
-                  AND json_extract(context, '$.human_wait') IS NULL
-                  AND json_extract(context, '$.attention_escalation') IS NULL
+                  AND {tasks_storage.json_value('context', 'human_wait')} IS NULL
+                  AND {tasks_storage.json_value('context', 'attention_escalation')} IS NULL
             )
             SELECT COUNT(*) AS lifetime, COUNT(CASE WHEN {scope} THEN 1 END) AS current FROM asks
             """, (sender, task_id, *bindings, sender, task_id, *bounds),

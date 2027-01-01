@@ -18,9 +18,9 @@ def _latest(task, columns, visibility):
           AND {live} AND ({visibility})
           AND ((events.state = 'in_progress' AND events.action IN ('start', 'update', 'resume'))
                OR (events.state IN ('in_progress', 'waiting') AND events.action = 'log'
-                   AND json_extract({context}, '$.watcher_measurements') IS NULL
+                   AND {tasks_storage.json_value(context, 'watcher_measurements')} IS NULL
                    AND ({context} = '{{}}'
-                        OR json_extract({context}, '$.activity_details') IS NOT NULL)))
+                        OR {tasks_storage.json_value(context, 'activity_details')} IS NOT NULL)))
     """
 
 

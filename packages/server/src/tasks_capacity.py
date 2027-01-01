@@ -1,4 +1,5 @@
 """Advisory workload for named recipients. Derive charges from open work inside the board transaction."""
+import tasks_storage
 from datetime import date, datetime
 import json
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -115,9 +116,9 @@ def urgency(db, project, priority, *, cache=None, labels=None):
 
 def historical_priority(kind, source, payload):
     """Apply the last adjustment before ranking answered Asks, which have left the open snapshot."""
-    return f"""COALESCE((SELECT json_extract(value, '$.priority') FROM board_settings
+    return f"""COALESCE((SELECT {tasks_storage.json_value('value', 'priority')} FROM board_settings
                          WHERE key = 'ask_adjustment:{kind}:' || CAST({source}.id AS TEXT)),
-                        json_extract({source}.{payload}, '$.{ledger.ASK_PRIORITY_FIELD}'))"""
+                        {tasks_storage.json_value(f'{source}.{payload}', ledger.ASK_PRIORITY_FIELD)})"""
 
 
 def effort(value):

@@ -26,11 +26,11 @@ def completion_matches(event, definition, due):
 
 
 def source_events(db, definition, task_id):
-    rows = db.execute("""
+    rows = db.execute(f"""
         SELECT event.* FROM events AS event WHERE event.task_id = ?
           AND event.action = 'park' AND event.state = 'parked' AND NOT event.backfill
-          AND json_extract(event.context, '$.recurring') = ?
-          AND CAST(json_extract(event.context, '$.recurring_review_completed') AS TEXT) IN ('1', 'true')
+          AND {tasks_storage.json_value('event.context', 'recurring')} = ?
+          AND CAST({tasks_storage.json_value('event.context', 'recurring_review_completed')} AS TEXT) IN ('1', 'true')
         ORDER BY event.id
     """, (task_id, f"R-{definition}"))
     by_due = {}

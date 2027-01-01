@@ -19,6 +19,38 @@ _JSON_INT = {"readiness.source_id", "readiness.after_event", "request_event_id",
              "worker_report_id", "worker_disposition_id"}
 
 
+# Use the SQLite spelling as the storage adapter's input so raw SQLite
+# connections and existing expression indexes see exactly the same SQL.
+# PostgreSQL renders these fragments in postgres_sql, including typed paths.
+# Arguments are SQL identifiers/expressions and paths from application code,
+# never request values (which must remain bound parameters).
+def json_value(column, path):
+    return f"json_extract({column}, '$.{path}')"
+
+
+def json_kind(column, path):
+    return f"json_type({column}, '$.{path}')"
+
+
+def array_length(column):
+    return f"json_array_length({column})"
+
+
+def case_insensitive(column):
+    return f"{column} COLLATE NOCASE"
+
+
+def observed_local_members(db):
+    """Read the legacy SQLite Inbox journal before switching to a shared journal."""
+    return {(row[0], row[1]) for row in db.execute("""
+        SELECT json_extract(member.value, '$.kind'), json_extract(member.value, '$.key')
+        FROM inbox_batch_history
+        LEFT JOIN inbox_batch_lanes AS batch ON batch.event_key = inbox_batch_history.event_key,
+             json_each(inbox_batch_history.members) AS member
+        WHERE batch.lane IS NULL OR batch.lane = 'quiet'
+    """)}
+
+
 def postgres_ddl(statement):
     if not statement.lstrip().upper().startswith(("CREATE TABLE ", "ALTER TABLE ")):
         return statement
@@ -43,7 +75,7 @@ def postgres_json(match):
 
 
 def postgres_sql(statement, *, bound=False):
-    """Translate the SQLite expressions still used by the shared queries."""
+    """Render storage expressions and bound parameters for PostgreSQL."""
     statement = postgres_ddl(statement)
     statement = _JSON.sub(postgres_json, statement)
     statement = re.sub(r"json_array_length\(([\w.]+)\)", r"jsonb_array_length(CAST(\1 AS jsonb))", statement)

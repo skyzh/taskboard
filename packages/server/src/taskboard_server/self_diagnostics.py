@@ -1,5 +1,6 @@
 """Project-scoped delivery investigations issued by project and board ticks."""
 
+import tasks_storage
 from datetime import datetime, timedelta
 import json
 from types import SimpleNamespace
@@ -116,7 +117,7 @@ def candidates(db, project, settings, now, at):
           AND tasks.id NOT IN (
               SELECT e.task_id FROM events e
               WHERE e.action = 'add' AND e.task_id IS NOT NULL
-                AND json_extract(e.context, '$.diagnostic_project') IS NOT NULL
+                AND {tasks_storage.json_value('e.context', 'diagnostic_project')} IS NOT NULL
           )
           AND {INBOX_READY_CLAIM_FILTER}
         ORDER BY events.id"""
@@ -197,13 +198,13 @@ def candidates(db, project, settings, now, at):
         task = ledger.find_task(db, review["task_id"])
         if not task or task["display_state"] == "closed":
             continue
-        episode = db.execute("""
+        episode = db.execute(f"""
             SELECT id FROM events WHERE task_id = ? AND action = 'log' AND NOT backfill
-              AND json_extract(context, '$.audit.action') = 'worker-delegate'
-              AND CAST(json_extract(context, '$.audit.run_id') AS TEXT) = ?
+              AND {tasks_storage.json_value('context', 'audit.action')} = 'worker-delegate'
+              AND CAST({tasks_storage.json_value('context', 'audit.run_id')} AS TEXT) = ?
               AND NOT EXISTS (SELECT 1 FROM events created WHERE created.task_id = ?
                               AND created.action = 'add'
-                              AND json_extract(created.context, '$.diagnostic_project') IS NOT NULL)
+                              AND {tasks_storage.json_value('created.context', 'diagnostic_project')} IS NOT NULL)
         """, (review["task_id"], str(review["id"]), review["task_id"])).fetchone()
         if episode and episode["id"] > restored_after:
             yield episode["id"], owner, EXHAUSTED, f"{projects.row_reference(task)} review since {review['assigned_at']}"
@@ -250,7 +251,7 @@ def withdraw_recovered(db, source, task, case, at, cfg, now, roster):
     request = db.execute(f"""
         SELECT 1 FROM events created JOIN events ask ON ask.task_id = created.task_id
         WHERE created.task_id = ? AND created.id = ? AND created.action = 'add'
-          AND created.actor = 'Taskboard' AND json_extract(created.context, '$.diagnostic_project') = ?
+          AND created.actor = 'Taskboard' AND {tasks_storage.json_value('created.context', 'diagnostic_project')} = ?
           AND ask.id = ? AND ask.actor = 'Taskboard' AND NOT ask.backfill
           AND ask.id = (SELECT MIN(id) FROM events WHERE task_id = created.task_id
                         AND id > created.id AND {ledger.CURRENT_STATE_EVENT})

@@ -34,7 +34,7 @@ def exact_key(key, ticket):
 
 
 def inventory(db, after, through):
-    key = "json_extract(event.context, '$.goal_occurrence')"
+    key = f"{tasks_storage.json_value('event.context', 'goal_occurrence')}"
     ownership = goals.activity_owner(
         "event", "task.dri", "goal.goal_id", ownership=tasks_storage.review_ownership_source(db),
     )
@@ -48,7 +48,7 @@ def inventory(db, after, through):
                EXISTS (
                    SELECT 1 FROM events AS other
                    WHERE other.task_id = event.task_id AND other.id <> event.id AND other.action = 'log'
-                     AND json_extract(other.context, '$.goal_occurrence') = {key}
+                     AND {tasks_storage.json_value('other.context', 'goal_occurrence')} = {key}
                ) AS duplicate
         FROM events AS event
         JOIN tasks AS task ON task.id = event.task_id

@@ -185,9 +185,9 @@ def valid_knowledge_review(db, task_id, project, review_event, source_event):
            JOIN events AS proof ON proof.id = ? AND proof.task_id = ready.task_id
            WHERE run.completed_event_id = ? AND ready.task_id = ? AND definition.project_prefix = ?
              AND review.action = 'park' AND review.state = 'parked' AND ready.id < review.id
-             AND CAST(json_extract(review.context, '$.recurring_review_completed') AS TEXT) IN ('1', 'true')
-             AND json_extract(review.context, '$.recurring') = 'R-' || run.definition_id
-             AND json_extract(review.context, '$.due_at') = run.due_at
+             AND CAST({tasks_storage.json_value('review.context', 'recurring_review_completed')} AS TEXT) IN ('1', 'true')
+             AND {tasks_storage.json_value('review.context', 'recurring')} = 'R-' || run.definition_id
+             AND {tasks_storage.json_value('review.context', 'due_at')} = run.due_at
              AND proof.id BETWEEN ready.id AND review.id AND NOT proof.backfill""",
         (source_event, review_event, task_id, project),
     ).fetchone() is not None
