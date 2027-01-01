@@ -50,7 +50,15 @@ class VirtualTicketCueTest(fixtures.BackendTestCase):
             self.assertNotIn("wait_review", board.action(avery, "my-next"))
             # A later park is a change even within the same clock second.
             advance(blake, blocker, "park", defer_until="2026-11-29T05:30:00Z")
-            inbox = board.action(avery, "my-next")
+            with patch.object(BoardQueries, "mixed_inbox_work", autospec=True,
+                              side_effect=BoardQueries.mixed_inbox_work) as rank:
+                inbox = board.action(avery, "my-next")
+                self.assertEqual(rank.call_count, 1)
+            self.assertEqual(inbox["work"]["key"], waiting)
+            self.assertEqual([row["key"] for row in inbox["ranked_items"]], [waiting])
+            delivery = board.action(avery, "my-next", query_string={"for_wake": "true"})
+            self.assertEqual(delivery["work"], inbox["work"])
+            self.assertNotIn("ranked_items", delivery)
             candidate, = inbox["wait_review"]
             item, = wake_items()
             self.assertEqual((item.kind, item.ticket, item.key), ("wait-review", waiting, candidate["cue_key"]))
@@ -60,6 +68,7 @@ class VirtualTicketCueTest(fixtures.BackendTestCase):
             self.assertIn("Review what can proceed now", inbox_event_summary((item,)))
 
             ordinary = create(avery, "Independent work")
+            self.assertEqual(board.action(avery, "my-next")["ranked_items"][0]["key"], ordinary)
             self.assertEqual([(row.kind, row.ticket) for row in wake_items()], [("ready", ordinary)])
             advance(avery, ordinary, "start")
             advance(avery, ordinary, "done")

@@ -12259,13 +12259,15 @@ def create_app(
                 wake_at = inbox_wake_instant()
                 pickup_at = wake_at or ledger.timestamp()
                 delivery = wake_at is not None and data.get("for_wake") == "true"
-                work, ask = inbox_selection(connection, key, project, wake_at=wake_at, delivery=delivery,
-                                            pickup_at=pickup_at, timed_asks=timed_asks,
-                                            feedback_rechecks=feedback_rechecks)
+                board = query(connection)
+                work, ask, ranking = board.inbox_selection_with_ranking(
+                    key, project=project, today=pacific_day(pickup_at), wake_at=wake_at, delivery=delivery,
+                    pickup_at=pickup_at, timed_asks=timed_asks, feedback_rechecks=feedback_rechecks,
+                )
                 result = {"work": inbox_work_result(work), **goals.queue_context(connection, key, project, principal=actor_key())}
                 goal_runs = {}
                 if not delivery:
-                    works, asks = query(connection).mixed_inbox_work(
+                    works, asks = ranking or board.mixed_inbox_work(
                         key, project=project, wake_at=wake_at, pickup_at=pickup_at, timed_asks=timed_asks,
                         feedback_rechecks=feedback_rechecks,
                     )

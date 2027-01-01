@@ -6010,8 +6010,16 @@ class BoardQueries:
                         break
         return items
 
-    def inbox_selection(self, owner, *, project, today, wake_at=None, delivery=False, ordinary_only=False,
-                        pickup_at=None, ready_order_at=None, timed_asks=True, feedback_rechecks=True):
+    def inbox_selection(self, owner, **options):
+        work, ask, _ = self.inbox_selection_with_ranking(owner, **options)
+        return work, ask
+
+    def inbox_selection_with_ranking(
+        self, owner, *, project, today, wake_at=None, delivery=False, ordinary_only=False,
+        pickup_at=None, ready_order_at=None, timed_asks=True, feedback_rechecks=True,
+    ):
+        """Return any ranking already computed for this selection within the same read snapshot."""
+        ranking = None
         pickup_at = pickup_at or wake_at or ledger.timestamp()
         work = next(self.actionable_work(owner, today=today, project=project, wake_at=wake_at, delivery=delivery,
                                          ordinary_only=ordinary_only, pickup_at=pickup_at, ready_order_at=ready_order_at), None)
@@ -6021,17 +6029,18 @@ class BoardQueries:
             ranked, asks = self.mixed_inbox_work(owner, project=project, wake_at=wake_at, delivery=delivery,
                                                pickup_at=pickup_at, ready_order_at=ready_order_at, timed_asks=timed_asks,
                                                feedback_rechecks=feedback_rechecks)
+            ranking = ranked, asks
             if asks:
-                return None, asks[0]
+                return None, asks[0], ranking
             if ranked and "goal_run" in ranked[0]:
-                return ranked[0], None
+                return ranked[0], None, ranking
         exploration = work is not None and self.is_exploration_work(work)
         if work is None or exploration:
             asks = self.requested_asks(owner, project=project, today=today, due_only=True, now=pickup_at,
                                        timed=timed_asks, feedback_rechecks=feedback_rechecks)
             if asks:
-                return None, asks[0]
-        return work, None
+                return None, asks[0], ranking
+        return work, None, ranking
 
     def is_exploration_work(self, work):
         return (work["kind"] == "in_progress"
