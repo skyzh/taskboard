@@ -171,7 +171,7 @@ matching, passive links or notification-only watches participate.
 | Signed manual ticks, GitHub callbacks and browser push | Request handlers or post-commit delivery. These depend on the caller or committed event. |
 | PostgreSQL startup retry, trace cleanup, sampling deadlines and local session watchers | The process holding the connection, trace, sample or session. |
 | Deployment checks and selection (Pi three-minute timer), slot restore at boot | An independent operator with release authority. It must recover a broken server or watcher before either can run. |
-| Hourly Project T CI check, extension ticks and snapshot imports | Separate operator actions with their own provider grants, cursors or input. Do not give board workers these operator credentials. |
+| Offline extension commands and snapshot imports | Keep operator credentials private. For recurring refresh and optional Project T CI intake, use the [hourly job](#hourly-project-refresh-and-protected-main-intake). Stop the old timer before handoff. |
 | SSD logging | System service with host privileges. |
 
 The Pi inventory also includes two web slots, notifications, a recurring

@@ -2,11 +2,11 @@
 
 On a shared board, the operator can enable bundled extensions per project with the `TASKS_PROJECT_EXTENSIONS` environment variable. Existing boards start with the extensions disabled. The extensions use public GitHub data and the board's existing permissions.
 
-The operator can give the server and scheduled Events reader the same read-only
-GitHub credential used by the deploy runner. Set `TASKS_GITHUB_TOKEN_FILE`
-to the absolute path of the operator-owned 0600 or 0400 token file. The
-configuration carries the path. GitHub Events and its rate-limit probe read
-the credential from the private file and send it only to the GitHub REST API.
+The elected hourly job uses public GitHub reads even when the web server
+has a token. For interactive GitHub reads and standalone refreshes, an
+operator with existing read access can set `TASKS_GITHUB_TOKEN_FILE` to
+the absolute path of the operator-owned 0600 or 0400 token file. Keep the
+credential in the private file and send it only to the GitHub REST API.
 
 ```json
 {
@@ -42,7 +42,43 @@ access and refresh path for its linked repository. That setting allows agents to
 pin new requests there. On other projects, use an ordinary peer request and
 attach the formal review evidence when returning the result.
 
-Use the existing server environment for the same project configuration. On an initialized shared ledger, the operator can run a refresh with the installed server package:
+## Hourly refresh on a shared board
+
+For a fixed Raft board, use the [hourly job plan](JOB-PLACEMENT.md#hourly-project-refresh-and-protected-main-intake).
+Stop and fence the previous refresh service and timer before handing over.
+The plan does not stop them for you. Keep the existing ledger, saved cursor,
+grants and project configuration. Do not schedule either standalone command
+below alongside the job.
+
+- **SQLite** — Set `TASKS_JOB_PLAN` in the serving process. Add
+  `"extensions": "server"` to the plan’s existing `jobs` map. All jobs must
+  run in that process and share its board connections.
+- **PostgreSQL** — Use the same server assignment with `"ledger": "postgres"`
+  and the existing `TASKS_POSTGRES_DSN` in the private service environment.
+  For a separate planned watcher, assign `"extensions": "watcher"` instead.
+  Share the plan across candidates and keep a single elected owner.
+
+Keep `TASKS_PROJECT_EXTENSIONS` available to the elected owner. For Project T,
+keep the Mac watcher off. If protected-main intake is enabled, transfer
+ownership of the original `TASKS_MAIN_CI_STATE` directory, including
+`main-ci.json` and `grant.json`. Follow the [Pi intake guide](../../tools/release/README.md#optional-protected-main-intake-in-the-extension-job)
+to preserve the monitoring window and pending attempts. Without that
+variable the job only refreshes projects.
+
+Verify `extensions.status` and `extensions.at` in private host status and
+check [project extension health](#project-extension-health). A restart
+within the hour waits for the remaining interval. After several missed
+hours the owner runs one catch-up pass. When measured, the host reports
+`stale` and `unknown_age` in `extensions.merge_coverage` and a sibling
+`merge_discovery_warning`. Missing counts mean no measurement.
+
+## Standalone refresh for offline maintenance
+
+Use one of these commands only for an initialized board with the normal
+refresh owner stopped. Take the SQLite serving process offline first.
+The command opens its own connection and can write receipts and advance
+the cursor. Keep the existing project configuration and access settings.
+With the installed server package, run once:
 
 ```sh
 taskboard-extensions --db "$board_db" --active-release "$current_release"
@@ -56,7 +92,17 @@ PYTHONPATH=packages/server/src:packages/client/src \
   --db "$board_db" --active-release "$current_release"
 ```
 
-Use `--postgres` in place of `--db` with `TASKS_POSTGRES_DSN` to select an initialized PostgreSQL board. Omit `--active-release` if no project uses Pi deployment evidence. Run once to verify the configured source, then use the operator's scheduler to run it periodically. Each invocation checks up to ten linked items and reports provider errors as JSON. It reserves at most 30 requests for linked reads and leaves items that exceed that budget for the next run. Deployment checks use a separate allowance. The server does not create a scheduler for you. For deployment and receipt setup, see the [Pi operator guide](../../tools/release/README.md#run-protected-github-main-deployments-on-pi).
+For PostgreSQL, replace the entire `--db "$board_db"` argument pair with
+`--postgres` and use the existing `TASKS_POSTGRES_DSN`. Omit `--active-release`
+and its path if no project uses Pi deployment evidence. See the
+[Pi operator guide](../../tools/release/README.md#run-protected-github-main-deployments-on-pi).
+The command prints a JSON report including provider errors.
+
+## Read budgets and coverage
+
+Each refresh checks up to ten linked items and reserves at most 30 requests
+for linked reads. Items beyond the budget wait for the next pass.
+Deployment checks have a separate allowance.
 
 When the full activity and CI reads exceed the budget, the reader completes
 the ordinary rotation first, including priority CI waits and extra pages.
@@ -66,7 +112,7 @@ checks leave eight metadata slots, or six if both need a second CI page. A metad
 full activity cursor, acknowledge a webhook or certify CI health. A confirmed
 merge uses the existing delivery key and notification preferences.
 
-Monitor the scheduled JSON report's `merge_coverage` even on successful
+In the standalone JSON report, check `merge_coverage` even on successful
 passes. It covers linked PRs with automatic merge recording or CI job tracking.
 CI-only projects rely on saved status for manual merge confirmation when
 interactive fetching is disabled. When the routine batch is full, its last
@@ -305,7 +351,7 @@ and project. Opened, reopened, synchronized, and closed pull request
 deliveries queue only that linked pull request. Other events are ignored.
 The HTTPS handler records a cue without making a provider request.
 
-Keep the normal `taskboard-extensions` schedule running. Each pass gives
+Keep the [hourly refresh](#hourly-refresh-on-a-shared-board) enabled. Each pass gives
 webhook cues up to five of its ten linked-source slots and up to 15 of
 its 30 provider requests. The refresh verifies status, revisions
 and checks using the GitHub API, then applies existing project rules and
@@ -316,8 +362,10 @@ Repeated deliveries or the ordinary poll do not
 duplicate a work-log entry. Remove the project's secret to stop accepting
 new deliveries. Periodic polling continues.
 
-To read an explicitly linked pull request through the installed Stamp CLI, run
-`taskboard-extensions --db "$board_db" --stamp-pull "$pull_url"`. It checks that
+On a running board, use **Settings → Stamp reviews** for a linked pull
+request. During [offline maintenance](#standalone-refresh-for-offline-maintenance),
+an operator can instead add `--stamp-pull "$pull_url"` to the appropriate
+standalone command above. It checks that
 the linked ticket has the matching project setting before calling Stamp. Read the
 ticket's Work Log for the approval and the peer request for its next actor.
 For an existing pinned request, use the same PR and configured project in this
@@ -330,7 +378,7 @@ Open **Settings → Stamp reviews** and select a project you manage. The panel s
 
 1. The board operator installs the supported Stamp CLI so `stamp` is on the path of the process running the refresh. Have the Stamp administrator provision a service identity that can read formal approvals and required checks for the one configured repository. Keep its credentials in the operator's existing service credential configuration. The Settings form accepts a GitHub pull request URL.
 2. As the service identity, run `stamp pr view NUMBER --repo OWNER/REPO --json` on a linked pull request and verify the structured verdict is available. Add the matching `stamp-reviews` entry to the project's existing `TASKS_PROJECT_EXTENSIONS` configuration. Configure the same repository-scoped reader for the board service to enable refreshes from Settings.
-3. The project manager can refresh a pull request already linked to a ticket in that project. An operator can run the same refresh from the installed CLI using `--stamp-pull`. Check the displayed last-check result and any returned peer requests. Repeating a refresh preserves the original requests and skips approvals already recorded.
+3. The project manager can refresh a pull request already linked to a ticket in that project. The [offline command](#standalone-refresh-for-offline-maintenance) supports `--stamp-pull` for maintenance. Check the displayed last-check result and any returned peer requests. Repeating a refresh preserves the original requests and skips approvals already recorded.
 
 If the reader cannot start, check its executable and service path. If Stamp cannot verify the pull request, check the service identity's repository access and provider availability, then retry the linked pull request. The importer still requires the exact original review and passing checks before returning a pinned request.
 
